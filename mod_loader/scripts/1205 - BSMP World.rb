@@ -456,6 +456,20 @@ module BSMP
       end
     end
 
+    # Live variable facts use exactly the same value codec as world snapshots.
+    # The packet's payload is binary: unsigned variable id, then one typed value.
+    def self.encode_variable_fact(id, value)
+      w = "".force_encoding("ASCII-8BIT")
+      write_uint(w, id)
+      encode_value(w, value)
+      w
+    end
+
+    def self.decode_variable_fact(data)
+      r = Reader.new(data)
+      [r.uint, decode_value(r)]
+    end
+
     def self.dump_self_switches(w)
       data = self_switch_data
       trues = data ? data.select { |_, v| v } : {}

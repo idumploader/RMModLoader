@@ -372,6 +372,7 @@ class Scene_Base
     bsmp_orig_update
     SteamAPI.run_callbacks
     bsmp_read_packets
+    $game_variables.bsmp_poll_array_changes if $game_variables and Graphics.frame_count % 30 == 0
     bsmp_update_ping
     # Keep the host's battle heartbeat alive even when it steps into a sub-scene
     # mid-fight — chiefly Scene_Equip via the in-battle "equip" command. Otherwise
@@ -463,12 +464,33 @@ class Game_Variables
   alias bsmp_orig_set []=
   def []=(variable_id, value)
     bsmp_orig_set(variable_id, value)
+    # Remember the last whole-array value, including writes received from peers.
+    # This prevents the periodic scan below from echoing a received fact.
+    @bsmp_array_facts ||= {}
+    if value.is_a?(Array) and BSMP::World.shared_variable?(variable_id)
+      @bsmp_array_facts[variable_id] = BSMP::World.encode_variable_fact(variable_id, value)
+    else
+      @bsmp_array_facts.delete(variable_id)
+    end
     return if $bsmp_applying_fact
     return if not bsmp_network_running?
     return if not BSMP::World.shared_variable?(variable_id)
-    # Shared variables are assumed integer (story counters); extend with the World
-    # value codec later if a shared var ever holds something else.
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::VARIABLE_CHANGED, 0, "#{variable_id};#{value.to_i}"))
+    data = value.is_a?(Array) ? @bsmp_array_facts[variable_id] : BSMP::World.encode_variable_fact(variable_id, value)
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::VARIABLE_CHANGED, 0, data))
+  end
+
+  # Array#[]= changes a variable's contents without calling Game_Variables#[]=.
+  # Scan shared arrays twice a second and send only those whose encoded value changed.
+  def bsmp_poll_array_changes
+    return if not bsmp_network_running?
+    @bsmp_array_facts ||= {}
+    @data.each_with_index do |value, id|
+      next if not value.is_a?(Array) or not BSMP::World.shared_variable?(id)
+      data = BSMP::World.encode_variable_fact(id, value)
+      next if @bsmp_array_facts[id] == data
+      @bsmp_array_facts[id] = data
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::VARIABLE_CHANGED, 0, data))
+    end
   end
 end
 

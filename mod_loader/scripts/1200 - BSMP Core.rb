@@ -65,14 +65,14 @@ module BSMP
 
     DEBUG = false
 
-    MAJOR_VERSION = 0
-    MINOR_VERSION = 2
+    MAJOR_VERSION = 1
+    MINOR_VERSION = 0
 
     # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire
     # changes bump it); a peer MINOR is accepted iff it falls in this range on BOTH
     # sides (mutual acceptance). Divergence inside the range is fine.
     ACCEPTED_MINOR_MIN = 0
-    ACCEPTED_MINOR_MAX = 2
+    ACCEPTED_MINOR_MAX = 0
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -341,9 +341,20 @@ module BSMP
     #            "current character" CE would target the WRONG actor.
     PERSONAL_VARIABLE_IDS    = [
       14,                 # current character (party leader actor id)
+      1, 2, 3,            # respawn point X / Y / MapID — CE3 writes on bonfire rest, CE12
+                          #  reads on death. Per-peer; script 1280 owns the join-time align
+                          #  (host's point via a snapshot extra). Blacklist must NOT copy the
+                          #  host's onto the guest or 1280's personal respawn is defeated.
     ]
     PERSONAL_VARIABLE_RANGES = []
-    PERSONAL_SWITCH_IDS      = []
+    PERSONAL_SWITCH_IDS      = [
+      4,                  # 魂在该地图 — where YOUR soul dropped (per-player death marker)
+      18,                 # 状态显示 — per-player UI status-display toggle
+      901, 902, 903, 904, 905, 906, 907, 908,  # NPC battle-assist "ally present" flags --
+                          #  ChangePartyMember only ran on one peer; LOCAL until a party-
+                          #  composition sync exists
+      1050, 1051, 1052,   # shop-open UI lock (transient, per-player)
+    ]
     PERSONAL_SWITCH_RANGES   = []
 
     # --- Co-op "local" common events (step 6.5) ---
@@ -1093,8 +1104,8 @@ module BSMP
     end
 
     def self.on_variable_changed(packet)
-      id, val = packet.data.split(';')
-      apply_fact { $game_variables[id.to_i] = val.to_i }
+      id, value = BSMP::World.decode_variable_fact(packet.data)
+      apply_fact { $game_variables[id] = value }
     end
 
     def self.on_self_switch_changed(packet)
