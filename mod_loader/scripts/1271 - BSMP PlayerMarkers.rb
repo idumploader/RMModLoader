@@ -6,7 +6,7 @@
 # One small Sprite PER peer. Each frame we only REPOSITION it (set x/y) — its little bitmap
 # is redrawn (the slow CPU draw_text) ONLY when its content actually changes: an on/off-screen
 # flip, the arrow direction, or a rename. No full-screen bitmap, no per-frame text work.
-# Tied to the map spriteset's lifecycle (disposed with it on a scene change).
+# Each map spriteset owns its markers and disposes them on a scene change.
 #==============================================================================
 
 $imported ||= {}
@@ -60,10 +60,12 @@ module BSMP
 
       def hide;    @sprite.visible = false; end
       def visible?; @sprite.visible; end
+      def disposed?; @sprite.disposed?; end
 
       def dispose
+        return if @sprite.disposed?
         @sprite.bitmap.dispose if @sprite.bitmap and not @sprite.bitmap.disposed?
-        @sprite.dispose unless @sprite.disposed?
+        @sprite.dispose
       end
 
       def render(glyph, text)
@@ -81,12 +83,11 @@ module BSMP
     end
 
     class << self
-      def update
+      def update(markers)
         unless active?
-          dispose_all
+          dispose_all(markers)
           return
         end
-        @markers ||= {}
         w   = Graphics.width
         h   = Graphics.height
         mid = $game_map.map_id
@@ -95,12 +96,14 @@ module BSMP
           next unless pl.map_id == mid
           id = pl.player_id
           seen[id] = true
-          (@markers[id] ||= Marker.new).place(pl, w, h)
+          marker = markers[id]
+          marker = markers[id] = Marker.new if marker.nil? or marker.disposed?
+          marker.place(pl, w, h)
         end
         # Drop markers for peers no longer on this map / in the session.
-        (@markers.keys - seen.keys).each do |id|
-          @markers[id].dispose
-          @markers.delete(id)
+        (markers.keys - seen.keys).each do |id|
+          markers[id].dispose
+          markers.delete(id)
         end
       end
 
@@ -109,10 +112,9 @@ module BSMP
           SceneManager.scene.is_a?(Scene_Map)
       end
 
-      def dispose_all
-        return unless @markers
-        @markers.each_value { |m| m.dispose }
-        @markers = nil
+      def dispose_all(markers)
+        markers.each_value { |m| m.dispose }
+        markers.clear
       end
 
       # One of the 8 arrow glyphs by dominant direction of (dx, dy).
@@ -140,12 +142,13 @@ class Spriteset_Map
   alias bsmp_markers_update update
   def update
     bsmp_markers_update
-    BSMP::PlayerMarkers.update
+    @bsmp_markers ||= {}
+    BSMP::PlayerMarkers.update(@bsmp_markers)
   end
 
   alias bsmp_markers_dispose dispose
   def dispose
-    BSMP::PlayerMarkers.dispose_all
+    BSMP::PlayerMarkers.dispose_all(@bsmp_markers) if @bsmp_markers
     bsmp_markers_dispose
   end
 end
