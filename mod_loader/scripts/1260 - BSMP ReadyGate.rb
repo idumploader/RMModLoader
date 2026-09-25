@@ -187,6 +187,72 @@ module BSMP
 end
 
 #==============================================================================
+# ■ Game_Player — wait BEFORE entering a walk-through touch gate
+#==============================================================================
+class Game_Player
+  # Keep the attempted step until consensus. Cancelling leaves the player on the
+  # approach side; accepting performs that step before the cutscene, preserving
+  # the coordinates expected by its move routes. Solid events already stop entry.
+  def bsmp_touch_gate_at(x, y)
+    return nil unless bsmp_network_running?
+    return nil if @move_route_forcing || $disable_player_move
+    return nil if $game_map.interpreter.running?
+    $game_map.events_xy(x, y).find do |event|
+      gid = BSMP.ready_gate_id($game_map.map_id, event.id)
+      gid && !BSMP::ReadyGate.completed?(gid) && !event.empty? &&
+        event.trigger_in?([1, 2]) && !event.normal_priority?
+    end
+  end
+
+  def bsmp_stop_at_touch_gate(event, method, args)
+    @move_succeed = false
+    event.start
+    if event.starting
+      @bsmp_gate_step = [$game_map.map_id, event.id, @x, @y, method, args]
+    end
+  end
+
+  def bsmp_take_gate_step(map_id, event_id)
+    step = @bsmp_gate_step
+    @bsmp_gate_step = nil
+    step if step && step[0] == map_id && step[1] == event_id
+  end
+
+  def bsmp_finish_gate_step(step)
+    return unless step && step[0] == $game_map.map_id
+    return unless @x == step[2] && @y == step[3]
+    send(step[4], *step[5])
+  end
+
+  alias bsmp_gate_move_straight move_straight
+  def move_straight(d, turn_ok = true)
+    x2 = $game_map.round_x_with_direction(@x, d)
+    y2 = $game_map.round_y_with_direction(@y, d)
+    event = bsmp_touch_gate_at(x2, y2)
+    if event && passable?(@x, @y, d)
+      set_direction(d) if turn_ok
+      bsmp_stop_at_touch_gate(event, :move_straight, [d, turn_ok])
+      return
+    end
+    bsmp_gate_move_straight(d, turn_ok)
+  end
+
+  alias bsmp_gate_move_diagonal move_diagonal
+  def move_diagonal(horz, vert)
+    x2 = $game_map.round_x_with_direction(@x, horz)
+    y2 = $game_map.round_y_with_direction(@y, vert)
+    event = bsmp_touch_gate_at(x2, y2)
+    if event && diagonal_passable?(@x, @y, horz, vert)
+      set_direction(horz) if @direction == reverse_dir(horz)
+      set_direction(vert) if @direction == reverse_dir(vert)
+      bsmp_stop_at_touch_gate(event, :move_diagonal, [horz, vert])
+      return
+    end
+    bsmp_gate_move_diagonal(horz, vert)
+  end
+end
+
+#==============================================================================
 # ■ Game_Interpreter — the bsmp_ready_gate Script call (parks the acting player)
 #==============================================================================
 class Game_Interpreter
@@ -195,9 +261,9 @@ class Game_Interpreter
   # the SAME gate — the default (map:event) is, since it's the same event on each
   # peer's copy of the map. Cancel button = back out (the event exits, no payoff).
   # Returns true if consensus was reached (run the rest of the page) or there was no
-  # gate to wait on (solo / lost session); false if the player cancelled (the event was
-  # already aborted via command_115, so the caller must not run the gated payload).
-  def bsmp_ready_gate(gate_id = nil)
+  # gate to wait on (solo / lost session); false if the player cancelled. By default
+  # abort the event; choice gates pass false to return to their menu instead.
+  def bsmp_ready_gate(gate_id = nil, abort_on_cancel = true)
     return true unless bsmp_network_running?  # solo: no gate, run the rest of the page
     gate_id = (gate_id || "#{@map_id}:#{@event_id}").to_s
     BSMP::ReadyGate.clear(gate_id)
@@ -212,10 +278,10 @@ class Game_Interpreter
       win.progress = BSMP::ReadyGate.ratio(gate_id)
       win.update
       break if BSMP::ReadyGate.done?(gate_id)
-      if Input.trigger?(:B)  # cancel: leave the gate, abort the event (no payoff)
+      if Input.trigger?(:B)  # cancel: leave the gate without running its payoff
         BSMP::ReadyGate.cancel(gate_id)
         win.dispose
-        command_115
+        command_115 if abort_on_cancel
         return false
       end
       Fiber.yield
@@ -236,9 +302,14 @@ class Game_Interpreter
   def setup(*args)
     bsmp_gate_setup(*args)
     @bsmp_gate_id = nil
+    @bsmp_gate_step = nil
+    @bsmp_gate_choices = {}
     @bsmp_kill_gated = false  # re-arm the kill-choice consensus gate for this event run
     ev = args[1].to_i
     return unless ev > 0 and $game_map
+    if @depth == 0
+      @bsmp_gate_step = $game_player.bsmp_take_gate_step(@map_id, ev)
+    end
     gid = BSMP.ready_gate_id(@map_id, ev)
     return unless gid
     return if BSMP::ReadyGate.completed?(gid)  # wall already passed this map visit
@@ -257,7 +328,13 @@ class Game_Interpreter
     if @bsmp_gate_id
       gid = @bsmp_gate_id
       @bsmp_gate_id = nil
-      bsmp_ready_gate(gid)
+      accepted = bsmp_ready_gate(gid)
+      step = @bsmp_gate_step
+      @bsmp_gate_step = nil
+      if accepted && step
+        $game_player.bsmp_finish_gate_step(step)
+        Fiber.yield while $game_player.moving?
+      end
     end
     bsmp_gate_run
   end
@@ -278,6 +355,16 @@ end
 # that follows is deduped by host authority, then transfer-follow pulls everyone to the
 # scene. Dissent is passive (not coming = veto); fine for a rare, momentous action.
 class Game_Interpreter
+  # Capture the actual menu entry point, including choices attached to Show Text
+  # and ChoiceEX's merged menus. Searching backwards from a branch would reopen
+  # only the last segment of a merged menu. Indent keeps nested menus independent.
+  alias bsmp_gate_setup_choices setup_choices
+  def setup_choices(params)
+    @bsmp_gate_choices ||= {}
+    @bsmp_gate_choices[@indent] = @index
+    bsmp_gate_setup_choices(params)
+  end
+
   alias bsmp_killgate_command_402 command_402
   def command_402
     # @branch[@indent] == @params[0] => this is the SELECTED When-branch (stock's own
@@ -285,10 +372,18 @@ class Game_Interpreter
     if not @bsmp_kill_gated and bsmp_network_running? and @branch[@indent] == @params[0]
       key = bsmp_gate_choice_key(@params[1])
       if key
+        choice_index = (@bsmp_gate_choices || {})[@indent]
+        unless bsmp_ready_gate("#{@map_id}:#{@event_id}:#{key}", choice_index.nil?)
+          if choice_index
+            @branch.delete(@indent)
+            @bsmp_kill_gated = false
+            # The interpreter increments @index after this command returns.
+            @index = choice_index - 1
+            Fiber.yield # don't pass the same cancel press to the reopened menu
+          end
+          return
+        end
         @bsmp_kill_gated = true
-        # False = cancelled; bsmp_ready_gate already aborted the event (command_115),
-        # so don't run the picked branch's body (the kill/imprison sequence).
-        return unless bsmp_ready_gate("#{@map_id}:#{@event_id}:#{key}")
       end
     end
     bsmp_killgate_command_402

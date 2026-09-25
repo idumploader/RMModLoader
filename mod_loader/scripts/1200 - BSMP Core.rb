@@ -463,6 +463,7 @@ module BSMP
     # event (on interact). For a fog with a "pass? yes/no" prompt where the gate should
     # come AFTER "yes", hand-place `bsmp_ready_gate("id")` in that branch instead.
     READY_GATE_EVENTS = {
+      80 => [[99, 100, 123, 124, 125, 126]], # Klein cutscene: one gate across all six touch tiles
       # 123 => [4, 7],      # map 123: events 4 and 7 are separate gates
       # 181 => [[4, 5, 6]], # map 181: events 4,5,6 are ONE fog wall -> one shared gate
       10  => [11],           # Boss fog

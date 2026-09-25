@@ -1,0 +1,264 @@
+# Standalone gate/movement regression harness; no RGSS or network required.
+require 'minitest/autorun'
+BasicNetworkPacket = Struct.new(:type, :from_id, :data)
+module BSMP
+  module Config
+    core = File.read(File.expand_path('../mod_loader/scripts/1200 - BSMP Core.rb', __dir__))
+    module_eval(core[/    READY_GATE_EVENTS = \{.*?^    \}/m])
+    CHOICE_GATE_WORDS = ['kill']
+  end
+  module Events
+    READY_GATE, READY_GATE_CANCEL, READY_GATE_SYNC = 1, 2, 3
+    HANDLERS = {}
+  end
+  class Progress_Window
+    attr_accessor :text, :progress
+    def update; end
+    def dispose; end
+  end
+  def self.host?; true; end
+  def self.battle_player_count; 2; end
+  def self.t(*); '%d/%d'; end
+end
+module Input
+  def self.trigger?(*); $cancel; end
+end
+def bsmp_network_running?; $network; end
+def bsmp_send_packet(*); end
+class Game_Interpreter
+  attr_reader :body_position
+  def initialize; @depth = 0; end
+  def setup(list, event_id = 0)
+    @map_id, @event_id, @aborted = $game_map.map_id, event_id, false
+    @fiber = Fiber.new { run; @fiber = nil }
+  end
+  def running?; !!@fiber; end
+  def update; @fiber.resume if running?; end
+  def run; @body_position = [$game_player.x, $game_player.y] unless @aborted; end
+  def command_115; @aborted = true; end
+  def command_402
+    if @branch[@indent] == @params[0]
+      @branch.delete(@indent)
+    else
+      @index += 1 while @list[@index + 1].indent > @indent
+    end
+  end
+  def setup_choices(params)
+    @menu_params = params
+  end
+end
+
+# Execute a small event with real gate hooks and the engine's index/branch rules.
+class ChoiceGateInterpreter < Game_Interpreter
+  Command = Struct.new(:code, :indent, :parameters)
+  attr_reader :menus, :effects
+  def setup(list, event_id = 7)
+    super
+    @list, @index, @branch, @menus, @effects = list, 0, {}, [], []
+  end
+  def run
+    while !@aborted && @index < @list.size
+      command = @list[@index]
+      @indent, @params = command.indent, command.parameters
+      case command.code
+      when 102
+        setup_choices(@params)
+        @menus << @params[0]
+        Fiber.yield until @branch.key?(@indent)
+      when 402 then command_402
+      when 900 then @effects << @params[0]
+      end
+      @index += 1
+    end
+  end
+  def choose(index); @branch[@indent] = index; end
+end
+
+class ChoiceGateTest < Minitest::Test
+  def setup
+    $network, $cancel = true, false
+    $bsmp_server = Struct.new(:server_user_id).new(1)
+    $game_map, $game_player = Game_Map.new, Game_Player.new
+    BSMP::ReadyGate.reset
+    c = ChoiceGateInterpreter::Command
+    @interpreter = ChoiceGateInterpreter.new
+    @interpreter.setup([
+      c.new(900, 0, [:before_menu]),
+      c.new(102, 0, [['Leave', 'Kill'], 1]),
+      c.new(402, 0, [0, 'Leave']),
+      c.new(900, 1, [:leave]),
+      c.new(402, 0, [1, 'Kill']),
+      c.new(900, 1, [:kill]),
+      c.new(404, 0, [])
+    ])
+    @interpreter.update
+  end
+  def cancel_gate
+    @interpreter.choose(1)
+    @interpreter.update
+    assert_equal [:before_menu], @interpreter.effects
+    $cancel = true
+    @interpreter.update
+    $cancel = false
+    @interpreter.update
+  end
+  def test_cancel_reopens_menu_and_can_select_other_option
+    cancel_gate
+    assert_equal [['Leave', 'Kill'], ['Leave', 'Kill']], @interpreter.menus
+    @interpreter.choose(0)
+    @interpreter.update
+    assert_equal [:before_menu, :leave], @interpreter.effects
+    refute @interpreter.running?
+  end
+  def test_retry_waits_again_and_only_runs_after_consensus
+    cancel_gate
+    @interpreter.choose(1)
+    @interpreter.update
+    assert @interpreter.running?
+    assert_equal [:before_menu], @interpreter.effects
+    BSMP::ReadyGate.host_add('80:7:c0', 2)
+    @interpreter.update
+    assert_equal [:before_menu, :kill], @interpreter.effects
+    refute @interpreter.running?
+  end
+  def test_repeated_cancel_never_runs_gated_branch
+    3.times { cancel_gate }
+    assert_equal 4, @interpreter.menus.size
+    assert_equal [:before_menu], @interpreter.effects
+  end
+end
+class Game_Map
+  attr_accessor :events, :interpreter
+  def initialize
+    @events = {}
+    @interpreter = Game_Interpreter.new
+  end
+  def map_id; 80; end
+  def setup(*); end
+  def events_xy(x, y); @events.values.select { |e| e.x == x && e.y == y }; end
+  def round_x_with_direction(x, d); (x + {4 => -1, 6 => 1}.fetch(d, 0)) % 100; end
+  def round_y_with_direction(y, d); (y + {8 => -1, 2 => 1}.fetch(d, 0)) % 100; end
+end
+class Game_Player
+  attr_accessor :x, :y, :blocked
+  def initialize; @x, @y, @direction = 89, 17, 6; end
+  def set_direction(d); @direction = d; end
+  def reverse_dir(d); 10 - d; end
+  def moving?; false; end
+  def passable?(*); !@blocked; end
+  def diagonal_passable?(*); !@blocked; end
+  def move_straight(d, turn_ok = true)
+    return unless passable?(@x, @y, d)
+    @x = $game_map.round_x_with_direction(@x, d)
+    @y = $game_map.round_y_with_direction(@y, d)
+  end
+  def move_diagonal(h, v)
+    return unless diagonal_passable?(@x, @y, h, v)
+    @x = $game_map.round_x_with_direction(@x, h)
+    @y = $game_map.round_y_with_direction(@y, v)
+  end
+end
+class GateEvent
+  attr_reader :id, :x, :y, :starting
+  attr_accessor :trigger, :empty
+  def initialize(id = 123, x = 90, y = 17)
+    @id, @x, @y, @trigger = id, x, y, 1
+  end
+  def trigger_in?(values); values.include?(@trigger); end
+  def normal_priority?; false; end
+  def empty?; !!@empty; end
+  def start; @starting = true; end
+end
+module DataManager
+  def self.load_game(*); true; end
+  def self.setup_new_game; end
+end
+load File.expand_path('../mod_loader/scripts/1260 - BSMP ReadyGate.rb', __dir__)
+
+class ReadyGateTest < Minitest::Test
+  def setup
+    $network, $cancel, $disable_player_move = true, false, false
+    $bsmp_server = Struct.new(:server_user_id).new(1)
+    $game_map, $game_player = Game_Map.new, Game_Player.new
+    $game_map.events[123] = GateEvent.new
+    BSMP::ReadyGate.reset
+  end
+  def position; [$game_player.x, $game_player.y]; end
+  def start_wait
+    $game_map.interpreter.setup([], 123)
+    $game_map.interpreter.update
+  end
+  def test_cancel_and_retry_cannot_cross
+    2.times do
+      $cancel = false
+      $game_player.move_straight(6)
+      assert_equal [89, 17], position
+      assert $game_map.events[123].starting
+      start_wait
+      assert $game_map.interpreter.running?
+      $cancel = true
+      $game_map.interpreter.update
+      assert_equal [89, 17], position
+      assert_nil $game_map.interpreter.body_position
+      refute BSMP::ReadyGate.completed?('80:g99')
+    end
+  end
+  def test_consensus_steps_onto_tile_before_body
+    $game_player.move_straight(6)
+    start_wait
+    BSMP::ReadyGate.host_add('80:g99', 2)
+    $game_map.interpreter.update
+    assert_equal [90, 17], $game_map.interpreter.body_position
+    $game_player.move_straight(6)
+    assert_equal [91, 17], position
+  end
+  def test_group_uses_one_gate
+    assert_equal ['80:g99'], [99, 100, 123, 124, 125, 126].map { |id| BSMP.ready_gate_id(80, id) }.uniq
+  end
+  def test_diagonal_wait_and_accept
+    $game_player.y = 16
+    $game_player.move_diagonal(6, 2)
+    assert_equal [89, 16], position
+    start_wait
+    BSMP::ReadyGate.host_add('80:g99', 2)
+    $game_map.interpreter.update
+    assert_equal [90, 17], $game_map.interpreter.body_position
+  end
+  def test_opposite_approach
+    $game_player.x = 91
+    $game_player.move_straight(4)
+    assert_equal [91, 17], position
+    start_wait
+    $cancel = true
+    $game_map.interpreter.update
+    assert_equal [91, 17], position
+  end
+  def test_empty_page_does_not_block
+    $game_map.events[123].empty = true
+    $game_player.move_straight(6)
+    assert_equal [90, 17], position
+  end
+  def test_offline_does_not_block
+    $network = false
+    $game_player.move_straight(6)
+    assert_equal [90, 17], position
+  end
+  def test_unconfigured_touch_event_does_not_block
+    $game_map.events[123] = GateEvent.new(999)
+    $game_player.move_straight(6)
+    assert_equal [90, 17], position
+  end
+  def test_impassable_tile_does_not_start_gate
+    $game_player.blocked = true
+    $game_player.move_straight(6)
+    assert_equal [89, 17], position
+    refute $game_map.events[123].starting
+  end
+  def test_disconnect_resumes_step_and_scene
+    $game_player.move_straight(6)
+    start_wait
+    $network = false
+    $game_map.interpreter.update
+    assert_equal [90, 17], $game_map.interpreter.body_position
+  end
+end
