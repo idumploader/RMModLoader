@@ -437,6 +437,7 @@ module BSMP
     # ONLY group events that are genuinely the SAME one-shot battle (same troop, shared
     # win-switch) — never distinct fights that merely reuse a troop. { map_id => [[ev,...]] }
     BATTLE_EVENT_GROUPS = {
+      80 => [[99, 100, 123, 124, 125, 126]], # Same Klein cutscene, troop 502; completion variable 77
       # 54 => [[10, 43, 51]],  # Map54: three adjacent scarecrow-fight copies (troop 716)
     }
 
