@@ -947,6 +947,10 @@ module BSMP
     # "op<US>arg" where op is a=add_text r=replace_text c=clear b=back_to 1=back_one.
     BATTLE_LOG            = 51
 
+    # Map-owner autorun start (map;event;page;run) and per-run battle outcome.
+    AUTORUN_START         = 57
+    AUTORUN_BATTLE_RESULT = 58
+
     HANDLERS = {
       PLAYER_JOINED            => method(:on_player_joined),
       PLAYER_MOVED             => method(:on_player_moved),

@@ -81,6 +81,9 @@ class Game_Interpreter
     if common_event
       child = Game_Interpreter.new(@depth + 1)
       child.setup(common_event.list, same_map? ? @event_id : 0)
+      # Explicit interpreter-local inheritance works on RGSS's cut-down Ruby
+      # 1.9.2 and cannot leak across Fiber.yield to parallel events.
+      child.instance_variable_set(:@bsmp_autorun_context, @bsmp_autorun_context)
       child.instance_variable_set(:@bsmp_local_ce, @bsmp_local_ce || BSMP.local_ce?(@params[0]))
       # Co-op death/loss mirror (step 6.5): when the battle authority's real IfLose
       # calls a SHARED common event (death), tell every other peer to run the same

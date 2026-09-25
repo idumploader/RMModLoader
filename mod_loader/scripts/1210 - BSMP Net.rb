@@ -125,6 +125,7 @@ module BSMP
       return if not SteamAPI.leave_lobby(@lobby_id)
       @lobby_id = nil
       @server_user_id = nil
+      BSMP::AutorunMirror.reset if defined?(BSMP::AutorunMirror)
       @handshake_state = :idle
       @handshake_frames = 0
       @world_synced = false
@@ -438,6 +439,7 @@ module BSMP
       return if not SteamAPI.leave_lobby(@lobby_id)
       @lobby_id = nil
       @server_user_id = nil
+      BSMP::AutorunMirror.reset if defined?(BSMP::AutorunMirror)
       @running = false
       @clients.clear
       @kicked = []   # ban-list is per lobby session
@@ -690,6 +692,12 @@ module BSMP
       if packet.type == Events::BATTLE_REQUEST
         Events.on_packet(packet)
         return
+      end
+      # Only the registered map owner may announce autoruns and their results.
+      if defined?(Events::AUTORUN_START) &&
+         [Events::AUTORUN_START, Events::AUTORUN_BATTLE_RESULT].include?(packet.type)
+        map_id = packet.data.to_s.split(';', 2)[0].to_i
+        return unless find_client(user_id) && BSMP::World.server_map_owners[map_id] == user_id
       end
       BSMP.debug_packet_log { "Got packet from #{user_id}, type=#{packet.type}, data=#{packet.data}" }
       # Cache the latest mob snapshot from the map owner before relaying — used as the
