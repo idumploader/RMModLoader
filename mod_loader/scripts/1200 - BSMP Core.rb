@@ -528,6 +528,7 @@ module BSMP
       # The host's registrar drops the leaver's map ownership (releasing the map for
       # reassignment). World owns this logic; Net just hands us the leaver id.
       BSMP::World.handle_player_leaved(packet.from_id)
+      BSMP::ReadyGate.handle_player_leaved(packet.from_id) if defined?(BSMP::ReadyGate)
     end
 
     # True when we're on a real map and this peer is on a DIFFERENT real map, so its

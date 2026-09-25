@@ -12,7 +12,11 @@ module BSMP
     def dispose; end
   end
   def self.host?; true; end
-  def self.battle_player_count; 2; end
+  def self.battle_player_count; 1 + ($bsmp_players || [2]).size; end
+  def self.debug_log; end
+  module World
+    def self.handle_player_leaved(id); end
+  end
   def self.t(*); '%d/%d'; end
 end
 load File.expand_path('../mod_loader/scripts/1202 - BSMP Config.rb', __dir__)
@@ -20,7 +24,7 @@ module Input
   def self.trigger?(*); $cancel; end
 end
 def bsmp_network_running?; $network; end
-def bsmp_send_packet(*); end
+def bsmp_send_packet(packet); ($sent_packets ||= []) << packet; end
 class Game_Interpreter
   attr_reader :body_position
   def initialize; @depth = 0; end
@@ -170,6 +174,62 @@ module DataManager
   def self.setup_new_game; end
 end
 load File.expand_path('../mod_loader/scripts/1260 - BSMP ReadyGate.rb', __dir__)
+
+# Exercise the real departure handler without loading Core's Steam/RGSS bootstrap.
+core = File.read(File.expand_path('../mod_loader/scripts/1200 - BSMP Core.rb', __dir__))
+departure = core[/    def self\.on_player_leaved\(packet\).*?^    end/m]
+raise 'Missing Core departure handler' unless departure
+BSMP::Events.module_eval(departure)
+
+class ReadyGateDepartureTest < Minitest::Test
+  def setup
+    $network, $cancel = true, false
+    $bsmp_players = [2]
+    $sent_packets = []
+    $bsmp_server = Struct.new(:server_user_id).new(1)
+    BSMP::ReadyGate.reset
+  end
+
+  def teardown
+    $bsmp_players = nil
+    $sent_packets = []
+  end
+
+  def leave(id)
+    BSMP::Events.on_player_leaved(BasicNetworkPacket.new(nil, id, ''))
+  end
+
+  def test_departure_releases_wait_without_cancel_or_network_shutdown
+    waiter = Fiber.new { Game_Interpreter.new.bsmp_ready_gate('after_battle', false) }
+    waiter.resume
+    refute BSMP::ReadyGate.done?('after_battle')
+    leave(2)
+    assert_equal 'after_battle;1;1;1', $sent_packets.last.data
+    assert_equal true, waiter.resume
+    assert $network
+    assert BSMP::ReadyGate.completed?('after_battle')
+  end
+
+  def test_departed_confirmation_is_removed_and_all_gates_are_recounted
+    $bsmp_players = [2, 3]
+    BSMP::ReadyGate.host_add('a', 1)
+    BSMP::ReadyGate.host_add('a', 2)
+    BSMP::ReadyGate.host_add('b', 1)
+    BSMP::ReadyGate.host_add('b', 3)
+    $sent_packets.clear
+    leave(2)
+    refute BSMP::ReadyGate.done?('a')
+    assert BSMP::ReadyGate.done?('b')
+    assert_equal ['a;1;2;0', 'b;2;2;1'], $sent_packets.map(&:data).sort
+    BSMP::ReadyGate.host_add('a', 3)
+    assert BSMP::ReadyGate.done?('a')
+  end
+
+  def test_departure_with_no_pending_gates_sends_nothing
+    leave(2)
+    assert_empty $sent_packets
+  end
+end
 
 class ReadyGateTest < Minitest::Test
   def setup

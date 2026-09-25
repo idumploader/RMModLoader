@@ -141,6 +141,16 @@ module BSMP
         host_broadcast(gate_id)
       end
 
+      # Called after the peer is removed from the live roster. Recount EVERY
+      # pending gate, including ones the departing player never confirmed.
+      def handle_player_leaved(pid)
+        return unless BSMP.host?
+        @host_sets.keys.each do |gate_id|
+          @host_sets[gate_id].delete(pid)
+          host_broadcast(gate_id)
+        end
+      end
+
       # Recount and tell everyone. need = live lobby size, so a mid-wait disconnect
       # lowers the bar. On completion the set is consumed so the gate can run again.
       def host_broadcast(gate_id)
