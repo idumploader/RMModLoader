@@ -2,11 +2,6 @@
 require 'minitest/autorun'
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
 module BSMP
-  module Config
-    core = File.read(File.expand_path('../mod_loader/scripts/1200 - BSMP Core.rb', __dir__))
-    module_eval(core[/    READY_GATE_EVENTS = \{.*?^    \}/m])
-    CHOICE_GATE_WORDS = ['kill']
-  end
   module Events
     READY_GATE, READY_GATE_CANCEL, READY_GATE_SYNC = 1, 2, 3
     HANDLERS = {}
@@ -20,6 +15,7 @@ module BSMP
   def self.battle_player_count; 2; end
   def self.t(*); '%d/%d'; end
 end
+load File.expand_path('../mod_loader/scripts/1202 - BSMP Config.rb', __dir__)
 module Input
   def self.trigger?(*); $cancel; end
 end
@@ -116,7 +112,7 @@ class ChoiceGateTest < Minitest::Test
     @interpreter.update
     assert @interpreter.running?
     assert_equal [:before_menu], @interpreter.effects
-    BSMP::ReadyGate.host_add('80:7:c0', 2)
+    BSMP::ReadyGate.host_add("80:7:c#{BSMP::Config::CHOICE_GATE_WORDS.index('kill')}", 2)
     @interpreter.update
     assert_equal [:before_menu, :kill], @interpreter.effects
     refute @interpreter.running?
