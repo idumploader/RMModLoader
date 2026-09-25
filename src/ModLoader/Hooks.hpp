@@ -10,6 +10,7 @@
 #include "Hooks/HttpServerHooks.hpp"
 #include "Hooks/FocusPauseHooks.hpp"
 #include "Hooks/ViewportEffectsHooks.hpp"
+#include "Hooks/ProfilerHooks.hpp"
 
 #include <array>
 
@@ -27,6 +28,7 @@ namespace rm_modloader {
 		apply_sprite_dispose_fix,
 		apply_http_server_hooks,
 		apply_focus_pause_hooks,
-		apply_viewport_effects
+		apply_viewport_effects,
+		apply_profiler_hooks
 	};
 }
