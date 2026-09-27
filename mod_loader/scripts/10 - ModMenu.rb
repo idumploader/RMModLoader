@@ -5,6 +5,7 @@
 # entries into. Entries are grouped into category tabs (Q/E to switch) and come
 # in a few kinds:
 #
+#   * window - opens a child ModMenu_CommandWindow from a factory block
 #   * action - runs a block on Enter
 #   * toggle - an ON/OFF flag
 #   * slider - an integer with a min/max/step, adjusted with Left/Right
@@ -31,12 +32,15 @@
 #            :values => [:easy, :normal, :hard], :default => :normal)
 #   M.action("Full heal", :category => "Cheats") { $game_party.members.each { |a| a.recover_all } }
 #
+#   M.window("Players", :category => "Co-op") { PlayersMenu_ListWindow.new }
+#
 #   # read a persisted value back anywhere:
 #   ModLoader::ModMenu[ "mymod.speed" ]      # => 4
 #
 # Navigation: Up/Down move, Left/Right adjust, Q/E (or PageUp/PageDown) switch
-# tab, Enter activates, Esc closes. While open the game is frozen, so the menu
-# is safe to pop up on the map, in battle, or in a menu scene.
+# tab, Enter activates, Esc closes. Game input is blocked while open;
+# the scene and network keep updating.
+# Child windows share that input capture and return to their parent on Escape.
 #
 # Dependencies: ModLoader::Keyboard (7), ModLoaderNVRAM (9), ModLoader input API
 #               (input_trigger?/input_repeat?). Loads after them (index 10), so
@@ -105,6 +109,14 @@ module ModMenu
     def on_ok(window)
       @block.call if @block
       window.request_close if @opts[:close_after]
+    end
+  end
+
+  # The factory returns a fresh ModMenu_CommandWindow, or nil to decline.
+  class WindowItem < ActionItem
+    def on_ok(window)
+      child = @block.call if @block
+      window.open_child(child) if child
     end
   end
 
@@ -281,8 +293,20 @@ module ModMenu
     def hotkey; ModLoader.nvram[:modmenu_hotkey] || DEFAULT_HOTKEY; end
     def hotkey=(vk); ModLoader.nvram[:modmenu_hotkey] = vk; end
 
-    # Whether the menu is currently capturing input (used to freeze the game).
+    # Whether a root menu (including its children) is currently open.
     def active?; @active ||= false; end
+
+    # Closing a menu must not also activate the game's Enter/Escape handler
+    # later in the same frame. Keep those keys captured until released.
+    def input_blocked?
+      return true if active?
+      return false unless @release_guard
+      keys = [ModLoader::Keyboard::RETURN, ModLoader::Keyboard::SPACE,
+              ModLoader::Keyboard::ESC, hotkey]
+      return true if Graphics.frame_count == @closed_frame ||
+                     keys.any? { |key| ModLoader.input_press?(key) }
+      @release_guard = false
+    end
 
     # Low-level: append a prebuilt Item to a category (creating the tab on first
     # use, preserving registration order).
@@ -303,6 +327,10 @@ module ModMenu
 
     def action(label, opts = {}, &block)
       register(ActionItem.new(label, opts, block), opts[:category] || DEFAULT_CATEGORY)
+    end
+
+    def window(label, opts = {}, &factory)
+      register(WindowItem.new(label, opts, factory), opts[:category] || DEFAULT_CATEGORY)
     end
 
     def toggle(label, opts = {})
@@ -341,15 +369,20 @@ module ModMenu
       text
     end
 
-    # Called by the window on open/close to freeze and thaw the game.
+    # Called by the root on open/dispose to capture and release input.
     def on_open
+      return if @active
+      @previous_executor_input = $executor_input_is_disabled
       @active = true
       $executor_input_is_disabled = true   # also mute executor binds / give popup
     end
 
     def on_close
+      return unless @active
       @active = false
-      $executor_input_is_disabled = false
+      @release_guard = true
+      @closed_frame = Graphics.frame_count
+      $executor_input_is_disabled = @previous_executor_input
       section.commit                       # one write-through for all edits
     end
   end
@@ -370,11 +403,11 @@ module Input
     alias modmenu_orig_dir8     dir8
   end
 
-  def self.trigger?(key); ModLoader::ModMenu.active? ? false : modmenu_orig_trigger?(key); end
-  def self.press?(key);   ModLoader::ModMenu.active? ? false : modmenu_orig_press?(key);   end
-  def self.repeat?(key);  ModLoader::ModMenu.active? ? false : modmenu_orig_repeat?(key);  end
-  def self.dir4; ModLoader::ModMenu.active? ? 0 : modmenu_orig_dir4; end
-  def self.dir8; ModLoader::ModMenu.active? ? 0 : modmenu_orig_dir8; end
+  def self.trigger?(key); ModLoader::ModMenu.input_blocked? ? false : modmenu_orig_trigger?(key); end
+  def self.press?(key);   ModLoader::ModMenu.input_blocked? ? false : modmenu_orig_press?(key);   end
+  def self.repeat?(key);  ModLoader::ModMenu.input_blocked? ? false : modmenu_orig_repeat?(key);  end
+  def self.dir4; ModLoader::ModMenu.input_blocked? ? 0 : modmenu_orig_dir4; end
+  def self.dir8; ModLoader::ModMenu.input_blocked? ? 0 : modmenu_orig_dir8; end
 end
 
 #==============================================================================
@@ -411,10 +444,130 @@ end
 # update_all_windows and auto-disposes it via dispose_all_windows on scene
 # change. It owns the header window and disposes it in #dispose.
 #==============================================================================
-class ModMenu_ListWindow < Window_Command
+# Shared modal command window. Only the scene-owned root is auto-updated by
+# RGSS; each parent owns, updates and disposes its one child explicitly.
+class ModMenu_CommandWindow < Window_Command
   K = ModLoader::Keyboard
+  attr_reader :closing, :child_window, :parent_window
 
-  attr_reader :closing
+  def initialize(x = 0, y = 0)
+    @closing = false
+    @input_armed = false
+    super(x, y)
+  end
+
+  def input_ready?
+    active && open? && !@closing && @input_armed
+  end
+
+  def arm_input
+    @input_armed = false
+  end
+
+  def input_held?
+    [K::RETURN, K::SPACE, K::ESC, K::UP, K::DOWN, K::LEFT, K::RIGHT,
+     K::W, K::A, K::S, K::D, K::Q, K::E, K::NEXT, K::PRIOR,
+     ModLoader::ModMenu.hotkey].any? { |key| ModLoader.input_press?(key) }
+  end
+
+  def update
+    return if disposed? || @closing
+    @input_armed = true if active && !@input_armed && !input_held?
+    # A child created during super must not see the key which opened it.
+    child = @child_window
+    super
+    if child && child.equal?(@child_window)
+      child.update unless child.disposed? || child.closing
+      close_child if child.disposed? || child.closing
+    end
+  end
+
+  def open_child(window)
+    return unless window
+    raise ArgumentError, "expected a ModMenu_CommandWindow" unless window.is_a?(ModMenu_CommandWindow)
+    raise ArgumentError, "window already owned or closed" if window.parent_window || window.disposed? || window.closing
+    raise ArgumentError, "a child window is already open" if @child_window
+    raise ArgumentError, "cannot open a child of a closed window" if disposed? || @closing
+    ancestor = self
+    while ancestor
+      raise ArgumentError, "cannot attach an ancestor as a child" if window.equal?(ancestor)
+      ancestor = ancestor.parent_window
+    end
+    @child_window = window
+    window.attach_to(self)
+    deactivate
+    window
+  end
+
+  def attach_to(parent)
+    @parent_window = parent
+    self.z = parent.z + 100
+    arm_input
+  end
+
+  def close_child
+    child, @child_window = @child_window, nil
+    child.dispose if child && !child.disposed?
+    unless @closing || disposed?
+      activate
+      arm_input
+    end
+  end
+
+  def request_close
+    return if @closing
+    @closing = true
+    deactivate
+  end
+
+  def close_menu
+    @parent_window ? @parent_window.close_menu : request_close
+  end
+
+  def dispose
+    return if disposed?
+    @closing = true
+    close_child
+    super
+  end
+
+  def vk_down?(*vks); vks.any? { |vk| ModLoader.input_repeat?(vk) }; end
+  def vk_pressed?(*vks); vks.any? { |vk| ModLoader.input_trigger?(vk) }; end
+
+  def process_cursor_move
+    return unless input_ready? && cursor_movable?
+    last = @index
+    move_index(+1) if vk_down?(K::DOWN, K::S)
+    move_index(-1) if vk_down?(K::UP, K::W)
+    Sound.play_cursor if @index != last
+  end
+
+  def move_index(dir)
+    return if item_max == 0
+    i = @index
+    item_max.times do
+      i = (i + dir) % item_max
+      break if command_enabled?(i)
+    end
+    select(i) if command_enabled?(i)
+  end
+
+  def select_first_enabled
+    select((0...item_max).find { |i| command_enabled?(i) } || 0)
+  end
+
+  def process_handling
+    return unless input_ready?
+    if vk_pressed?(K::ESC)
+      Sound.play_cancel
+      request_close
+    elsif vk_pressed?(K::RETURN, K::SPACE)
+      process_ok
+    end
+  end
+end
+
+class ModMenu_ListWindow < ModMenu_CommandWindow
 
   def initialize
     @cat_index = 0
@@ -506,14 +659,9 @@ class ModMenu_ListWindow < Window_Command
   end
 
   def dispose
+    return if disposed?
     super
     @header.dispose if @header && !@header.disposed?
-  end
-
-  def request_close
-    return if @closing
-    @closing = true
-    deactivate
     ModLoader::ModMenu.on_close
   end
 
@@ -523,29 +671,8 @@ class ModMenu_ListWindow < Window_Command
   #--------------------------------------------------------------------------
   # The game remaps WASD->arrows at the engine Input layer; we read raw VK, so
   # accept both arrows and WASD here.
-  def vk_down?(*vks);   vks.any? { |vk| ModLoader.input_repeat?(vk) }; end
-  def vk_pressed?(*vks); vks.any? { |vk| ModLoader.input_trigger?(vk) }; end
-
-  def process_cursor_move
-    return unless cursor_movable?
-    last = @index
-    move_index(+1) if vk_down?(K::DOWN, K::S)
-    move_index(-1) if vk_down?(K::UP,   K::W)
-    Sound.play_cursor if @index != last
-  end
-
-  def move_index(dir)
-    return if item_max == 0
-    i = @index
-    item_max.times do
-      i = (i + dir) % item_max
-      break if command_enabled?(i)
-    end
-    select(i) if command_enabled?(i)
-  end
-
   def process_handling
-    return unless open? && active
+    return unless input_ready?
     return switch_category(+1) if vk_pressed?(K::E, K::NEXT)
     return switch_category(-1) if vk_pressed?(K::Q, K::PRIOR)
     return request_close       if vk_pressed?(K::ESC)
@@ -593,11 +720,6 @@ class ModMenu_ListWindow < Window_Command
     refresh_header
     Sound.play_cursor
   end
-
-  def select_first_enabled
-    i = (0...item_max).find { |k| command_enabled?(k) }
-    select(i || 0)
-  end
 end
 
 #==============================================================================
@@ -612,7 +734,7 @@ class Scene_Base
 
   def update
     modmenu_orig_update          # update_all_windows already ran @modmenu_window
-    modmenu_update_hotkey
+    modmenu_update_hotkey unless @modmenu_window && @modmenu_window.closing
     if @modmenu_window && !@modmenu_window.disposed? && @modmenu_window.closing
       modmenu_dispose_window
     end
@@ -626,7 +748,7 @@ class Scene_Base
   def modmenu_update_hotkey
     return if ModLoader::ModMenu.empty?
     return unless ModLoader.input_trigger?(ModLoader::ModMenu.hotkey)
-    if @modmenu_window && !@modmenu_window.disposed? && @modmenu_window.active
+    if @modmenu_window && !@modmenu_window.disposed? && !@modmenu_window.closing
       @modmenu_window.request_close   # same hotkey toggles it shut
     else
       modmenu_open_window
