@@ -10,12 +10,32 @@ module BSMP
 end
 def bsmp_network_running?; BSMP.running; end
 
+# Exercise the real BSMP translation helper with an in-memory language store.
+module ModLoader::I18n
+  class << self
+    attr_accessor :language
+    def define(key, value); (@defaults ||= {})[key] ||= value; end
+    def t(key, default = nil)
+      define(key, default) if default
+      self[key]
+    end
+    def [](key)
+      ru = { 'bsmp.name_self' => 'Вы', 'bsmp.menu_you' => '(вы)',
+             'bsmp.menu_close' => 'Закрыть', 'bsmp.menu_cancel' => 'Отмена' }
+      (@language == :ru && ru[key]) || (@defaults || {})[key] || key
+    end
+  end
+end
+load File.expand_path('../mod_loader/scripts/1201 - BSMP I18n.rb', __dir__)
+
 load File.expand_path('../mod_loader/scripts/1267 - BSMP PlayersMenu.rb', __dir__)
 
 class BSMPPlayersMenuTest < Minitest::Test
   M = ModLoader::ModMenu
   K = ModLoader::Keyboard
+  CAT = "Co-op"
   def setup
+    ModLoader::I18n.language = :en
     ModLoader.held = ModLoader.triggered = []
     M.on_close
     M.instance_variable_set(:@release_guard, false)
@@ -35,7 +55,10 @@ class BSMPPlayersMenuTest < Minitest::Test
     def $bsmp_server.kicks; @kicks || []; end
     @peer = OpenStruct.new(:nickname => 'Peer', :location_name => 'Forest', :map_id => 2, :x => 4, :y => 5)
     $bsmp_players = OpenStruct.new(:bsmp_players => { 2 => @peer })
-    M.window('Players', :category => 'Co-op') { PlayersMenu_ListWindow.new }
+    source = File.read(File.expand_path('../mod_loader/scripts/1265 - BSMP ModMenu.rb', __dir__))
+    registration = source.split('# The roster builder', 2).last.split('#--- Lobby', 2).first
+    registration = registration[registration.index('menu.submenu')..-1]
+    M.category(CAT, :id => :bsmp) { |menu| eval(registration, binding) }
     @scene = Scene_Base.new
   end
   def teardown
@@ -47,6 +70,9 @@ class BSMPPlayersMenuTest < Minitest::Test
     Graphics.frame_count += 1
     @scene.update
   end
+  def select_item(window, id)
+    window.select(window.definition.items.index { |item| item.identifier == id })
+  end
   def root; @scene.instance_variable_get(:@modmenu_window); end
   def open_root
     tick(K::F10)
@@ -57,6 +83,31 @@ class BSMPPlayersMenuTest < Minitest::Test
     open_root
     tick(K::RETURN)
     root.child_window
+  end
+  def test_local_name_fallback_is_translated_but_actor_names_are_preserved
+    assert_equal 'Self', BSMP::PlayersMenu.self_name
+    ModLoader::I18n.language = :ru
+    assert_equal 'Self', BSMP::PlayersMenu.self_name
+    $game_party.battle_members.clear
+    assert_equal 'Вы', BSMP::PlayersMenu.self_name
+    $game_party = nil
+    ModLoader::I18n.language = :en
+    assert_equal 'You', BSMP::PlayersMenu.self_name
+  end
+  def test_open_windows_retranslate_without_roster_or_permission_changes
+    roster = open_roster
+    tick
+    tick(K::RETURN)
+    action = roster.child_window
+    select_item(action, 'bsmp.menu_cancel')
+    ModLoader::I18n.language = :ru
+    15.times { tick }
+    assert_equal 'Self  (вы)', roster.definition.items[1].label_text
+    assert_equal 'Закрыть', roster.definition.items.last.label_text
+    assert_equal 'Отмена', action.definition.items.last.label_text
+    assert_equal 'bsmp.menu_cancel', action.current_ext.identifier
+    assert_equal 2, roster.current_ext.identifier
+    assert_equal 'Peer', roster.current_ext.label
   end
   def test_child_focus_enter_carryover_and_escape_return
     menu = open_root
@@ -73,7 +124,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     tick
     tick(K::RETURN)
     action = roster.child_window
-    assert_instance_of PlayersMenu_ActionWindow, action
+    assert_instance_of ModMenu_SubmenuWindow, action
     assert_operator action.z, :>, roster.z
     tick(K::RETURN)
     assert_nil $game_player.transfer
@@ -126,16 +177,16 @@ class BSMPPlayersMenuTest < Minitest::Test
     @peer.nickname = 'Renamed'
     @peer.location_name = 'Village'
     15.times { tick }
-    assert_equal 'Renamed', roster.current_ext[:name]
-    assert_equal 'Village', roster.current_ext[:location]
-    assert_equal 2, roster.current_ext[:id]
+    assert_equal 'Renamed', roster.current_ext.label
+    assert_equal 'Village', roster.current_ext.instance_variable_get(:@opts)[:detail]
+    assert_equal 2, roster.current_ext.identifier
     tick(K::RETURN)
     action = roster.child_window
     $bsmp_players.bsmp_players.clear
     tick
     assert action.disposed?
     15.times { tick }
-    assert_equal :close, roster.current_symbol
+    assert_equal 'bsmp.menu_close', roster.current_ext.identifier
     assert_empty $bsmp_server.kicks
   end
   def test_teleport_resolves_latest_coordinates_and_closes_root
@@ -159,7 +210,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     action.process_ok
     assert_nil $game_player.transfer
     $game_party.in_battle = false
-    action.select_symbol(:kick)
+    select_item(action, :kick)
     BSMP.host = false
     action.process_ok
     assert_empty $bsmp_server.kicks
@@ -176,8 +227,8 @@ class BSMPPlayersMenuTest < Minitest::Test
     action = roster.child_window
     $game_party.in_battle = true
     tick
-    refute action.teleport_ok?
-    action.select_symbol(:kick)
+    refute BSMP::PlayersMenu.teleport_ok?(2)
+    select_item(action, :kick)
     tick(K::RETURN)
     assert_equal [2], $bsmp_server.kicks
     assert action.disposed?
@@ -191,14 +242,14 @@ class BSMPPlayersMenuTest < Minitest::Test
     parent_index = root.index
     root_updates, child_updates = root.updates, roster.updates
     tick(K::DOWN)
-    assert_equal :close, roster.current_symbol
+    assert_equal 'bsmp.menu_close', roster.current_ext.identifier
     assert_equal parent_index, root.index
     assert_equal root_updates + 1, root.updates
     assert_equal child_updates + 1, roster.updates
     tick
     tick(K::UP)
     tick(K::SPACE)
-    assert_instance_of PlayersMenu_ActionWindow, roster.child_window
+    assert_instance_of ModMenu_SubmenuWindow, roster.child_window
     tick(K::SPACE)
     assert_nil $game_player.transfer
   end
@@ -211,4 +262,19 @@ class BSMPPlayersMenuTest < Minitest::Test
     assert M.active?
     refute Input.press?(:C)
   end
+  def test_peer_builders_keep_distinct_ids_and_names_are_not_translation_keys
+    $bsmp_players.bsmp_players[3] = OpenStruct.new(
+      :nickname => 'Other peer', :location_name => 'Town', :map_id => 7, :x => 8, :y => 9)
+    roster = open_roster
+    assert_equal 2, roster.current_ext.identifier
+    tick
+    tick(K::RETURN)
+    tick
+    tick(K::RETURN)
+    assert_equal [2, 4, 5, 0], $game_player.transfer
+    defaults = ModLoader::I18n.instance_variable_get(:@defaults)
+    refute defaults.key?('Peer')
+    refute defaults.key?('Other peer')
+  end
+
 end

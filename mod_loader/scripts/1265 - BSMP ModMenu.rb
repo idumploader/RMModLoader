@@ -54,95 +54,94 @@ module BSMP
     end
 
     def self.install
-      #--- Session ------------------------------------------------------------
-      M.header("Session", :category => CAT)
-      M.action("Host lobby", :category => CAT, :close_after => true) { host! }
-      M.action("Leave session", :category => CAT, :close_after => true) { leave! }
-      # ModMenu owns the roster and its action child, including input/lifecycle.
-      M.window("Players", :category => CAT) do
-        if bsmp_network_running?
-          PlayersMenu_ListWindow.new
-        else
-          msgbox("BSMP: not connected.")
-          nil
+      M.category(CAT, :id => :bsmp) do |menu|
+        #--- Session ------------------------------------------------------------
+        menu.header("Session")
+        menu.action("Host lobby", :close_after => true) { host! }
+        menu.action("Leave session", :close_after => true) { leave! }
+        # The roster builder is loaded by script 1267 before the menu is opened.
+        menu.submenu("Players",
+                  :enabled => proc { bsmp_network_running? },
+                  :valid => proc { bsmp_network_running? },
+                  :refresh => proc { BSMP::PlayersMenu.roster_key },
+                  :back => "bsmp.menu_close") do |players|
+          BSMP::PlayersMenu.build(players)
         end
-      end
 
-      #--- Lobby --------------------------------------------------------------
-      M.header("Lobby", :category => CAT)
-      M.choice("Visibility", bind(:lobby_type).merge(
-               :category => CAT,
-               :values => [BSMP::Config::LOBBY_PRIVATE,
-                           BSMP::Config::LOBBY_FRIENDS_ONLY,
-                           BSMP::Config::LOBBY_PUBLIC,
-                           BSMP::Config::LOBBY_INVISIBLE],
-               :labels => ["Private", "Friends", "Public", "Invisible"]))
-      M.toggle("Verify same game", bind(:check_game).merge(
-               :category => CAT, :on_text => "ON", :off_text => "OFF"))
-      M.toggle("Strict content check", bind(:check_data_hash).merge(
-               :category => CAT, :on_text => "ON", :off_text => "OFF"))
-      M.slider("Max players", bind(:max_players).merge(
-               :category => CAT, :min => 2, :max => 16, :step => 1,
-               :gauge => [18, 10]))
+        #--- Lobby --------------------------------------------------------------
+        menu.header("Lobby")
+        menu.choice("Visibility", bind(:lobby_type).merge(
+                 :values => [BSMP::Config::LOBBY_PRIVATE,
+                             BSMP::Config::LOBBY_FRIENDS_ONLY,
+                             BSMP::Config::LOBBY_PUBLIC,
+                             BSMP::Config::LOBBY_INVISIBLE],
+                 :labels => ["Private", "Friends", "Public", "Invisible"]))
+        menu.toggle("Verify same game", bind(:check_game).merge(
+                 :on_text => "ON", :off_text => "OFF"))
+        menu.toggle("Strict content check", bind(:check_data_hash).merge(
+                 :on_text => "ON", :off_text => "OFF"))
+        menu.slider("Max players", bind(:max_players).merge(
+                 :min => 2, :max => 16, :step => 1,
+                 :gauge => [18, 10]))
 
-      #--- Battle -------------------------------------------------------------
-      M.header("Battle", :category => CAT)
-      # Stored in frames (~60/s); show and step in seconds.
-      M.slider("Turn timeout", bind(:battle_input_timeout_frames).merge(
-               :category => CAT, :min => 300, :max => 10800, :step => 300,
-               :gauge => [14, 6],
-               :format => proc { |f| "#{f / 60}s" }))
-      M.slider("Battle watchdog", bind(:battle_watchdog_frames).merge(
-               :category => CAT, :min => 0, :max => 3600, :step => 60,
-               :gauge => [14, 6],
-               :format => proc { |f| f <= 0 ? "off" : "#{f / 60}s" }))
-      # Per-peer kill switch for the double-battle dedup (a slow reader re-fighting a
-      # cutscene battle the group already won). Local only — turning it off just makes
-      # THIS peer re-fight; no desync.
-      M.toggle("Double-battle dedup", bind(:battle_dedup).merge(
-               :category => CAT, :on_text => "ON", :off_text => "OFF"))
+        #--- Battle -------------------------------------------------------------
+        menu.header("Battle")
+        # Stored in frames (~60/s); show and step in seconds.
+        menu.slider("Turn timeout", bind(:battle_input_timeout_frames).merge(
+                 :min => 300, :max => 10800, :step => 300,
+                 :gauge => [14, 6],
+                 :format => proc { |f| "#{f / 60}s" }))
+        menu.slider("Battle watchdog", bind(:battle_watchdog_frames).merge(
+                 :min => 0, :max => 3600, :step => 60,
+                 :gauge => [14, 6],
+                 :format => proc { |f| f <= 0 ? "off" : "#{f / 60}s" }))
+        # Per-peer kill switch for the double-battle dedup (a slow reader re-fighting a
+        # cutscene battle the group already won). Local only — turning it off just makes
+        # THIS peer re-fight; no desync.
+        menu.toggle("Double-battle dedup", bind(:battle_dedup).merge(
+                 :on_text => "ON", :off_text => "OFF"))
 
-      #--- Roster -------------------------------------------------------------
-      M.header("Roster", :category => CAT)
-      M.choice("Key mode", bind(:roster_mode).merge(
-               :category => CAT,
-               :values => [:hold, :toggle],
-               :labels => ["Hold", "Toggle"]))
+        #--- Roster -------------------------------------------------------------
+        menu.header("Roster")
+        menu.choice("Key mode", bind(:roster_mode).merge(
+                 :values => [:hold, :toggle],
+                 :labels => ["Hold", "Toggle"]))
 
-      #--- Diagnostics --------------------------------------------------------
-      M.header("Diagnostics", :category => CAT)
-      M.toggle("Debug log", bind(:debug).merge(:category => CAT))
-      M.toggle("Packet trace", bind(:debug_packets).merge(:category => CAT))
-      M.toggle("Log to file", bind(:log_to_file).merge(:category => CAT))
-      M.action("Mark log (bug here)", :category => CAT) { BSMP.mark_log("from menu") }
-      # World sync mode (host-authoritative). WHITELIST (default) = share only the SHARED_*
-      # allowlist, peer-local state stays private (a missed flag only desyncs). BLACKLIST =
-      # share everything except Config::PERSONAL_*, for when the allowlist has gaps and
-      # progress desyncs -- non-destructive (personal state is still protected). Stored as a
-      # Symbol; this toggle maps it (ON = :blacklist, OFF = :whitelist).
-      M.toggle("World sync: blacklist", :category => CAT, :on_text => "BLACKLIST", :off_text => "WHITELIST",
-               :get => proc { BSMP.settings.world_sync_mode == :blacklist },
-               :set => proc { |v| BSMP.settings.world_sync_mode = (v ? :blacklist : :whitelist) })
+        #--- Diagnostics --------------------------------------------------------
+        menu.header("Diagnostics")
+        menu.toggle("Debug log", bind(:debug))
+        menu.toggle("Packet trace", bind(:debug_packets))
+        menu.toggle("Log to file", bind(:log_to_file))
+        menu.action("Mark log (bug here)") { BSMP.mark_log("from menu") }
+        # World sync mode (host-authoritative). WHITELIST (default) = share only the SHARED_*
+        # allowlist, peer-local state stays private (a missed flag only desyncs). BLACKLIST =
+        # share everything except Config::PERSONAL_*, for when the allowlist has gaps and
+        # progress desyncs -- non-destructive (personal state is still protected). Stored as a
+        # Symbol; this toggle maps it (ON = :blacklist, OFF = :whitelist).
+        menu.toggle("World sync: blacklist", :on_text => "BLACKLIST", :off_text => "WHITELIST",
+                 :get => proc { BSMP.settings.world_sync_mode == :blacklist },
+                 :set => proc { |v| BSMP.settings.world_sync_mode = (v ? :blacklist : :whitelist) })
 
-      # Language lives in the loader's own "General" tab (12 - ModMenuDefaults),
-      # not here — it's a global ModLoader setting, not a co-op one.
+        # Language lives in the loader's own "General" tab (12 - ModMenuDefaults),
+        # not here — it's a global ModLoader setting, not a co-op one.
 
-      #--- Status -------------------------------------------------------------
-      M.header("Status", :category => CAT)
-      M.toggle("Status plate", bind(:show_status_plate).merge(
-               :category => CAT, :on_text => "ON", :off_text => "OFF"))
-      M.slider("Plate X", bind(:status_plate_x).merge(
-               :category => CAT, :min => 0, :max => 100, :step => 5,
-               :gauge => [14, 6], :format => proc { |v| "#{v}%" }))
-      M.slider("Plate Y", bind(:status_plate_y).merge(
-               :category => CAT, :min => 0, :max => 100, :step => 5,
-               :gauge => [14, 6], :format => proc { |v| "#{v}%" }))
-      M.action("Show co-op status", :category => CAT) do
-        if BSMP.respond_to?(:host?) and ($bsmp_server or $bsmp_client)
-          role = BSMP.host? ? "Host" : "Client"
-          msgbox("BSMP #{role}\nPlayers online: #{BSMP.battle_player_count}")
-        else
-          msgbox("BSMP: not connected.")
+        #--- Status -------------------------------------------------------------
+        menu.header("Status")
+        menu.toggle("Status plate", bind(:show_status_plate).merge(
+                 :on_text => "ON", :off_text => "OFF"))
+        menu.slider("Plate X", bind(:status_plate_x).merge(
+                 :min => 0, :max => 100, :step => 5,
+                 :gauge => [14, 6], :format => proc { |v| "#{v}%" }))
+        menu.slider("Plate Y", bind(:status_plate_y).merge(
+                 :min => 0, :max => 100, :step => 5,
+                 :gauge => [14, 6], :format => proc { |v| "#{v}%" }))
+        menu.action("Show co-op status") do
+          if BSMP.respond_to?(:host?) and ($bsmp_server or $bsmp_client)
+            role = BSMP.host? ? "Host" : "Client"
+            msgbox("BSMP #{role}\nPlayers online: #{BSMP.battle_player_count}")
+          else
+            msgbox("BSMP: not connected.")
+          end
         end
       end
     end
