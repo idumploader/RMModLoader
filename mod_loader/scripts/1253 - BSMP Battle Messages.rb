@@ -269,7 +269,7 @@ class Game_Message
   # drop its locally-generated lines — the host already mirrored them with the barrier.
   alias bsmp_msg_add add
   def add(text)
-    return if defined?(BSMP::BattleMsg) and BSMP::BattleMsg.suppress_local
+    return if BSMP::BattleMsg.suppress_local
     bsmp_msg_add(text)
   end
 end

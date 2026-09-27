@@ -534,8 +534,7 @@ class Game_SelfSwitches
     # APPLYING a world snapshot / live deltas (the guard below only stops re-broadcast,
     # not this log). debug_log's block form keeps the message unbuilt unless debug is
     # on, so a snapshot apply / flag-heavy battle event pays nothing here when off.
-    # defined?(BSMP) because this is a reopened core class that can fire pre-BSMP.
-    BSMP.debug_log { "set self_switch #{key.inspect}=#{value} applying=#{$bsmp_applying_fact} net=#{bsmp_network_running?}" } if defined?(BSMP)
+    BSMP.debug_log { "set self_switch #{key.inspect}=#{value} applying=#{$bsmp_applying_fact} net=#{bsmp_network_running?}" }
     return if $bsmp_applying_fact
     return if not bsmp_network_running?
     # A shared-cutscene event's self-switch is the per-peer "I watched it" latch —
@@ -555,7 +554,7 @@ end
 class Game_Interpreter
   alias bsmp_orig_command_121 command_121
   def command_121
-    mode = (defined?(BSMP) && $game_map) ?
+    mode = $game_map ?
              BSMP.personal_map_event_mode($game_map.map_id, @event_id) : nil
     return bsmp_orig_command_121 unless mode
     $bsmp_switch_filter = mode
@@ -599,7 +598,6 @@ end
 # WORLD_REQUEST (and everything else) for the whole message, stranding a joiner until the
 # message is dismissed. Read-only side; self-guarded so it's a no-op when not networked.
 def bsmp_net_pump
-  return unless defined?(SteamAPI)
   SteamAPI.run_callbacks
   bsmp_read_packets
 end

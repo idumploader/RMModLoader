@@ -135,15 +135,13 @@ end
 
 # One ensure per scene-loop invocation, not per frame. F12 and uncaught Ruby
 # errors must release the native hook even if they happen outside Graphics.update.
-if defined?(SceneManager) && SceneManager.respond_to?(:run)
-  module SceneManager
-    class << self
-      alias native_profiler_saved_run run
-      def run
-        native_profiler_saved_run
-      ensure
-        ModLoader::Profiler.abort_recording
-      end
+module SceneManager
+  class << self
+    alias native_profiler_saved_run run
+    def run
+      native_profiler_saved_run
+    ensure
+      ModLoader::Profiler.abort_recording
     end
   end
 end

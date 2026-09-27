@@ -751,14 +751,11 @@ end # module BSMP
 # moment they become non-owner and party_sync catches up). The map owner keeps
 # the stock check — it owns the post-battle interpreter and the loss.
 #==============================================================================
-if defined?(BSMP) and BSMP::World.respond_to?(:map_owner_here?)
 class Scene_Base
-  if method_defined?(:check_gameover)
-    alias bsmp_world_check_gameover check_gameover
-    def check_gameover
-      return if bsmp_network_running? and not BSMP::World.map_owner_here?
-      bsmp_world_check_gameover
-    end
+  alias bsmp_world_check_gameover check_gameover
+  def check_gameover
+    return if bsmp_network_running? and not BSMP::World.map_owner_here?
+    bsmp_world_check_gameover
   end
 end
 
@@ -776,7 +773,6 @@ module SceneManager
       bsmp_world_goto(scene_class)
     end
   end
-end
 end
 
 end # if defined?(BSMP)

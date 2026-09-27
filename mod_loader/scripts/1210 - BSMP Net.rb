@@ -116,12 +116,11 @@ module BSMP
     end
 
     def join_lobby(lobby_id)
-      return false if not initted?
       SteamAPI.join_lobby(lobby_id, @lobby_joined_callresult)
     end
 
     def leave_lobby
-      return false if not initted? or not @lobby_id
+      return false if not @lobby_id
       return if not SteamAPI.leave_lobby(@lobby_id)
       @lobby_id = nil
       @server_user_id = nil
@@ -135,17 +134,13 @@ module BSMP
     end
 
     def send_packet(packet)
-      return if not initted? or not connected?
+      return if not connected?
       Wire.send_framed(@server_user_id, @channel_id, packet, Config::SEND_FLAG_RELIABLE)
     end
 
     def read_packets
-      return if not initted? or not connected?
+      return if not connected?
       SteamAPI.read_basic_packets(@read_channel_id, @max_read_packets, self, :on_packet_read)
-    end
-
-    def initted?
-      return Object.const_defined?(:SteamAPI)
     end
 
     def connected?
@@ -430,12 +425,11 @@ module BSMP
     end
 
     def create_lobby(lobby_type, max_players)
-      return false if not initted?
       return SteamAPI.create_lobby(lobby_type, max_players, @lobby_created_callresult)
     end
 
     def leave_lobby
-      return false if not initted? or not @lobby_id
+      return false if not @lobby_id
       return if not SteamAPI.leave_lobby(@lobby_id)
       @lobby_id = nil
       @server_user_id = nil
@@ -461,7 +455,7 @@ module BSMP
     end
 
     def send_packet(packet)
-      return if not initted? or not running?
+      return if not running?
       oid = owner_id
       return unless oid.is_a?(Integer)   # owner not resolved yet -> skip (no clients yet anyway)
       packet.from_id = oid
@@ -469,19 +463,19 @@ module BSMP
     end
 
     def send_packet_to(client, packet)
-      return if not initted? or not running?
+      return if not running?
       Wire.send_framed(client.user_id, client.channel_id, packet, Config::SEND_FLAG_RELIABLE)
     end
 
     def send_packet_to_all(packet)
-      return if not initted? or not running?
+      return if not running?
       @clients.each do |client|
         send_packet_to(client, packet)
       end
     end
 
     def send_packet_to_all_except(packet, except_client)
-      return if not initted? or not running?
+      return if not running?
       @clients.each do |client|
         next if client.user_id == except_client.user_id
         send_packet_to(client, packet)
@@ -489,12 +483,8 @@ module BSMP
     end
 
     def read_packets
-      return if not initted? or not running?
+      return if not running?
       SteamAPI.read_basic_packets(@channel_id, @max_read_packets, self, :on_packet_read)
-    end
-
-    def initted?
-      return Object.const_defined?(:SteamAPI)
     end
 
     def running?

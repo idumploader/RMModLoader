@@ -36,19 +36,17 @@ end
 
 # Wrap the main loop. Guarded so an F12 reset (which re-runs the script list) can't
 # double-alias. SceneManager exists by now — it's an engine script, loaded before any
-# mod script — but guard anyway.
-if defined?(SceneManager)
-  module SceneManager
-    class << self
-      alias crashlog_orig_run run
-      def run
-        crashlog_orig_run
-      rescue Exception => e
-        # F12 reset is normal control flow — let rgss_main catch it and re-run.
-        raise if defined?(RGSSReset) and e.is_a?(RGSSReset)
-        CrashLog.write(e)
-        raise   # keep the native error dialog; we only added the log
-      end
+# mod script.
+module SceneManager
+  class << self
+    alias crashlog_orig_run run
+    def run
+      crashlog_orig_run
+    rescue Exception => e
+      # F12 reset is normal control flow — let rgss_main catch it and re-run.
+      raise if defined?(RGSSReset) and e.is_a?(RGSSReset)
+      CrashLog.write(e)
+      raise   # keep the native error dialog; we only added the log
     end
   end
 end

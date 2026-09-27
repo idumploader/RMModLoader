@@ -541,7 +541,6 @@ end
 # ('点选敌人的窗口' line 24). Re-define both with the SAME behaviour but nil-guarded; the
 # whiten is purely cosmetic, so skipping it when the sprite is gone is harmless (host /
 # single-player included).
-if defined?(Window_BattleEnemy)
 class Window_BattleEnemy < Window_Selectable
   def hide
     e = (@old_index != nil) ? old_enemy : nil
@@ -563,7 +562,6 @@ class Window_BattleEnemy < Window_Selectable
     end
     @old_index = @index
   end
-end
 end
 
 end # if defined?(BSMP)
