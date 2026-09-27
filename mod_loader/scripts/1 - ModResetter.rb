@@ -173,11 +173,25 @@ module ModResetter
     end
   end
 
+  # Named hooks are replaced on reload, so registrations do not accumulate.
+  # Run while patched methods still exist: owners can dispose windows/resources.
+  def self.before_reload(id, &block)
+    (@before_reload ||= {})[id] = block
+  end
+
+  def self.prepare_reload
+    (@before_reload || {}).values.each { |callback| callback.call }
+  end
+
   def self.restore_snapshot
+    prepare_reload
     restore_classes_snapshot
+    @prepared_reload = true
   end
 
   def self.execute_all_scripts
+    prepare_reload unless @prepared_reload
+    @prepared_reload = false
 
     # Clear the bundled scripts' IDL- $imported guards so they re-run on reload
     # (keep our own, or ModResetter would re-snapshot itself). Without this the

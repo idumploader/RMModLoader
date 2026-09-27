@@ -5,6 +5,7 @@
 # entries into. Entries are grouped into category tabs (Q/E to switch) and come
 # in a few kinds:
 #
+#   * submenu - a declarative collection of the same item types
 #   * window - opens a child ModMenu_CommandWindow from a factory block
 #   * action - runs a block on Enter
 #   * toggle - an ON/OFF flag
@@ -32,7 +33,21 @@
 #            :values => [:easy, :normal, :hard], :default => :normal)
 #   M.action("Full heal", :category => "Cheats") { $game_party.members.each { |a| a.recover_all } }
 #
-#   M.window("Players", :category => "Co-op") { PlayersMenu_ListWindow.new }
+#   # M.category("General", :id => :my_mod) { |tab| tab.submenu(...) { ... } }
+#   M.submenu("Display", :category => "General") do |menu|
+#     menu.header("Markers")
+#     menu.toggle("Names", :key => "show_names", :default => true)
+#     menu.slider("Size", :key => "marker_size", :default => 16,
+#                 :min => 8, :max => 32, :step => 2)
+#     menu.submenu("Advanced") { |child| child.action("Reset") { reset_markers } }
+#   end
+#   # Dynamic menus: :refresh => proc { content_version }, :valid => proc { active? }.
+#   # Their builder runs on open and when the key/language changes. Use :id for
+#   # stable selection and :get/:set or :key for values across rebuilds.
+#   # :enabled accepts a Boolean or proc. :translate => false is for user names.
+#   # Actions: :close_after => true closes this window; :all closes the menu.
+#   # Returning false from an action signals failure and keeps the window open.
+#   # M.window remains available for custom ModMenu_CommandWindow subclasses.
 #
 #   # read a persisted value back anywhere:
 #   ModLoader::ModMenu[ "mymod.speed" ]      # => 4
@@ -68,19 +83,33 @@ module ModMenu
     def initialize(label, opts = {})
       @label = label.to_s
       @opts  = opts
-      ModMenu.register_text(@label)   # so dump_templates lists it
+      ModMenu.register_text(@label) unless @opts[:translate] == false
     end
 
-    def selectable?; true;  end
+    def selectable?
+      value = @opts.fetch(:enabled, true)
+      value.respond_to?(:call) ? !!value.call : !!value
+    end
+    def identifier; @opts.fetch(:id, @label); end
 
     # The label resolved through I18n (the literal doubles as the key; an
     # untranslated label comes back unchanged).
-    def label_text; ModMenu.tr(@label); end
+    def label_text; @opts[:translate] == false ? @label : ModMenu.tr(@label); end
 
     # Draw one row. +window+ is the ModMenu_ListWindow, +rect+ its text rect.
     def draw(window, rect)
       window.reset_font_settings
-      window.draw_text(rect, label_text, 0)
+      window.change_color(window.normal_color, selectable?)
+      if @opts[:detail]
+        gap = 12
+        name_width = (rect.width * 0.45).to_i
+        window.draw_text(rect.x, rect.y, name_width, rect.height, label_text)
+        window.change_color(window.system_color, selectable?)
+        window.draw_text(rect.x + name_width + gap, rect.y,
+                         rect.width - name_width - gap, rect.height, @opts[:detail].to_s, 2)
+      else
+        window.draw_text(rect, label_text, 0)
+      end
     end
 
     def on_ok(window);    end
@@ -107,8 +136,14 @@ module ModMenu
     end
 
     def on_ok(window)
-      @block.call if @block
-      window.request_close if @opts[:close_after]
+      result = @block.call if @block
+      return false if result == false
+      if @opts[:close_after] == :all
+        window.close_menu
+      elsif @opts[:close_after]
+        window.request_close
+      end
+      result
     end
   end
 
@@ -187,7 +222,7 @@ module ModMenu
       ModMenu.register_text(off_text)
     end
 
-    def flip(window); self.value = !value; end
+    def flip(window); self.value = !value; true; end
     def on_text;  @opts[:on_text]  || "ON";  end
     def off_text; @opts[:off_text] || "OFF"; end
   end
@@ -272,6 +307,59 @@ module ModMenu
     end
   end
 
+  # Both the global category registry and a submenu collect the same items.
+  module EntryRegistration
+    def header(label, opts = {}); register(HeaderItem.new(label, opts), opts[:category]); end
+    def action(label, opts = {}, &block); register(ActionItem.new(label, opts, block), opts[:category]); end
+    def window(label, opts = {}, &block); register(WindowItem.new(label, opts, block), opts[:category]); end
+    def toggle(label, opts = {}); register(ToggleItem.new(label, opts), opts[:category]); end
+    def slider(label, opts = {}); register(SliderItem.new(label, opts), opts[:category]); end
+    def choice(label, opts = {}); register(ChoiceItem.new(label, opts), opts[:category]); end
+    def submenu(label, opts = {}, &block); register(SubmenuItem.new(label, opts, block), opts[:category]); end
+  end
+
+  class CategoryItems
+    include EntryRegistration
+    attr_reader :items
+    def initialize; @items = []; end
+    def register(item, category = nil); @items << item; item; end
+  end
+
+  class MenuDefinition
+    include EntryRegistration
+    attr_reader :items, :opts
+    def initialize(label, opts, block)
+      @label, @opts, @block = label, opts, block
+      rebuild unless dynamic?
+    end
+    def register(item, category = nil); @items << item; item; end
+    def dynamic?; !!@opts[:refresh]; end
+    def refresh_key; @opts[:refresh].call if dynamic?; end
+    def valid?; !@opts[:valid] || @opts[:valid].call; end
+    def prepare; rebuild if dynamic?; end
+    def rebuild
+      @items = [HeaderItem.new(@label, :translate => @opts[:translate])]
+      @block.call(self) if @block
+      @items << BackItem.new(@opts[:back] || 'Back')
+    end
+  end
+
+  class SubmenuItem < Item
+    attr_reader :definition
+    def initialize(label, opts, block)
+      super(label, opts)
+      @definition = MenuDefinition.new(label, opts, block)
+    end
+    def on_ok(window)
+      return false unless @definition.valid?
+      window.open_child(ModMenu_SubmenuWindow.new(@definition))
+    end
+  end
+
+  class BackItem < Item
+    def on_ok(window); window.request_close; end
+  end
+
   #--------------------------------------------------------------------------
   # Registry + public API.
   #--------------------------------------------------------------------------
@@ -311,6 +399,7 @@ module ModMenu
     # Low-level: append a prebuilt Item to a category (creating the tab on first
     # use, preserving registration order).
     def register(item, category = DEFAULT_CATEGORY)
+      category ||= DEFAULT_CATEGORY
       @items ||= {}
       unless @items.key?(category)
         @items[category] = []
@@ -321,29 +410,29 @@ module ModMenu
       item
     end
 
-    def header(label, opts = {})
-      register(HeaderItem.new(label, opts), opts[:category] || DEFAULT_CATEGORY)
+    # Replace this owner's contribution, leaving other mods in the category.
+    # Use distinct :id values when several builders contribute to the same tab.
+    def category(name, opts = {})
+      builder = CategoryItems.new
+      yield builder
+      @category_groups ||= {}
+      key = [name, opts[:id] || name]
+      previous = @category_groups[key] || []
+      list = items_for(name)
+      list.reject! { |item| previous.include?(item) }
+      builder.items.each { |item| register(item, name) }
+      @category_groups[key] = builder.items
+      builder
     end
 
-    def action(label, opts = {}, &block)
-      register(ActionItem.new(label, opts, block), opts[:category] || DEFAULT_CATEGORY)
+    def reset_registry
+      @root_window.dispose if @root_window && !@root_window.disposed?
+      on_close if active?
+      @items, @categories, @category_groups = {}, [], {}
+      @section = nil
     end
 
-    def window(label, opts = {}, &factory)
-      register(WindowItem.new(label, opts, factory), opts[:category] || DEFAULT_CATEGORY)
-    end
-
-    def toggle(label, opts = {})
-      register(ToggleItem.new(label, opts), opts[:category] || DEFAULT_CATEGORY)
-    end
-
-    def slider(label, opts = {})
-      register(SliderItem.new(label, opts), opts[:category] || DEFAULT_CATEGORY)
-    end
-
-    def choice(label, opts = {})
-      register(ChoiceItem.new(label, opts), opts[:category] || DEFAULT_CATEGORY)
-    end
+    include EntryRegistration
 
     # Resolve displayed text through I18n (11) when present. The text doubles as
     # the translation key; an untranslated string comes back unchanged. Pass a
@@ -370,7 +459,8 @@ module ModMenu
     end
 
     # Called by the root on open/dispose to capture and release input.
-    def on_open
+    def on_open(window = nil)
+      @root_window = window
       return if @active
       @previous_executor_input = $executor_input_is_disabled
       @active = true
@@ -380,6 +470,7 @@ module ModMenu
     def on_close
       return unless @active
       @active = false
+      @root_window = nil
       @release_guard = true
       @closed_frame = Graphics.frame_count
       $executor_input_is_disabled = @previous_executor_input
@@ -567,36 +658,7 @@ class ModMenu_CommandWindow < Window_Command
   end
 end
 
-class ModMenu_ListWindow < ModMenu_CommandWindow
-
-  def initialize
-    @cat_index = 0
-    @closing   = false
-    @lang      = ModLoader::ModMenu.language
-    super(menu_x, menu_y)        # Window_Command#initialize: builds list, activates
-    self.z = 2000
-    create_header
-    select_first_enabled
-    refresh_header
-    ModLoader::ModMenu.on_open
-  end
-
-  #--- geometry (called from inside super, so depend only on Graphics) ---
-  def window_width;  (Graphics.width * 0.8).to_i; end
-  def visible_line_number; [(Graphics.height * 0.6).to_i / line_height, 1].max; end
-  def header_height; fitting_height(2); end
-  def menu_x; (Graphics.width  - window_width) / 2; end
-  def menu_y; (Graphics.height - (window_height + header_height)) / 2 + header_height; end
-
-  def category; ModLoader::ModMenu.categories[@cat_index]; end
-
-  #--- list contents ---
-  def make_command_list
-    ModLoader::ModMenu.items_for(category).each do |item|
-      add_command(item.label, :entry, item.selectable?, item)
-    end
-  end
-
+module ModMenu_ItemDrawing
   # Delegate row drawing to the entry (handles its own label + value + colour).
   def draw_item(index)
     item = @list[index][:ext]
@@ -649,6 +711,124 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
     end
   end
 
+end
+
+# Standard item window: no custom class needed for settings or action lists.
+# :refresh => proc { comparable_key } rebuilds dynamic content on key changes.
+# :valid => proc { bool } closes a child when its subject/session disappears.
+class ModMenu_SubmenuWindow < ModMenu_CommandWindow
+  include ModMenu_ItemDrawing
+  attr_reader :definition
+  def initialize(definition)
+    @definition = definition
+    definition.prepare
+    @refresh_key = definition.refresh_key
+    @lang = ModLoader::ModMenu.language
+    super(0, 0)
+    center_window
+    select_first_enabled
+  end
+  def window_width; @definition.opts[:width] || (Graphics.width * 0.6).to_i; end
+  def visible_line_number
+    [@definition.items.size, [(Graphics.height - 48) / line_height, 1].max].min
+  end
+  def center_window
+    self.x = (Graphics.width - width) / 2
+    self.y = (Graphics.height - height) / 2
+  end
+  def make_command_list
+    @definition.items.each { |item| add_command(item.label, :entry, item.selectable?, item) }
+  end
+  def command_enabled?(index)
+    item = @list[index] && @list[index][:ext]
+    item && item.selectable?
+  end
+  def update
+    return request_close unless @definition.valid?
+    key = @definition.refresh_key
+    language = ModLoader::ModMenu.language
+    if key != @refresh_key || language != @lang
+      selected = current_ext && current_ext.identifier
+      old_top = top_row
+      @definition.prepare
+      @refresh_key, @lang = key, language
+      self.height = window_height
+      center_window
+      refresh
+      self.top_row = old_top
+      index = @definition.items.index { |item| item.identifier == selected }
+      index && command_enabled?(index) ? select(index) : select_first_enabled
+    end
+    super
+  end
+  def process_ok
+    return unless current_ext && command_enabled?(@index)
+    result = current_ext.on_ok(self)
+    result == false ? Sound.play_buzzer : Sound.play_ok
+    refresh unless disposed? || closing
+  end
+  def process_handling
+    return unless input_ready?
+    if vk_pressed?(K::ESC)
+      Sound.play_cancel
+      request_close
+    elsif vk_pressed?(K::RETURN, K::SPACE)
+      process_ok
+    elsif current_ext && command_enabled?(@index)
+      if vk_down?(K::LEFT, K::A)
+        current_ext.on_left(self); Sound.play_cursor; refresh
+      elsif vk_down?(K::RIGHT, K::D)
+        current_ext.on_right(self); Sound.play_cursor; refresh
+      end
+    end
+  end
+end
+
+class ModMenu_ListWindow < ModMenu_CommandWindow
+
+  def initialize
+    @cat_index = 0
+    @closing   = false
+    @lang      = ModLoader::ModMenu.language
+    super(menu_x, menu_y)        # Window_Command#initialize: builds list, activates
+    self.z = 2000
+    create_header
+    select_first_enabled
+    refresh_header
+    ModLoader::ModMenu.on_open(self)
+  end
+
+  def update
+    super
+    if !disposed? && !closing && language_changed?
+      refresh
+      refresh_header
+    end
+  end
+
+  #--- geometry (called from inside super, so depend only on Graphics) ---
+  def window_width;  (Graphics.width * 0.8).to_i; end
+  def visible_line_number; [(Graphics.height * 0.6).to_i / line_height, 1].max; end
+  def header_height; fitting_height(2); end
+  def menu_x; (Graphics.width  - window_width) / 2; end
+  def menu_y; (Graphics.height - (window_height + header_height)) / 2 + header_height; end
+
+  def category; ModLoader::ModMenu.categories[@cat_index]; end
+
+  def command_enabled?(index)
+    item = @list[index] && @list[index][:ext]
+    item && item.selectable?
+  end
+
+  #--- list contents ---
+  def make_command_list
+    ModLoader::ModMenu.items_for(category).each do |item|
+      add_command(item.label, :entry, item.selectable?, item)
+    end
+  end
+
+  include ModMenu_ItemDrawing
+
   def create_header
     @header = ModMenu_HeaderWindow.new(x, y - header_height, width)
     @header.z = z
@@ -680,8 +860,8 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
     item = current_ext
     return unless item && command_enabled?(@index)
     if vk_pressed?(K::RETURN, K::SPACE)
-      item.on_ok(self)
-      Sound.play_ok
+      result = item.on_ok(self)
+      result == false ? Sound.play_buzzer : Sound.play_ok
       apply_change
     elsif vk_down?(K::RIGHT, K::D)
       item.on_right(self); Sound.play_cursor; apply_change
@@ -766,6 +946,10 @@ class Scene_Base
     @modmenu_window.dispose unless @modmenu_window.disposed?
     @modmenu_window = nil
   end
+end
+
+if defined?(ModResetter) && ModResetter.respond_to?(:before_reload)
+  ModResetter.before_reload(:modmenu) { ModLoader::ModMenu.reset_registry }
 end
 
 end # not $imported["IDL-ModMenu"]
