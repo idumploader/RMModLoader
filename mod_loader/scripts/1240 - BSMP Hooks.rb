@@ -460,35 +460,67 @@ class Game_Switches
   end
 end
 
+# Runtime-only snapshots: never attach these to a saved Game_Variables object.
+module BSMP::VariableArraySnapshots
+  @owner = nil
+  @values = {}
+
+  def self.for_variables(owner)
+    if !@owner.equal?(owner)
+      @owner = owner
+      @values = {}
+    end
+    @values
+  end
+
+  def self.copy(value)
+    case value
+    when Array
+      value.map { |entry| copy(entry) }
+    when String
+      value.dup
+    else
+      value
+    end
+  end
+end
+
 class Game_Variables
+  def bsmp_array_snapshots
+    # Discard the serialized cache carried by saves made with the old code.
+    remove_instance_variable(:@bsmp_array_facts) if instance_variable_defined?(:@bsmp_array_facts)
+    BSMP::VariableArraySnapshots.for_variables(self)
+  end
+
   alias bsmp_orig_set []=
   def []=(variable_id, value)
     bsmp_orig_set(variable_id, value)
-    # Remember the last whole-array value, including writes received from peers.
-    # This prevents the periodic scan below from echoing a received fact.
-    @bsmp_array_facts ||= {}
-    if value.is_a?(Array) and BSMP::World.shared_variable?(variable_id)
-      @bsmp_array_facts[variable_id] = BSMP::World.encode_variable_fact(variable_id, value)
+    snapshots = bsmp_array_snapshots
+    shared = BSMP::World.shared_variable?(variable_id)
+    if value.is_a?(Array) && shared
+      # Also remember incoming facts, so polling does not echo them back.
+      snapshots[variable_id] = BSMP::VariableArraySnapshots.copy(value)
     else
-      @bsmp_array_facts.delete(variable_id)
+      snapshots.delete(variable_id)
     end
     return if $bsmp_applying_fact
     return if not bsmp_network_running?
-    return if not BSMP::World.shared_variable?(variable_id)
-    data = value.is_a?(Array) ? @bsmp_array_facts[variable_id] : BSMP::World.encode_variable_fact(variable_id, value)
+    return if not shared
+    data = BSMP::World.encode_variable_fact(variable_id, value)
     bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::VARIABLE_CHANGED, 0, data))
   end
 
-  # Array#[]= changes a variable's contents without calling Game_Variables#[]=.
-  # Scan shared arrays twice a second and send only those whose encoded value changed.
+  # In-place array mutations bypass []=. Compare independent snapshots first;
+  # serialize only changed arrays. Keep the ordinary scan, without an ID registry.
   def bsmp_poll_array_changes
+    snapshots = bsmp_array_snapshots
     return if not bsmp_network_running?
-    @bsmp_array_facts ||= {}
     @data.each_with_index do |value, id|
       next if not value.is_a?(Array) or not BSMP::World.shared_variable?(id)
+      # eql? distinguishes Integer from Float, as does the network value codec.
+      next if snapshots.key?(id) && snapshots[id].eql?(value)
       data = BSMP::World.encode_variable_fact(id, value)
-      next if @bsmp_array_facts[id] == data
-      @bsmp_array_facts[id] = data
+      snapshots[id] = BSMP::VariableArraySnapshots.copy(value)
       bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::VARIABLE_CHANGED, 0, data))
     end
   end
