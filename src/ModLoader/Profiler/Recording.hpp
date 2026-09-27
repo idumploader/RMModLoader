@@ -93,7 +93,9 @@ namespace rm_modloader::profiler {
             auto& stack = context.stack;
             const bool native = event.kind == CCall || event.kind == CReturn;
             // RGSS emits C_CALL before pushing the 44-byte control frame,
-            // C_RETURN after popping it. Ruby CALL/RETURN use their own frame.
+            // C_RETURN normally after popping it. Non-local block exits can
+            // emit C_RETURN while that native frame is still current.
+            // Ruby CALL/RETURN always use their own frame.
             const auto frame = native && event.cfp >= 44 ? event.cfp - 44 : event.cfp;
             if (event.kind == Call || event.kind == CCall) {
                 // A C exception may skip C_RETURN. Recover when execution has
@@ -106,14 +108,16 @@ namespace rm_modloader::profiler {
                 ++context.active_methods[event.method];
                 ++out.methods[event.method].calls;
             } else if (event.kind == Return || event.kind == CReturn) {
+                auto matches_return = [&](const Activation& candidate) {
+                    return candidate.method == event.method && candidate.native == native &&
+                        (candidate.cfp == frame || (native && candidate.cfp == event.cfp));
+                };
                 size_t found = stack.size();
                 while (found) {
                     const auto& candidate = stack[--found];
-                    if (candidate.method == event.method && candidate.cfp == frame &&
-                        candidate.native == native) break;
+                    if (matches_return(candidate)) break;
                 }
-                if (stack.empty() || stack[found].method != event.method ||
-                    stack[found].cfp != frame || stack[found].native != native) {
+                if (stack.empty() || !matches_return(stack[found])) {
                     ++out.unmatched_returns;
                     continue;
                 }
