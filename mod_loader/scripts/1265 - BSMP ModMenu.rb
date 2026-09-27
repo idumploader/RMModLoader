@@ -58,13 +58,13 @@ module BSMP
       M.header("Session", :category => CAT)
       M.action("Host lobby", :category => CAT, :close_after => true) { host! }
       M.action("Leave session", :category => CAT, :close_after => true) { leave! }
-      # Players overlay (1267): teleport to a peer; the host can also kick. Kept up here in
-      # Session for quick access. Closes this menu first; the overlay opens next frame.
-      M.action("Players", :category => CAT, :close_after => true) do
+      # ModMenu owns the roster and its action child, including input/lifecycle.
+      M.window("Players", :category => CAT) do
         if bsmp_network_running?
-          BSMP::PlayersMenu.request_open
+          PlayersMenu_ListWindow.new
         else
           msgbox("BSMP: not connected.")
+          nil
         end
       end
 
