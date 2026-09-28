@@ -1,6 +1,6 @@
 #==============================================================================
 # BSMP BS2 Bonfire Respawn — keep a joining guest from being stranded in the
-# co-op world, WITHOUT teaching the generic World snapshot anything about BS2's
+# co-op world, WITHOUT teaching the generic WorldSnapshot codec anything about BS2's
 # bonfire mechanic. All BS2-specific knowledge lives here; delete this file and
 # the mechanic is gone with zero changes elsewhere.
 #
@@ -20,7 +20,7 @@
 #      slice — see TODO at the bottom.)
 #
 # HOW THE DATA ARRIVES: the host's respawn point + current position ride along in
-# the world snapshot under a private extras key (BSMP::World.register_extra), so
+# the world snapshot under a private extras key (BSMP::WorldSnapshot.register_extra), so
 # they're delivered atomically with the world — no extra packet, no race. They are
 # NOT shared variables, so they never overwrite the guest's own personal vars 1-3;
 # we read them here and decide what to do. If the host is an older build that
@@ -31,7 +31,7 @@ $imported ||= {}
 if not $imported["IDL-BSMP-BS2-BonfireRespawn"]
 $imported["IDL-BSMP-BS2-BonfireRespawn"] = "1.0"
 
-if defined?(BSMP) && defined?(BSMP::World)
+if defined?(BSMP)
 
 module BSMP
   module BonfireRespawn
@@ -39,7 +39,7 @@ module BSMP
     V_X, V_Y, V_MAP = 1, 2, 3
 
     EXTRA_KEY = :bs2_spawn   # our private slot in the world snapshot
-    BLOB_VER  = 1            # sub-version of OUR payload (World never inspects it)
+    BLOB_VER  = 1            # sub-version of OUR payload (WorldSnapshot never inspects it)
 
     # --- policy knobs (tune in playtest) -------------------------------------
     # On join, set the guest's respawn point (vars 1-3) to the host's, so a death
@@ -56,14 +56,14 @@ module BSMP
         w = "".force_encoding("ASCII-8BIT")
         w << [BLOB_VER].pack("C")
         # respawn point (personal vars 1-3 on the host = host's last bonfire)
-        World.write_uint(w, nn($game_variables[V_MAP]))
-        World.write_uint(w, nn($game_variables[V_X]))
-        World.write_uint(w, nn($game_variables[V_Y]))
+        WorldSnapshot.write_uint(w, nn($game_variables[V_MAP]))
+        WorldSnapshot.write_uint(w, nn($game_variables[V_X]))
+        WorldSnapshot.write_uint(w, nn($game_variables[V_Y]))
         # host's live position (for the join-teleport)
-        World.write_uint(w, ($game_map ? $game_map.map_id : 0))
-        World.write_uint(w, ($game_player ? $game_player.x : 0))
-        World.write_uint(w, ($game_player ? $game_player.y : 0))
-        World.write_uint(w, ($game_player ? $game_player.direction : 2))
+        WorldSnapshot.write_uint(w, ($game_map ? $game_map.map_id : 0))
+        WorldSnapshot.write_uint(w, ($game_player ? $game_player.x : 0))
+        WorldSnapshot.write_uint(w, ($game_player ? $game_player.y : 0))
+        WorldSnapshot.write_uint(w, ($game_player ? $game_player.direction : 2))
         w
       end
 
@@ -72,7 +72,7 @@ module BSMP
         @host_respawn = nil
         @host_pos     = nil
         return if data.nil? || data.empty?
-        r = World::Reader.new(data)
+        r = WorldSnapshot::Reader.new(data)
         return if r.u8 != BLOB_VER          # unknown sub-version -> ignore (forward-compat)
         @host_respawn = [r.uint, r.uint, r.uint]        # [map, x, y]
         @host_pos     = [r.uint, r.uint, r.uint, r.uint] # [map, x, y, dir]
@@ -127,12 +127,12 @@ end
 
 # Carry the host's respawn point + position in the world snapshot. Both peers
 # register it; only the relevant direction fires (host dumps, guest loads).
-BSMP::World.register_extra(BSMP::BonfireRespawn::EXTRA_KEY,
+BSMP::WorldSnapshot.register_extra(BSMP::BonfireRespawn::EXTRA_KEY,
   proc { BSMP::BonfireRespawn.dump_blob },
   proc { |data| BSMP::BonfireRespawn.load_blob(data) })
 
 # React once the host's world has been applied.
-BSMP::World.after_apply { BSMP::BonfireRespawn.on_world_applied }
+BSMP::WorldSnapshot.after_apply { BSMP::BonfireRespawn.on_world_applied }
 
 # Re-arm the once-per-join latch whenever we leave a session (so a rejoin — even to
 # the same host — runs the join logic again).
@@ -152,6 +152,6 @@ BSMP.log("[BonfireRespawn] installed\n") if BSMP.respond_to?(:log)
 # host is, redirect to the host's live position (from $bsmp_players). Kept out of the
 # join path on purpose — it needs an interpreter/CE hook, not the world-apply hook.
 
-end # defined?(BSMP) && BSMP::World
+end # defined?(BSMP)
 
 end # $imported guard

@@ -12,7 +12,7 @@
 # world state (self-switches), so only the continuous position needs the wire.
 #
 # Authority is per-map: each map has a single owner that simulates its mobs
-# (BSMP::World.map_owner_here?); everyone else on that map puppets them to the
+# (BSMP::MapAuthority.map_owner_here?); everyone else on that map puppets them to the
 # owner's MOB_SYNC. A peer alone on a map owns it and simulates locally — there's
 # no one to desync against. Triggers/battles are untouched here (step 6).
 #
@@ -32,7 +32,7 @@ module BSMP
     # ours to simulate). Each entry is "id,x,y,dir[,op,speed,trans,forming]"; the event
     # glides or snaps to it (see Game_Event#bsmp_apply_sync). Unknown ids are skipped.
     def self.on_mob_sync(packet)
-      return if BSMP::World.map_owner_here?  # we're the source of this; ignore our echo
+      return if BSMP::MapAuthority.map_owner_here?  # we're the source of this; ignore our echo
       return if not $game_map
       parts = packet.data.split(';')
       return if parts.empty?
@@ -60,7 +60,7 @@ module BSMP
     # mirror it onto our copy. Setting balloon_id is read by Sprite_Character, so the
     # animation plays just as locally. Only applies to non-owners on the same map.
     def self.on_mob_balloon(packet)
-      return if BSMP::World.map_owner_here?  # we're the source; ignore echo
+      return if BSMP::MapAuthority.map_owner_here?  # we're the source; ignore echo
       return if not $game_map
       map_id, event_id, balloon = packet.data.split(';')
       return if map_id.to_i != $game_map.map_id
@@ -72,7 +72,7 @@ module BSMP
     # our copy too so it disappears in lockstep. erase() on a non-owner doesn't re-emit
     # (the hook only broadcasts on the owner).
     def self.on_mob_erase(packet)
-      return if BSMP::World.map_owner_here?  # we're the source; ignore echo
+      return if BSMP::MapAuthority.map_owner_here?  # we're the source; ignore echo
       return if not $game_map
       map_id, event_id = packet.data.split(';')
       BSMP.debug_log { "recv MOB_ERASE map=#{map_id} ev=#{event_id} (mymap=#{$game_map.map_id})" }
@@ -113,7 +113,7 @@ class Game_Event < Game_Character
   # The owner simulates; we puppet. Offline / single-player map_owner_here? is true,
   # so it pays nothing.
   def bsmp_puppet?
-    not BSMP::World.map_owner_here? and bsmp_mover?
+    not BSMP::MapAuthority.map_owner_here? and bsmp_mover?
   end
 
   # Suppress local autonomous movement while the host drives this mob; its position
@@ -190,8 +190,8 @@ class Game_Event < Game_Character
   alias_method :bsmp_orig_erase, :erase
   def erase
     bsmp_orig_erase
-    BSMP.log("erase ev=#{@id} map=#{$game_map ? $game_map.map_id : '?'} owner=#{BSMP::World.map_owner_here?}")
-    return if not BSMP::World.map_owner_here?
+    BSMP.log("erase ev=#{@id} map=#{$game_map ? $game_map.map_id : '?'} owner=#{BSMP::MapAuthority.map_owner_here?}")
+    return if not BSMP::MapAuthority.map_owner_here?
     return if not bsmp_network_running?
     return if not $game_map
     bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_ERASE, 0, "#{$game_map.map_id};#{@id}"))
@@ -254,7 +254,7 @@ class Game_Event < Game_Character
     alias_method :bsmp_orig_near_the_screen?, :near_the_screen?
     def near_the_screen?(dx = 12, dy = 8)
       return true if bsmp_orig_near_the_screen?(dx, dy)
-      return false if not BSMP::World.map_owner_here?
+      return false if not BSMP::MapAuthority.map_owner_here?
       return false if not $bsmp_players
       $bsmp_players.bsmp_players.each_value do |pl|
         next if pl.map_id != $game_map.map_id
@@ -271,7 +271,7 @@ class Game_Event < Game_Character
   # hostiles, so a non-owner should be able to pick them up / talk to them.
   alias bsmp_orig_trigger_in? trigger_in?
   def trigger_in?(triggers)
-    if BSMP::World.map_owner_here?
+    if BSMP::MapAuthority.map_owner_here?
       # While the owner is sweeping touch events at a REMOTE player's tile (co-op mob
       # battles, see bsmp_check_touch_event), only a mob may fire — a door / NPC /
       # other player-touch event there must NOT trigger on the owner just because a
@@ -294,7 +294,7 @@ class Game_Player
   alias bsmp_orig_update_nonmoving update_nonmoving
   def update_nonmoving(last_moving)
     bsmp_orig_update_nonmoving(last_moving)
-    bsmp_check_touch_event if BSMP::World.map_owner_here?
+    bsmp_check_touch_event if BSMP::MapAuthority.map_owner_here?
   end
 
   # True only during the sweep below, so trigger_in? can fire mobs but suppress
@@ -338,7 +338,7 @@ class Spriteset_Map
   # no remote player shares our map (no one to render them), so an owner wandering
   # alone spends nothing. "Only movers" + zlib keep the packet small.
   def bsmp_broadcast_mobs
-    return if not BSMP::World.map_owner_here?
+    return if not BSMP::MapAuthority.map_owner_here?
     return if not $game_map
     @bsmp_mob_tick = (@bsmp_mob_tick || 0) + 1
     return if @bsmp_mob_tick < BSMP::Config::MOB_SYNC_INTERVAL

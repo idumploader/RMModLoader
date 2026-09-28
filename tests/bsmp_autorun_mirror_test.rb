@@ -6,8 +6,10 @@ load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
 Page = Struct.new(:trigger, :list)
 EventData = Struct.new(:pages)
 module BSMP
-  module World
+  module MapAuthority
     def self.map_owner_here?; $owner; end
+  end
+  module WorldPolicy
     def self.world_owned_condition?(c); c; end
     def self.shared_cutscene_event?(*); false; end
   end

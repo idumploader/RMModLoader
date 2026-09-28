@@ -83,7 +83,7 @@ module BSMP
     bits << "pos=#{$game_player.x},#{$game_player.y}" if $game_player
     bits << "role=#{host? ? 'host' : (guest? ? 'guest' : 'solo')}"
     bits << "online=#{($bsmp_players ? $bsmp_players.size : 0) + 1}"
-    bits << "owner_here=#{BSMP::World.map_owner_here?}" if defined?(BSMP::World)
+    bits << "owner_here=#{BSMP::MapAuthority.map_owner_here?}" if defined?(BSMP::MapAuthority)
     bits << "in_battle=#{$game_party ? $game_party.in_battle : '?'}"
     line = "=== #{bits.join(' ')} ==="
     p "[BSMP] #{line}"

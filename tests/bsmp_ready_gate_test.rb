@@ -12,7 +12,7 @@ module BSMP
   def self.host?; true; end
   def self.battle_player_count; 1 + ($bsmp_players || [2]).size; end
   def self.debug_log; end
-  module World
+  module MapAuthority
     def self.handle_player_leaved(id); end
   end
   def self.t(*); '%d/%d'; end

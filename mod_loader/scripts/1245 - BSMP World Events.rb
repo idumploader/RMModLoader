@@ -28,7 +28,7 @@ class Game_Event < Game_Character
   # The page set is immutable, so memoize per event (recomputed on map reload).
   def bsmp_world_owned_event?
     return @bsmp_world_owned unless @bsmp_world_owned.nil?
-    @bsmp_world_owned = !@event.nil? && @event.pages.any? { |pg| BSMP::World.world_owned_condition?(pg.condition) }
+    @bsmp_world_owned = !@event.nil? && @event.pages.any? { |pg| BSMP::WorldPolicy.world_owned_condition?(pg.condition) }
   end
 
   # A non-owner guest skips running the map-owner's autorun/parallel pages. The map
@@ -41,7 +41,7 @@ class Game_Event < Game_Character
     # Autoruns now have a single source even when the lobby host is visiting a
     # guest-owned map. Parallel ownership keeps its existing behaviour.
     return false if not BSMP.guest? and @trigger != 3
-    return false if BSMP::World.map_owner_here?  # map owner runs its world events
+    return false if BSMP::MapAuthority.map_owner_here?  # map owner runs its world events
     return false if @trigger != 3 and @trigger != 4 # != autorun && != parallel
     return false if bsmp_shared_cutscene_event?  # story scene every peer watches
     bsmp_world_owned_event?
@@ -50,7 +50,7 @@ class Game_Event < Game_Character
   # Listed in Config::SHARED_CUTSCENE_EVENTS: an idempotent story cutscene the guest
   # should run locally too (not leave to the owner). @id is the event id on the map.
   def bsmp_shared_cutscene_event?
-    $game_map && BSMP::World.shared_cutscene_event?($game_map.map_id, @id)
+    $game_map && BSMP::WorldPolicy.shared_cutscene_event?($game_map.map_id, @id)
   end
 
   # Autorun (trigger 3): don't let it start, so the map interpreter never picks it

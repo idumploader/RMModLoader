@@ -276,7 +276,7 @@ module BSMP
       BSMP::UI.update_sync_overlay # dispose the overlay once we're done / timed out
     end
 
-    # Frames to hold a ready snapshot before the blocking World.load, so the sync
+    # Frames to hold a ready snapshot before the blocking WorldSnapshot.load, so the sync
     # overlay paints at least one frame first instead of the load freezing on a
     # blank screen.
     SYNC_PRE_FRAMES = 1
@@ -295,20 +295,20 @@ module BSMP
       @awaiting_world = false if @await_frames <= 0
     end
 
-    # Adopt the host's world. Deferred until World.ready? so it lands AFTER any
+    # Adopt the host's world. Deferred until WorldSnapshot.ready? so it lands AFTER any
     # DataManager.load_game (a guest joining from the menu then loading a save
     # would otherwise have the save's load() overwrite an early-applied world).
     # Re-attempted every frame from ensure_announced until we're in-game, then
     # consumed once (success, or a format-mismatch skip).
     def apply_pending_world
       return if not @pending_world
-      return if not World.ready? # not in-game yet — keep pending, retry next frame
+      return if not WorldSnapshot.ready? # not in-game yet — keep pending, retry next frame
       # Hold a frame so the sync overlay is on screen before the blocking load.
       if @sync_delay > 0
         @sync_delay -= 1
         return
       end
-      applied = World.load(@pending_world)
+      applied = WorldSnapshot.load(@pending_world)
       BSMP.debug_log { "World snapshot #{applied ? 'applied' : 'skipped'} (#{@pending_world.bytesize} B)" }
       @pending_world = nil
       @awaiting_world = false
@@ -358,7 +358,7 @@ module BSMP
       # Do NOT gate on owned_map_id: the offline Game_Map.setup already set it (under the
       # then-offline role, so no MAP_OWNERSHIP_REQUEST was ever sent). on_map_setup is
       # idempotent on the same map, so this just fires the now-correct guest request.
-      BSMP::World.on_map_setup($game_map.map_id) if $game_map
+      BSMP::MapAuthority.on_map_setup($game_map.map_id) if $game_map
     end
 
     def handle_world_snapshot(packet)
@@ -570,8 +570,8 @@ module BSMP
     end
 
     def send_world_snapshot(user_id)
-      return if not World.ready?
-      blob = World.dump
+      return if not WorldSnapshot.ready?
+      blob = WorldSnapshot.dump
       target = ServerClient.new(user_id, @channel_id)
       send_packet_to(target, BasicNetworkPacket.new(Protocol::WORLD_SNAPSHOT, @server_user_id, blob))
       BSMP.debug_log { "Sent world snapshot to #{user_id} (#{blob.bytesize} B raw)" }
@@ -653,12 +653,12 @@ module BSMP
       # We may already be in-game (host started playing before opening the lobby); in
       # that case Game_Map.setup ran while offline and the ownership table never got
       # our own claim. Re-claim the current map so its mobs/battles stream to guests.
-      # (World logic — this is just the trigger from the network layer.) Do NOT gate on
+      # (MapAuthority logic — this is just the trigger from the network layer.) Do NOT gate on
       # owned_map_id being nil: the offline Game_Map.setup already set it (under the
       # then-offline role, so host_claim_map never ran), so it's non-nil here even though
       # the registrar has no entry for us. on_map_setup is idempotent on the same map.
       if $game_map
-        BSMP::World.on_map_setup($game_map.map_id)
+        BSMP::MapAuthority.on_map_setup($game_map.map_id)
       end
     end
 
@@ -697,31 +697,16 @@ module BSMP
         send_world_snapshot(user_id) if find_client(user_id)
         return
       end
-      # Map-ownership registrar: point-to-point with the host, never relayed. The
-      # world logic (claim rules, reassign, snapshot cache) lives in BSMP::World.
-      if packet.type == Protocol::MAP_OWNERSHIP_REQUEST
-        BSMP::World.handle_ownership_request(user_id, packet.data.to_i)
-        return
-      end
-      if packet.type == Protocol::MAP_OWNERSHIP_RELEASE
-        BSMP::World.handle_ownership_release(user_id, packet.data.to_i)
-        return
-      end
+      return if MapAuthority.handle_control_packet(packet)
       # Battle request: point-to-point to the host (host is the single battle
       # authority). Never relayed — only the host runs the real Scene_Battle.
       if packet.type == Protocol::BATTLE_REQUEST
         Events.on_packet(packet)
         return
       end
-      # Only the registered map owner may announce autoruns and their results.
-      if [Protocol::AUTORUN_START, Protocol::AUTORUN_BATTLE_RESULT].include?(packet.type)
-        map_id = packet.data.to_s.split(';', 2)[0].to_i
-        return unless find_client(user_id) && BSMP::World.server_map_owners[map_id] == user_id
-      end
+      return unless MapAuthority.relay_allowed?(packet, self)
       BSMP.debug_packet_log { "Got packet from #{user_id}, type=#{packet.type}, data=#{packet.data}" }
-      # Cache the latest mob snapshot from the map owner before relaying — used as the
-      # initial state when ownership is reassigned (release / disconnect).
-      BSMP::World.cache_mob_snapshot_from_packet(packet) if packet.type == Protocol::MOB_SYNC
+      MapAuthority.observe_relay(packet)
       # Relay carries the plaintext data; send_packet_to re-frames per hop.
       client = find_client(user_id)
       if client

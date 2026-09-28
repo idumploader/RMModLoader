@@ -1,6 +1,6 @@
 #==============================================================================
 # BSMP Config — game-specific shared/personal state, event groups, gates and balance.
-# Loads after 1200 Core and before 1207 World. Core alone decides whether BSMP is
+# Loads after 1200 Core and before 1207 WorldSnapshot. Core alone decides whether BSMP is
 # available; this file only extends its Config namespace and never checks Steam.
 # Protocol constants and runtime preferences live in Protocol and Settings.
 #==============================================================================

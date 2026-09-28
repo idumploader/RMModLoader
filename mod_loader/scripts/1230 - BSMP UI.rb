@@ -349,7 +349,7 @@ module BSMP
 
   # Centered "syncing world" overlay, shown while the client is pulling/applying
   # the host's world: the WORLD_REQUEST round-trip on a save-load, and the (brief
-  # but blocking) World.load apply on a lobby join. Static — no per-frame redraw.
+  # but blocking) WorldSnapshot.load apply on a lobby join. Static — no per-frame redraw.
   class Sync_Window < Window
     TEXT_COLOR = Color.new(255, 255, 255, 255)
 

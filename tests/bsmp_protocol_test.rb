@@ -102,7 +102,7 @@ class BSMPProtocolTest < Minitest::Test
     $game_switches, $game_variables, $game_self_switches = {}, {}, {}
     dispatch(15, '73;1')
     dispatch(17, '80;123;A;1')
-    data = BSMP::World.encode_variable_fact(77, [1, 'два'])
+    data = BSMP::WorldSync.encode_variable_fact(77, [1, 'два'])
     dispatch(16, data)
     assert_equal true, $game_switches[73]
     assert_equal true, $game_self_switches[[80, 123, 'A']]
@@ -150,7 +150,7 @@ class BSMPProtocolTest < Minitest::Test
     event.instance_variable_set(:@forming, false)
     $game_map = Game_Map.new
     $game_map.map_id, $game_map.events = 80, {7 => event}
-    BSMP::World.instance_variable_set(:@map_owner_here, false)
+    BSMP::WorldSnapshot.instance_variable_set(:@map_owner_here, false)
     dispatch(21, '80;7,1,2,6')
     assert_equal [1, 2, 6, nil, nil, nil], event.received
     dispatch(21, '80;7,3,4,2,128,5,1,1')

@@ -4,7 +4,7 @@
 #
 #   bsmp_test             run everything
 #   bsmp_test_handshake   only BSMP::Handshake.validate verdicts
-#   bsmp_test_world       only the BSMP::World dump/apply roundtrip
+#   bsmp_test_world       only the BSMP::WorldSnapshot dump/apply roundtrip
 #
 # Each prints PASS/FAIL per case and a summary; the runner returns true iff all
 # passed. The interactive remote-player harness lives separately (TestGhost).
@@ -23,7 +23,7 @@ else
 module BSMPTests
 
   H = BSMP::Handshake
-  W = BSMP::World
+  W = BSMP::WorldSnapshot
 
   # --- runners -------------------------------------------------------------
 
@@ -147,7 +147,7 @@ module BSMPTests
 
     ratio = a.bytesize > 0 ? (packed.bytesize * 100 / a.bytesize) : 0
     p "  size: #{a.bytesize} B raw -> #{packed.bytesize} B on wire (#{ratio}%); " \
-      "sw=#{W.switch_count} var=#{W.variable_count} ss=#{self_switch_count}"
+      "sw=#{BSMP::WorldPolicy.switch_count} var=#{BSMP::WorldPolicy.variable_count} ss=#{self_switch_count}"
 
     expect("load returned true", loaded == true)
     equal = (a == b)
@@ -158,8 +158,8 @@ module BSMPTests
   end
 
   def self.mutate_world
-    (1..W.switch_count).each { |i| $game_switches[i] = !$game_switches[i] }
-    (1..W.variable_count).each do |i|
+    (1..BSMP::WorldPolicy.switch_count).each { |i| $game_switches[i] = !$game_switches[i] }
+    (1..BSMP::WorldPolicy.variable_count).each do |i|
       v = $game_variables[i]
       $game_variables[i] = v + 1 if v.is_a?(Integer)
     end
@@ -204,22 +204,22 @@ module BSMPTests
       s_ranges.clear
       s_ids << 42
       s_ranges << (100..200)
-      expect("allowlist id is shared",      BSMP::World.shared_switch?(42))
-      expect("range id is shared",          BSMP::World.shared_switch?(150))
-      expect("range bounds inclusive",      BSMP::World.shared_switch?(100) && BSMP::World.shared_switch?(200))
-      expect("unlisted id not shared",      !BSMP::World.shared_switch?(43))
-      expect("out-of-range id not shared",  !BSMP::World.shared_switch?(201))
+      expect("allowlist id is shared",      BSMP::WorldPolicy.shared_switch?(42))
+      expect("range id is shared",          BSMP::WorldPolicy.shared_switch?(150))
+      expect("range bounds inclusive",      BSMP::WorldPolicy.shared_switch?(100) && BSMP::WorldPolicy.shared_switch?(200))
+      expect("unlisted id not shared",      !BSMP::WorldPolicy.shared_switch?(43))
+      expect("out-of-range id not shared",  !BSMP::WorldPolicy.shared_switch?(201))
 
       # world-owned page classification (drives guest-side cutscene suppression)
-      expect("self-switch page is world-owned",    BSMP::World.world_owned_condition?(cond(:self_switch_valid => true)))
-      expect("shared switch1 page is world-owned", BSMP::World.world_owned_condition?(cond(:switch1_valid => true, :switch1_id => 42)))
-      expect("local switch1 page not world-owned", !BSMP::World.world_owned_condition?(cond(:switch1_valid => true, :switch1_id => 43)))
-      expect("unconditional page not world-owned", !BSMP::World.world_owned_condition?(cond))
+      expect("self-switch page is world-owned",    BSMP::WorldPolicy.world_owned_condition?(cond(:self_switch_valid => true)))
+      expect("shared switch1 page is world-owned", BSMP::WorldPolicy.world_owned_condition?(cond(:switch1_valid => true, :switch1_id => 42)))
+      expect("local switch1 page not world-owned", !BSMP::WorldPolicy.world_owned_condition?(cond(:switch1_valid => true, :switch1_id => 43)))
+      expect("unconditional page not world-owned", !BSMP::WorldPolicy.world_owned_condition?(cond))
 
       # shared-cutscene allowlist (guests DO run it; its self-switch stays per-peer)
-      expect("listed cutscene event is shared",  BSMP::World.shared_cutscene_event?(358, 22))
-      expect("other event on listed map is not", !BSMP::World.shared_cutscene_event?(358, 23))
-      expect("event on unlisted map is not",     !BSMP::World.shared_cutscene_event?(999, 22))
+      expect("listed cutscene event is shared",  BSMP::WorldPolicy.shared_cutscene_event?(358, 22))
+      expect("other event on listed map is not", !BSMP::WorldPolicy.shared_cutscene_event?(358, 23))
+      expect("event on unlisted map is not",     !BSMP::WorldPolicy.shared_cutscene_event?(999, 22))
     ensure
       s_ids.replace(saved_ids)
       s_ranges.replace(saved_ranges)

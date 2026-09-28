@@ -3,12 +3,9 @@ require_relative 'support/bsmp_rgss'
 module BSMP; end
 load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
 module BSMP
-  module World
+  module WorldPolicy
     def self.shared_variable?(id); id != 2; end
-    def self.encode_variable_fact(id, value)
-      $encoded += 1
-      Marshal.dump([id, value])
-    end
+
   end
 end
 class Game_Variables
@@ -19,6 +16,12 @@ end
 def bsmp_network_running?; $network; end
 def bsmp_send_packet(packet); $sent << Marshal.load(packet.data); end
 load File.expand_path('../mod_loader/scripts/1209 - BSMP WorldSync.rb', __dir__)
+module BSMP::WorldSync
+    def self.encode_variable_fact(id, value)
+      $encoded += 1
+      Marshal.dump([id, value])
+    end
+end
 
 class VariableArrayTest < Minitest::Test
   def setup

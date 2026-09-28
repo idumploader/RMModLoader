@@ -11,6 +11,32 @@ $imported["IDL-BSMP-Players"] = "1.0"
 if defined?(BSMP)
 
 module BSMP
+  # --- map / location naming ------------------------------------------------
+  # BSMP.* location helpers shared by player announcements, UI and diagnostics.
+
+  # Best human name for OUR current map: the lore display_name (the on-screen
+  # banner) if set, else the editor tree name. Broadcast with PLAYER_CHANGED_MAP
+  # so viewers show a real location without loading the peer's map.
+  def self.current_location_name
+    name = $game_map.display_name.to_s
+    if name.empty? and $data_mapinfos and $data_mapinfos[$game_map.map_id]
+      name = $data_mapinfos[$game_map.map_id].name.to_s
+    end
+    name
+  end
+
+  # PLAYER_CHANGED_MAP payload: "map_id;location_name".
+  def self.current_map_payload
+    "#{$game_map.map_id};#{current_location_name}"
+  end
+
+  # Local fallback name for an arbitrary map id (editor tree name); used when a
+  # peer didn't send a name. "?" if unknown.
+  def self.location_name(map_id)
+    info = $data_mapinfos ? $data_mapinfos[map_id] : nil
+    (info and info.name and not info.name.empty?) ? info.name : "?"
+  end
+
 
   class Player_Character < Game_Character
 
@@ -222,8 +248,8 @@ module BSMP
       BSMP.debug_log { "Player #{packet.from_id} leaved" }
       $bsmp_players.delete(packet.from_id)
       # The host's registrar drops the leaver's map ownership (releasing the map for
-      # reassignment). World owns this logic; Net just hands us the leaver id.
-      BSMP::World.handle_player_leaved(packet.from_id)
+      # reassignment). MapAuthority owns this logic; Net just hands us the leaver id.
+      BSMP::MapAuthority.handle_player_leaved(packet.from_id)
       BSMP::ReadyGate.handle_player_leaved(packet.from_id) if defined?(BSMP::ReadyGate)
     end
 

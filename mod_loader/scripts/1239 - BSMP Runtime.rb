@@ -25,8 +25,8 @@ module BSMP
       # integer compare per frame, every scene) is independent of the alias chain —
       # on_map_setup is idempotent on the same map_id, so the polling is a no-op once
       # owned_map_id matches the current map.
-      if $game_map and BSMP::World.owned_map_id != $game_map.map_id
-        BSMP::World.on_map_setup($game_map.map_id)
+      if $game_map and BSMP::MapAuthority.owned_map_id != $game_map.map_id
+        BSMP::MapAuthority.on_map_setup($game_map.map_id)
       end
       # "Bug here" marker: drop a context-stamped line into the log on the hotkey
       # (raw VK, so it works even while the game's own Input is frozen by a menu).

@@ -30,7 +30,7 @@ module BSMP
     end
 
     def self.announce(list, event_id)
-      return unless bsmp_network_running? && World.map_owner_here?
+      return unless bsmp_network_running? && MapAuthority.map_owner_here?
       event = $game_map.events[event_id]
       return unless eligible?(event)
       page = pages(event).index { |p| p.list.equal?(list) && p.trigger == 3 }
@@ -51,7 +51,7 @@ module BSMP
       fields = packet.data.to_s.split(';')
       return unless fields.size == 4 && fields[0, 3].all? { |s| s =~ /\A\d+\z/ }
       map, event_id, page = fields[0, 3].map { |s| s.to_i }
-      return unless map == $game_map.map_id && !World.map_owner_here?
+      return unless map == $game_map.map_id && !MapAuthority.map_owner_here?
       event = $game_map.events[event_id]
       return unless eligible?(event)
       definition = pages(event)[page]

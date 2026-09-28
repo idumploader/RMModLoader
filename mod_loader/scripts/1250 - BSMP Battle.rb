@@ -419,7 +419,7 @@ module BSMP
     # peer can't drive us into an arbitrary common event.
     def self.on_mirror_ce(packet)
       id = packet.data.to_i
-      return unless BSMP.shared_ce?(id)
+      return unless BSMP::WorldPolicy.shared_ce?(id)
       BSMP::Battle.pending_mirror_ce = id
     end
 

@@ -32,6 +32,20 @@ end
 
 module BSMP
   module WorldSync
+    # Live variable facts use exactly the same value codec as world snapshots.
+    # The packet's payload is binary: unsigned variable id, then one typed value.
+    def self.encode_variable_fact(id, value)
+      w = "".force_encoding("ASCII-8BIT")
+      WorldSnapshot.write_uint(w, id)
+      WorldSnapshot.encode_value(w, value)
+      w
+    end
+
+    def self.decode_variable_fact(data)
+      r = WorldSnapshot::Reader.new(data)
+      [r.uint, WorldSnapshot.decode_value(r)]
+    end
+
     # --- live world-state facts (applied with the anti-echo guard) ---
 
     def self.on_switch_changed(packet)
@@ -40,7 +54,7 @@ module BSMP
     end
 
     def self.on_variable_changed(packet)
-      id, value = BSMP::World.decode_variable_fact(packet.data)
+      id, value = BSMP::WorldSync.decode_variable_fact(packet.data)
       apply_fact { $game_variables[id] = value }
     end
 
@@ -80,7 +94,7 @@ class Game_Switches
     bsmp_orig_set(switch_id, value)
     return if $bsmp_applying_fact
     return if not bsmp_network_running?
-    return if not BSMP::World.shared_switch?(switch_id)
+    return if not BSMP::WorldPolicy.shared_switch?(switch_id)
     # Per-map-event filter (set by command_121 below from Config::PERSONAL_MAP_EVENTS):
     # :on_only keeps an OFF write LOCAL — the ferry dock's transient "I'm standing here"
     # toggle, vs the ON write which carries the durable "dock discovered" world fact.
@@ -100,7 +114,7 @@ class Game_Variables
   def []=(variable_id, value)
     bsmp_orig_set(variable_id, value)
     snapshots = bsmp_array_snapshots
-    shared = BSMP::World.shared_variable?(variable_id)
+    shared = BSMP::WorldPolicy.shared_variable?(variable_id)
     if value.is_a?(Array) && shared
       # Also remember incoming facts, so polling does not echo them back.
       snapshots[variable_id] = BSMP::VariableArraySnapshots.copy(value)
@@ -110,7 +124,7 @@ class Game_Variables
     return if $bsmp_applying_fact
     return if not bsmp_network_running?
     return if not shared
-    data = BSMP::World.encode_variable_fact(variable_id, value)
+    data = BSMP::WorldSync.encode_variable_fact(variable_id, value)
     bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::VARIABLE_CHANGED, 0, data))
   end
 
@@ -120,10 +134,10 @@ class Game_Variables
     snapshots = bsmp_array_snapshots
     return if not bsmp_network_running?
     @data.each_with_index do |value, id|
-      next if not value.is_a?(Array) or not BSMP::World.shared_variable?(id)
+      next if not value.is_a?(Array) or not BSMP::WorldPolicy.shared_variable?(id)
       # eql? distinguishes Integer from Float, as does the network value codec.
       next if snapshots.key?(id) && snapshots[id].eql?(value)
-      data = BSMP::World.encode_variable_fact(id, value)
+      data = BSMP::WorldSync.encode_variable_fact(id, value)
       snapshots[id] = BSMP::VariableArraySnapshots.copy(value)
       bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::VARIABLE_CHANGED, 0, data))
     end
@@ -144,7 +158,7 @@ class Game_SelfSwitches
     # A shared-cutscene event's self-switch is the per-peer "I watched it" latch —
     # keep it LOCAL so the first viewer doesn't flip everyone else past the scene
     # (the event itself runs on every peer; see 1245 / Config::SHARED_CUTSCENE_EVENTS).
-    return if BSMP::World.shared_cutscene_event?(key[0], key[1])
+    return if BSMP::WorldPolicy.shared_cutscene_event?(key[0], key[1])
     bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::SELF_SWITCH_CHANGED, 0, "#{key[0]};#{key[1]};#{key[2]};#{value ? 1 : 0}"))
   end
 end
@@ -159,7 +173,7 @@ class Game_Interpreter
   alias bsmp_orig_command_121 command_121
   def command_121
     mode = $game_map ?
-             BSMP.personal_map_event_mode($game_map.map_id, @event_id) : nil
+             BSMP::WorldPolicy.personal_map_event_mode($game_map.map_id, @event_id) : nil
     return bsmp_orig_command_121 unless mode
     $bsmp_switch_filter = mode
     begin

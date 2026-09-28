@@ -56,7 +56,7 @@ module BSMP
       #   :blacklist = share EVERYTHING except PERSONAL_*. Use when the allowlist has gaps
       #          and progress desyncs; the personal blacklist keeps it non-destructive.
       #          NB: also widens event-ownership (more pages become host-owned) -- see
-      #          BSMP::World.shared_variable?. Any unrecognised value is treated as :whitelist.
+      #          BSMP::WorldPolicy.shared_variable?. Any unrecognised value is treated as :whitelist.
       :world_sync_mode => :whitelist,
       # Co-op double-battle dedup (cache-by-origin). When a scripted battle is won, every
       # participant caches the result keyed by the triggering event's (map, event_id); a
