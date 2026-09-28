@@ -2,8 +2,8 @@
 require 'minitest/autorun'
 require_relative 'support/bsmp_rgss'
 module BSMP; end
-load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/1207 - BSMP Session.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/protocol.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/session.rb', __dir__)
 module BSMP
   class Progress_Window
     attr_accessor :text, :progress
@@ -18,7 +18,7 @@ module BSMP
   end
   def self.t(*); '%d/%d'; end
 end
-load File.expand_path('../mod_loader/scripts/1202 - BSMP Config.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/config.rb', __dir__)
 module Input
   def self.trigger?(*); $cancel; end
 end
@@ -174,8 +174,8 @@ module DataManager
   def self.load_game(*); true; end
   def self.setup_new_game; end
 end
-load File.expand_path('../mod_loader/scripts/1220 - BSMP Players.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/1260 - BSMP ReadyGate.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/players.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/ready_gate.rb', __dir__)
 
 class ReadyGateDepartureTest < Minitest::Test
   def setup

@@ -1,7 +1,7 @@
 require 'minitest/autorun'
 require 'fiber'
 require_relative 'support/bsmp_rgss'
-Dir[File.expand_path('../mod_loader/scripts/*BSMP*.rb', __dir__)].sort_by { |p| File.basename(p).to_i }.each { |p| load p }
+load File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb', __dir__)
 
 # Deterministic native boundary; the real Client/Server callbacks and wire framing run.
 module SteamAPI

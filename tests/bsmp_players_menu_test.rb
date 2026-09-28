@@ -26,9 +26,9 @@ module ModLoader::I18n
     end
   end
 end
-load File.expand_path('../mod_loader/scripts/1201 - BSMP I18n.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/i18n.rb', __dir__)
 
-load File.expand_path('../mod_loader/scripts/1267 - BSMP PlayersMenu.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/players_menu.rb', __dir__)
 
 class BSMPPlayersMenuTest < Minitest::Test
   M = ModLoader::ModMenu
@@ -55,7 +55,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     def $bsmp_server.kicks; @kicks || []; end
     @peer = OpenStruct.new(:nickname => 'Peer', :location_name => 'Forest', :map_id => 2, :x => 4, :y => 5)
     $bsmp_players = OpenStruct.new(:bsmp_players => { 2 => @peer })
-    source = File.read(File.expand_path('../mod_loader/scripts/1265 - BSMP ModMenu.rb', __dir__))
+    source = File.read(File.expand_path('../mod_loader/bsmp/mod_menu.rb', __dir__))
     registration = source.split('# The roster builder', 2).last.split('#--- Lobby', 2).first
     registration = registration[registration.index('menu.submenu')..-1]
     M.category(CAT, :id => :bsmp) { |menu| eval(registration, binding) }

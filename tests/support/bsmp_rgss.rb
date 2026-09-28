@@ -14,6 +14,19 @@ class SteamCCallback
 end
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
 module ModLoader
+  # Menu registration surface; real navigation is covered by bsmp_players_menu_test.
+  module ModMenu
+    class Builder
+      def header(*); end
+      def action(*); end
+      def submenu(*); end
+      def choice(*); end
+      def toggle(*); end
+      def slider(*); end
+    end
+    def self.category(*); yield Builder.new; end
+  end
+  def self.data_directory; File.expand_path('../../mod_loader', __dir__); end
   module Keyboard
     TAB = 9
     F7 = 118

@@ -1,7 +1,7 @@
 require 'minitest/autorun'
 require_relative 'support/bsmp_rgss'
 require_relative 'support/bsmp_world_state'
-Dir[File.expand_path('../mod_loader/scripts/*BSMP*.rb', __dir__)].sort_by { |p| File.basename(p).to_i }.each { |p| load p }
+load File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb', __dir__)
 
 class BSMPWorldTest < Minitest::Test
   W = BSMP::WorldSnapshot

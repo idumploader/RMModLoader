@@ -1,0 +1,54 @@
+# BSMP entry point. Internal files rely on this gate and explicit dependency order.
+# Paths come from ModLoader: the native loader supplies only a basename as __FILE__.
+$imported ||= {}
+unless $imported["IDL-BSMP"]
+  $imported["IDL-BSMP"] = "1.0"
+
+  if defined?(SteamAPI)
+    module BSMP
+    end
+
+    bsmp_directory = File.join(ModLoader.data_directory, "bsmp")
+    # test_ghost.rb.disabled is an opt-in harness, excluded from normal startup.
+    %w[
+      i18n.rb
+      config.rb
+      protocol.rb
+      settings.rb
+      logging.rb
+      wire.rb
+      session.rb
+      world_policy.rb
+      world_snapshot.rb
+      world_sync.rb
+      net.rb
+      map_authority.rb
+      players.rb
+      ui.rb
+      runtime.rb
+      world_events.rb
+      loot.rb
+      mobs.rb
+      map_ui.rb
+      battle.rb
+      battle_party.rb
+      battle_input.rb
+      battle_messages.rb
+      battle_recovery.rb
+      ready_gate.rb
+      autorun_mirror.rb
+      mod_menu.rb
+      players_menu.rb
+      beacon_fx.rb
+      player_markers.rb
+      bs2_bonfire_respawn.rb
+      console.rb
+      tests.rb
+    ].each do |filename|
+      path = File.join(bsmp_directory, filename)
+      eval(File.read(path, :encoding => 'UTF-8'), TOPLEVEL_BINDING, path, 1)
+    end
+  else
+    p "Multiplayer isn't available"
+  end
+end

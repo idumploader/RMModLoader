@@ -2,8 +2,8 @@
 require 'minitest/autorun'
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
 module BSMP; end
-load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/1207 - BSMP Session.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/protocol.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/session.rb', __dir__)
 Page = Struct.new(:trigger, :list)
 EventData = Struct.new(:pages)
 module BSMP
@@ -63,8 +63,8 @@ class Player
 end
 def bsmp_network_running?; $network; end
 def bsmp_send_packet(packet); $sent << packet; end
-load File.expand_path('../mod_loader/scripts/1245 - BSMP World Events.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/1261 - BSMP Autorun Mirror.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/world_events.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/autorun_mirror.rb', __dir__)
 
 class AutorunMirrorTest < Minitest::Test
   M = BSMP::AutorunMirror

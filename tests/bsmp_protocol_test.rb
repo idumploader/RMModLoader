@@ -3,20 +3,21 @@ require 'open3'
 require 'rbconfig'
 require_relative 'support/bsmp_rgss'
 
-BSMP_SCRIPTS = Dir[File.expand_path('../mod_loader/scripts/*BSMP*.rb', __dir__)].sort_by { |path| File.basename(path).to_i }
-# Observe every registration, including PLAYER_LEAVED (now a single dispatch into Session).
+BSMP_SCRIPTS = [File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb', __dir__)]
+# Observe registration through the actual Bootstrap, before feature files execute.
 REGISTRATION_WRITES = Hash.new(0)
-BSMP_SCRIPTS.each do |path|
-  load path
-  if File.basename(path) == '1203 - BSMP Protocol.rb'
-    BSMP::Events::HANDLERS.each_key { |id| REGISTRATION_WRITES[id] += 1 }
-    class << BSMP::Events::HANDLERS
-      def []=(id, handler)
-        REGISTRATION_WRITES[id] += 1
-        super
-      end
+registration_trace = TracePoint.new(:end) do |event|
+  next unless event.path.end_with?('/bsmp/protocol.rb') && event.self.is_a?(Module) && event.self.name == 'BSMP::Events'
+  BSMP::Events::HANDLERS.each_key { |id| REGISTRATION_WRITES[id] += 1 }
+  class << BSMP::Events::HANDLERS
+    def []=(id, handler)
+      REGISTRATION_WRITES[id] += 1
+      super
     end
   end
+end
+registration_trace.enable do
+  BSMP_SCRIPTS.each { |path| load path }
 end
 
 class BSMPProtocolTest < Minitest::Test
