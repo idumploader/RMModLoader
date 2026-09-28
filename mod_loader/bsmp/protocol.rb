@@ -1,8 +1,8 @@
-# BSMP Protocol — fixed wire IDs, transport constants, packet dispatch and Packet.
+# BSMP Protocol — fixed wire IDs, transport constants, packet dispatch.
 
 module BSMP
   module Protocol
-    MAJOR_VERSION = 1
+    MAJOR_VERSION = 2
     MINOR_VERSION = 0
 
     # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire

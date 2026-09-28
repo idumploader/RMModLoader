@@ -2,7 +2,7 @@
 # Paths come from ModLoader: the native loader supplies only a basename as __FILE__.
 $imported ||= {}
 unless $imported["IDL-BSMP"]
-  $imported["IDL-BSMP"] = "1.0"
+  $imported["IDL-BSMP"] = "2.0"
 
   if defined?(SteamAPI)
     module BSMP

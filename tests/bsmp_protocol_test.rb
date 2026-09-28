@@ -103,10 +103,14 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 1, BSMP.settings.lobby_type
     assert_equal 300, BSMP.settings.battle_watchdog_frames
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
-    peer = {:major => 1, :minor => 0, :accept_min => 0, :accept_max => 0}
+    peer = {:major => 2, :minor => 0, :accept_min => 0, :accept_max => 0}
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     assert BSMP::Handshake.validate(peer)[0]
-    refute BSMP::Handshake.validate(peer.merge(:major => 2))[0]
+    assert_equal ['2', '0', '0', '0'], BSMP::Handshake.hello.split(';')[0, 4]
+    assert_equal [false, 'protocol major 1 != 2'], BSMP::Handshake.validate(peer.merge(:major => 1))
+    refute BSMP::Handshake.validate(peer.merge(:major => 3))[0]
+    refute BSMP::Handshake.validate(peer.merge(:minor => 1))[0]
+    refute BSMP::Handshake.validate(peer.merge(:accept_min => 1, :accept_max => 1))[0]
   end
 
   def test_world_facts_and_guard_cleanup_on_exception
