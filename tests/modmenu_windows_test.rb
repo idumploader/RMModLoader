@@ -9,9 +9,10 @@ class ModMenuWindowsTest < Minitest::Test
     M.instance_variable_set(:@release_guard, false)
     M.instance_variable_set(:@items, {})
     M.instance_variable_set(:@categories, [])
-    $executor_input_is_disabled = false
+    ModLoader::InputCapture.reset
     M.window('Root child', :category => 'Co-op') { TestChildWindow.new }
     @scene = Scene_Base.new
+    SceneManager.scene = @scene
   end
   def teardown
     @scene.terminate

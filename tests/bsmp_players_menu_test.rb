@@ -49,7 +49,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     M.instance_variable_set(:@release_guard, false)
     M.instance_variable_set(:@items, {})
     M.instance_variable_set(:@categories, [])
-    $executor_input_is_disabled = false
+    ModLoader::InputCapture.reset
     BSMP.running = true
     BSMP.host = true
     $game_party = OpenStruct.new(:in_battle => false, :battle_members => [OpenStruct.new(:name => 'Self')])
@@ -68,6 +68,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     registration = registration[registration.index('menu.submenu')..-1]
     M.category(CAT, :id => :bsmp) { |menu| eval(registration, binding) }
     @scene = Scene_Base.new
+    SceneManager.scene = @scene
   end
   def teardown
     @scene.terminate
@@ -167,8 +168,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     assert Input.trigger?(:C)
     assert_equal commits + 1, M.section.commits
   end
-  def test_scene_termination_disposes_children_and_restores_executor_state
-    $executor_input_is_disabled = true
+  def test_scene_termination_disposes_children_and_releases_capture
     roster = open_roster
     tick
     tick(K::RETURN)
@@ -178,7 +178,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     assert action.disposed?
     assert_equal 1, roster.disposals
     refute M.active?
-    assert_equal true, $executor_input_is_disabled
+    assert_nil ModLoader::InputCapture.owner
   end
   def test_roster_refresh_preserves_selected_player_and_detects_departure
     roster = open_roster

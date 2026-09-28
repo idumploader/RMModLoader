@@ -6,7 +6,7 @@ require 'ostruct'
 module ModLoader
   module Keyboard
     [:F10, :RETURN, :SPACE, :ESC, :UP, :DOWN, :LEFT, :RIGHT,
-     :W, :A, :S, :D, :Q, :E, :NEXT, :PRIOR].each_with_index { |key, i| const_set(key, i) }
+     :W, :A, :S, :D, :Q, :E, :NEXT, :PRIOR].each_with_index { |key, i| const_set(key, i + 8) }
   end
   class Section < Hash
     attr_reader :commits
@@ -95,7 +95,8 @@ class Window_Command < Window_Base
   def update; super; process_cursor_move; process_handling; end
 end
 class Scene_Base
-  def update
+  def update; update_basic; end
+  def update_basic
     instance_variables.each do |name|
       value = instance_variable_get(name)
       value.update if value.is_a?(Window_Base) && !value.disposed?
@@ -108,6 +109,11 @@ class Scene_Base
     end
   end
 end
+module SceneManager
+  class << self; attr_accessor :scene; end
+  def self.run; end
+end
+load File.expand_path('../../mod_loader/scripts/8 - ModLoaderInput.rb', __dir__)
 load File.expand_path('../../mod_loader/scripts/10 - ModMenu.rb', __dir__)
 
 class TestChildWindow < ModMenu_CommandWindow

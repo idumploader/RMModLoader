@@ -384,17 +384,7 @@ module ModMenu
     # Whether a root menu (including its children) is currently open.
     def active?; @active ||= false; end
 
-    # Closing a menu must not also activate the game's Enter/Escape handler
-    # later in the same frame. Keep those keys captured until released.
-    def input_blocked?
-      return true if active?
-      return false unless @release_guard
-      keys = [ModLoader::Keyboard::RETURN, ModLoader::Keyboard::SPACE,
-              ModLoader::Keyboard::ESC, hotkey]
-      return true if Graphics.frame_count == @closed_frame ||
-                     keys.any? { |key| ModLoader.input_press?(key) }
-      @release_guard = false
-    end
+    def input_blocked?; ModLoader::InputCapture.blocked?; end
 
     # Low-level: append a prebuilt Item to a category (creating the tab on first
     # use, preserving registration order).
@@ -462,44 +452,21 @@ module ModMenu
     def on_open(window = nil)
       @root_window = window
       return if @active
-      @previous_executor_input = $executor_input_is_disabled
+      return false unless ModLoader::InputCapture.acquire(:menu)
       @active = true
-      $executor_input_is_disabled = true   # also mute executor binds / give popup
+      true
     end
 
     def on_close
       return unless @active
       @active = false
       @root_window = nil
-      @release_guard = true
-      @closed_frame = Graphics.frame_count
-      $executor_input_is_disabled = @previous_executor_input
+      ModLoader::InputCapture.release(:menu)
       section.commit                       # one write-through for all edits
     end
   end
 end # module ModMenu
 end # module ModLoader
-
-#==============================================================================
-# Freeze the game's own input while the menu is up. The menu itself navigates
-# via ModLoader.input_* (raw VK), so nulling RPG Maker's Input never starves it.
-# Composes with ExecutorScene's Input override when both are loaded.
-#==============================================================================
-module Input
-  class << self
-    alias modmenu_orig_trigger? trigger?
-    alias modmenu_orig_press?   press?
-    alias modmenu_orig_repeat?  repeat?
-    alias modmenu_orig_dir4     dir4
-    alias modmenu_orig_dir8     dir8
-  end
-
-  def self.trigger?(key); ModLoader::ModMenu.input_blocked? ? false : modmenu_orig_trigger?(key); end
-  def self.press?(key);   ModLoader::ModMenu.input_blocked? ? false : modmenu_orig_press?(key);   end
-  def self.repeat?(key);  ModLoader::ModMenu.input_blocked? ? false : modmenu_orig_repeat?(key);  end
-  def self.dir4; ModLoader::ModMenu.input_blocked? ? 0 : modmenu_orig_dir4; end
-  def self.dir8; ModLoader::ModMenu.input_blocked? ? 0 : modmenu_orig_dir8; end
-end
 
 #==============================================================================
 # Header window - the category tab line plus a one-line key hint. Passive: it
@@ -909,12 +876,11 @@ end
 # thaw input if the scene tears down while the menu is open.
 #==============================================================================
 class Scene_Base
-  alias modmenu_orig_update    update
+  alias modmenu_orig_update_basic update_basic
   alias modmenu_orig_terminate terminate
 
-  def update
-    modmenu_orig_update          # update_all_windows already ran @modmenu_window
-    modmenu_update_hotkey unless @modmenu_window && @modmenu_window.closing
+  def update_basic
+    modmenu_orig_update_basic
     if @modmenu_window && !@modmenu_window.disposed? && @modmenu_window.closing
       modmenu_dispose_window
     end
@@ -927,7 +893,7 @@ class Scene_Base
 
   def modmenu_update_hotkey
     return if ModLoader::ModMenu.empty?
-    return unless ModLoader.input_trigger?(ModLoader::ModMenu.hotkey)
+    return if @modmenu_window && @modmenu_window.closing
     if @modmenu_window && !@modmenu_window.disposed? && !@modmenu_window.closing
       @modmenu_window.request_close   # same hotkey toggles it shut
     else
@@ -936,6 +902,7 @@ class Scene_Base
   end
 
   def modmenu_open_window
+    return unless ModLoader::InputCapture.acquire(:menu)
     modmenu_dispose_window if @modmenu_window && !@modmenu_window.disposed?
     @modmenu_window = ModMenu_ListWindow.new
   end
@@ -947,6 +914,11 @@ class Scene_Base
     @modmenu_window = nil
   end
 end
+
+ModLoader::Hotkeys.register(:menu,
+  :key => proc { ModLoader::ModMenu.hotkey }, :capture => :menu
+) { |scene| scene.modmenu_update_hotkey }
+ModLoader::Hotkeys.on_reset(:menu) { ModLoader::ModMenu.on_close }
 
 if defined?(ModResetter) && ModResetter.respond_to?(:before_reload)
   ModResetter.before_reload(:modmenu) { ModLoader::ModMenu.reset_registry }

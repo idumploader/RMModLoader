@@ -24,17 +24,14 @@ module ExecutorModule
   ENABLED = false
 end
 
-$executor_input_is_disabled = false
+ModLoader::Hotkeys.register(:console,
+  :key => ModLoader::Keyboard::F9, :capture => :console,
+  :enabled => proc { ExecutorModule::ENABLED }
+) { |scene| scene.toggle_executor_window }
 
 class Scene_Base
-
-  alias executor_orig_update update
-  def update
-    toggle_executor_window if ExecutorModule::ENABLED and ModLoader.input_trigger?(ModLoader::Keyboard::F9)
-    executor_orig_update
-  end
-
   def toggle_executor_window
+    return unless ModLoader::InputCapture.acquire(:console)
     if @executor_window == nil or @executor_window.disposed?
       @executor_window = Executor_Window.new
       @executor_window.z = 1000
@@ -48,33 +45,6 @@ class Scene_Base
     end
   end
 
-end
-
-module Input
-  class << self
-    alias executor_orig_trigger? trigger?
-    alias executor_orig_repeat? repeat?
-    alias executor_orig_dir4 dir4
-    alias executor_orig_dir8 dir8
-  end
-
-  def self.trigger?(key)
-    Input.executor_orig_trigger?(key) if not $executor_input_is_disabled
-  end
-
-  def self.repeat?(key)
-    Input.executor_orig_repeat?(key) if not $executor_input_is_disabled
-  end
-
-  def self.dir4
-    return Input.executor_orig_dir4 if not $executor_input_is_disabled
-    return -1
-  end
-
-  def self.dir8
-    return Input.executor_orig_dir8 if not $executor_input_is_disabled
-    return -1
-  end
 end
 
 class ExecutedCommand
@@ -129,17 +99,18 @@ class Executor_Window < Window_Selectable
 
   def dispose
     super
-    $executor_input_is_disabled = false
+  ensure
+    ModLoader::InputCapture.release(:console)
   end
 
   def activate
+    return self unless ModLoader::InputCapture.acquire(:console)
     super
-    $executor_input_is_disabled = true
   end
 
   def deactivate
     super
-    $executor_input_is_disabled = false
+    ModLoader::InputCapture.release(:console)
   end
 
   def update
@@ -147,7 +118,7 @@ class Executor_Window < Window_Selectable
     return if not active
     begin
       check_new_symbols
-    rescue Exception => error
+    rescue StandardError, SyntaxError => error
       p error
     end
 
@@ -183,7 +154,7 @@ class Executor_Window < Window_Selectable
         ret = "nil"
       end
       new_command = ExecutedCommand.new('Command', @current_text, ret)
-    rescue Exception => error
+    rescue StandardError, SyntaxError => error
       new_command = ExecutedCommand.new('Error', @current_text, error.to_s)
     end
 
@@ -218,8 +189,7 @@ class Executor_Window < Window_Selectable
           @current_text_index -= 1
         else
           # just accumulate character
-          character = ModLoader.map_char(i)
-          @current_text += character.chr if character
+          @current_text += ModLoader::TextInput.character(i)
         end
         update_exec_symbols
       end

@@ -13,8 +13,7 @@
 # a ModLoader::Keyboard key (e.g. :V, :F5, :SPACE) to a console command string
 # and persist across restarts via ModLoader.nvram. Example:
 #   bind :V, "win_battle"
-# A Scene_Base#update hook fires the bound commands while the console is not
-# capturing input.
+# ModLoader::Hotkeys fires bound commands while modal input is free.
 #
 # Guard: only loads if ExecutorEnvironment is defined (ExecutorScene present).
 #==============================================================================
@@ -227,6 +226,7 @@ module ExecutorEnvironment
     return (binds[vk] || "#{key} is not bound") if command.nil?
     binds[vk] = command
     ModLoader.nvram[:exec_binds] = binds        # one write-through
+    register_bind(vk, command)
     "Bound #{key} -> #{command}"
   end
 
@@ -236,6 +236,7 @@ module ExecutorEnvironment
     return "Key not found" unless vk
     binds = ModLoader.nvram[:exec_binds] || {}
     removed = binds.delete(vk)
+    ModLoader::Hotkeys.unregister([:executor_bind, vk])
     ModLoader.nvram[:exec_binds] = binds
     removed ? "Unbound #{key}" : "#{key} was not bound"
   end
@@ -279,25 +280,19 @@ if Object.const_defined?(:M_SKIP)
   end
 end
 
-class Scene_Base
-  alias exec_defcmds_orig_update update
-
-  def update
-    exec_defcmds_orig_update
-    exec_defcmds_process_binds unless $executor_input_is_disabled
-  end
-
-  def exec_defcmds_process_binds
-    binds = ModLoader.nvram[:exec_binds]
-    return unless binds
-    binds.each do |key, command|
+module ExecutorEnvironment
+  def self.register_bind(key, command)
+    ModLoader::Hotkeys.register([:executor_bind, key], :key => key) do
       begin
-        ExecutorEnvironment.execute(command) if ModLoader.input_trigger?(key)
-      rescue Exception => error
+        execute(command)
+      rescue StandardError, SyntaxError => error
         p "[exec bind] #{command}: #{error}"
       end
     end
   end
+end
+(ModLoader.nvram[:exec_binds] || {}).each do |key, command|
+  ExecutorEnvironment.register_bind(key, command)
 end
 
 end # not $imported["IDL-ExecutorDefaultCommands"]

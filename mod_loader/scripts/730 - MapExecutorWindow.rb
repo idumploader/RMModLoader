@@ -20,6 +20,11 @@ module ExecutorModule
   GIVE_WINDOW_KEY = ModLoader::Keyboard::T
 end
 
+ModLoader::Hotkeys.register(:executor_give,
+  :key => ExecutorModule::GIVE_WINDOW_KEY,
+  :enabled => proc { SceneManager.scene.is_a?(Scene_Map) }
+) { |scene| scene.toggle_give_window }
+
 class Game_Player
 
   alias executor_give_orig_update update
@@ -46,11 +51,6 @@ class Scene_Map
       executor_give_orig_update
     end
 
-    update_executor_windows
-  end
-
-  def update_executor_windows
-    toggle_give_window if not $executor_input_is_disabled and ModLoader.input_trigger?(ExecutorModule::GIVE_WINDOW_KEY)
   end
 
   def toggle_give_window

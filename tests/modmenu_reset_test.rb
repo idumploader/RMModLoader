@@ -4,6 +4,7 @@ require 'fileutils'
 # original Input/Scene methods, then re-evaluate scripts from an isolated dir.
 fixture = File.join(__dir__, 'support/modmenu_rgss.rb')
 eval(File.read(fixture).split("load File.expand_path").first, TOPLEVEL_BINDING, fixture)
+load File.expand_path('../mod_loader/scripts/8 - ModLoaderInput.rb', __dir__)
 resetter = File.expand_path('../mod_loader/scripts/1 - ModResetter.rb', __dir__)
 eval(File.read(resetter).split("\nModResetter.snapshot_all_if_needed").first + "\nend\n", TOPLEVEL_BINDING, resetter)
 ModResetter.instance_variable_set(:@classes_snapshot,
@@ -27,6 +28,7 @@ CODE
       ModResetter.execute_all_scripts
       m = ModLoader::ModMenu
       3.times do
+        ModLoader::InputCapture.reset
         scene = Scene_Base.new
         scene.modmenu_open_window
         root = scene.instance_variable_get(:@modmenu_window)
@@ -41,7 +43,7 @@ CODE
         assert_equal ['Child', 'Legacy action'], m.items_for('Test').map(&:label)
         assert_equal false, m['reset.flag']
         refute m.active?
-        refute $executor_input_is_disabled
+        assert_nil ModLoader::InputCapture.owner
         assert_equal 1, ModResetter.instance_variable_get(:@before_reload).size
       end
     ensure
