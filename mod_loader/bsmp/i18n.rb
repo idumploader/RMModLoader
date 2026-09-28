@@ -33,6 +33,19 @@ module BSMP
     # --- sync / progress overlays ---
     "bsmp.sync_caption"       => "Syncing game, please wait...",
     "bsmp.save_transfer"      => "Transferring save...",
+    # --- session failures (native RGSS message box, safe on title and in battle) ---
+    "bsmp.notice_kicked" => "The host removed you from this session.\nYou cannot rejoin it until the host creates a new lobby.",
+    "bsmp.notice_host_left" => "The host left. The co-op session has ended.",
+    "bsmp.notice_join_failed" => "Could not join the lobby.\nCheck your Steam connection and ask the host for a new invitation.",
+    "bsmp.notice_create_failed" => "Could not create a lobby.\nCheck your Steam connection and try again.",
+    "bsmp.notice_timeout" => "The host did not respond in time.\nCheck that both players are running the same BSMP version, then try again.",
+    "bsmp.notice_version" => "Your BSMP version is incompatible with the host.\nInstall the same BSMP version on both computers.",
+    "bsmp.notice_major" => "Your BSMP: %s\nHost BSMP: %s.x",
+    "bsmp.notice_minor" => "Your BSMP: %s\nThe host does not accept this version.",
+    "bsmp.notice_game" => "You and the host are running different game editions.\nUse the same game edition to play together.",
+    "bsmp.notice_content" => "Your game data does not match the host's.\nCheck that both players use the same game and mods.",
+    "bsmp.notice_rejected" => "The host rejected the connection.",
+    "bsmp.notice_reason" => "Reason: %s",
     # --- co-op gates / turns ---
     "bsmp.ready_gate_wait"    => "Waiting for party  %d/%d", # here / needed
     "bsmp.battle_wait_others" => "Waiting for other players...",

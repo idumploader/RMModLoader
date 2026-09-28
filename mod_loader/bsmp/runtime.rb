@@ -18,6 +18,7 @@ module BSMP
       # throttled, so also calling it on a normal battle frame here is cheap/harmless.
       BSMP::Battle.host_broadcast_state if BSMP::Battle.host_session?
       BSMP::UI.update_sync_overlay
+      BSMP::UI.update_session_notice
       # Ownership polling is independent of Game_Map#setup aliases: some BS2 mods
       # replace setup without preserving the earlier hooks. Catching the map change here (one
       # integer compare per frame, every scene) is independent of the alias chain —

@@ -180,3 +180,6 @@ module BattleManager
     end
   end
 end
+
+# RGSS native modal dialog; recorded instead of opening a desktop window.
+def msgbox(message); ($message_boxes ||= []) << message; end

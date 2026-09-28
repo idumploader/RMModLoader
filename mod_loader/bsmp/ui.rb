@@ -384,6 +384,52 @@ module BSMP
   # survives the Scene_Load -> Scene_Map handoff during a save-load. Driven from
   # Scene_Base#update so it shows on any scene.
   module UI
+    # Translate the known handshake verdicts without changing their wire format.
+    # Unknown host messages remain readable as plain text in the native dialog.
+    def self.session_notice_text(reason, detail)
+      keys = {
+        :kicked => 'kicked', :host_left => 'host_left',
+        :join_failed => 'join_failed', :create_failed => 'create_failed',
+        :handshake_timeout => 'timeout'
+      }
+      return BSMP.t("bsmp.notice_#{keys[reason]}") if keys[reason]
+      return nil unless reason == :rejected
+      detail = detail.to_s
+      return BSMP.t('bsmp.notice_kicked') if detail == 'kicked'
+      if detail =~ /\Aprotocol major (\d+) != (\d+)\z/
+        host_major = $2
+        version = "#{Protocol::MAJOR_VERSION}.#{Protocol::MINOR_VERSION}"
+        return BSMP.t('bsmp.notice_version') + "\n\n" +
+          (BSMP.t('bsmp.notice_major') % [version, host_major])
+      end
+      if detail.start_with?('minor ')
+        version = "#{Protocol::MAJOR_VERSION}.#{Protocol::MINOR_VERSION}"
+        return BSMP.t('bsmp.notice_version') + "\n\n" +
+          (BSMP.t('bsmp.notice_minor') % version)
+      end
+      return BSMP.t('bsmp.notice_game') if detail.start_with?('different game ')
+      return BSMP.t('bsmp.notice_content') if detail.start_with?('content/mod mismatch')
+      text = BSMP.t('bsmp.notice_rejected')
+      detail = detail.gsub(/[[:cntrl:]]/, ' ')[0, 240].strip
+      text += "\n\n" + (BSMP.t('bsmp.notice_reason') % detail) unless detail.empty?
+      text
+    end
+
+    def self.queue_session_notice(reason, detail)
+      text = session_notice_text(reason, detail)
+      return unless text
+      generation = Session.generation
+      # No modal UI inside Steam callbacks. All deferred scene cleanup finishes
+      # before Runtime presents the notice; a new connection invalidates old notices.
+      Session.defer { @session_notice = [generation, text] }
+    end
+
+    def self.update_session_notice
+      notice, @session_notice = @session_notice, nil
+      return unless notice && notice[0] == Session.generation && Session.state == :disconnected
+      msgbox(notice[1])
+    end
+
     def self.update_sync_overlay
       if Session.syncing?
         @sync_window ||= Sync_Window.new
@@ -400,6 +446,5 @@ end # module BSMP
 BSMP::Session.on(:sync_frame) { BSMP::UI.update_sync_overlay }
 BSMP::Session.on(:disconnected) do |reason|
   BSMP::Session.defer { BSMP::UI.update_sync_overlay }
-  p "Connection rejected by host: #{BSMP::Session.detail}" if reason == :rejected
-  p "You were kicked by the host." if reason == :kicked
+  BSMP::UI.queue_session_notice(reason, BSMP::Session.detail)
 end
