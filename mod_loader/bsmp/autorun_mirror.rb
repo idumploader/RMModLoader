@@ -83,8 +83,10 @@ module BSMP
       @runs.each_value { |run| run[:cancelled] = true if run[:source] == id }
     end
 
-    Events.register(Protocol::AUTORUN_START, method(:receive))
-    Events.register(Protocol::AUTORUN_BATTLE_RESULT, method(:receive_result))
+    Events.register(Protocol::AUTORUN_START, method(:receive),
+      :allow => MapAuthority.method(:sender_owns_map?))
+    Events.register(Protocol::AUTORUN_BATTLE_RESULT, method(:receive_result),
+      :allow => MapAuthority.method(:sender_owns_map?))
     Session.on(:peer_left) { |id| cancel_sender(id) }
     Session.on(:disconnected) { |reason| reset }
   end

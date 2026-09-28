@@ -55,7 +55,7 @@ class BSMPProtocolTest < Minitest::Test
       MAP_OWNERSHIP_REQUEST MAP_OWNERSHIP_REPLY MAP_OWNERSHIP_RELEASE BATTLE_REQUEST
       MIRROR_CE READY_GATE READY_GATE_CANCEL READY_GATE_SYNC BATTLE_MSG_SHOW BATTLE_MSG_ACK
       BATTLE_MSG_CLOSE BATTLE_LOG SPIRIT_GAIN BATTLE_BACK STORY_TRANSFER LOOT_CLAIM KICK
-      AUTORUN_START AUTORUN_BATTLE_RESULT
+      AUTORUN_START AUTORUN_BATTLE_RESULT HEARTBEAT CHAT
     ]
     names.each_with_index do |name, id|
       next if name == 'RESERVED'
@@ -66,13 +66,13 @@ class BSMPProtocolTest < Minitest::Test
   end
 
   def test_registered_packet_set_and_single_registration
-    expected = (1..58).to_a - [4, 11, 12, 13, 14, 20, 36, 37, 38, 39, 40, 42, 56]
+    expected = (1..60).to_a - [4, 36, 37, 38, 39]
     assert_equal expected, BSMP::Events::HANDLERS.keys.sort
     assert_equal({}, REGISTRATION_WRITES.select { |id, count| count != 1 })
-    assert_same BSMP::Players, BSMP::Events::HANDLERS[1].receiver
-    assert_same BSMP::Loot, BSMP::Events::HANDLERS[19].receiver
-    assert_same BSMP::Mobs, BSMP::Events::HANDLERS[21].receiver
-    assert_same BSMP::WorldSync, BSMP::Events::HANDLERS[15].receiver
+    assert_same BSMP::Players, BSMP::Events::HANDLERS[1][:client].receiver
+    assert_same BSMP::Loot, BSMP::Events::HANDLERS[19][:server].receiver
+    assert_same BSMP::Mobs, BSMP::Events::HANDLERS[21][:server].receiver
+    assert_same BSMP::WorldSync, BSMP::Events::HANDLERS[15][:server].receiver
     before = REGISTRATION_WRITES.dup
     listeners = BSMP::Session.instance_variable_get(:@listeners).transform_values(&:size)
     BSMP_SCRIPTS.each { |path| load path }
@@ -103,14 +103,14 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 1, BSMP.settings.lobby_type
     assert_equal 300, BSMP.settings.battle_watchdog_frames
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
-    peer = {:major => 2, :minor => 0, :accept_min => 0, :accept_max => 0}
+    peer = {:major => 2, :minor => 1, :accept_min => 1, :accept_max => 1}
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     assert BSMP::Handshake.validate(peer)[0]
-    assert_equal ['2', '0', '0', '0'], BSMP::Handshake.hello.split(';')[0, 4]
+    assert_equal ['2', '1', '1', '1'], BSMP::Handshake.hello.split(';')[0, 4]
     assert_equal [false, 'protocol major 1 != 2'], BSMP::Handshake.validate(peer.merge(:major => 1))
     refute BSMP::Handshake.validate(peer.merge(:major => 3))[0]
-    refute BSMP::Handshake.validate(peer.merge(:minor => 1))[0]
-    refute BSMP::Handshake.validate(peer.merge(:accept_min => 1, :accept_max => 1))[0]
+    refute BSMP::Handshake.validate(peer.merge(:minor => 0))[0]
+    refute BSMP::Handshake.validate(peer.merge(:accept_min => 0, :accept_max => 0))[0]
   end
 
   def test_world_facts_and_guard_cleanup_on_exception

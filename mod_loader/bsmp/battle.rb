@@ -714,7 +714,7 @@ module BSMP
       $game_player.make_encounter_count
       SceneManager.call(Scene_Battle)
     end
-    register(Protocol::BATTLE_REQUEST, method(:on_battle_request))
+    register(Protocol::BATTLE_REQUEST, :server => method(:on_battle_request))
   end
 
 end # module BSMP

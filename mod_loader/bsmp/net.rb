@@ -131,18 +131,7 @@ module BSMP
       # the host. @server_user_id is the lobby owner, set on lobby-enter before any packet.
       return unless user_id == @server_user_id
       packet.data = Wire.unpack(packet.data)
-      case packet.type
-      when Protocol::HANDSHAKE_WELCOME
-        return Session.accepted
-      when Protocol::HANDSHAKE_REJECT
-        return Session.disconnect(:rejected, packet.data)
-      when Protocol::WORLD_SNAPSHOT
-        return Session.receive_world(packet.data) # binary blob — don't log its data
-      when Protocol::KICK
-        return Session.disconnect(:kicked)         # host kicked us: leave the lobby
-      end
-      BSMP.debug_packet_log { "Client got packet from #{packet.from_id}, type=#{packet.type}, data=#{packet.data}" }
-      Events.on_packet(packet)
+      Events.receive_client(packet)
     end
 
   end
@@ -356,34 +345,7 @@ module BSMP
     def on_packet_read(user_id, packet)
       packet.from_id = user_id
       packet.data = Wire.unpack(packet.data)
-      if packet.type == Protocol::HANDSHAKE_HELLO
-        return Session.handle_hello(user_id, packet) # validates; REJECTs a kicked id
-      end
-      return if banned?(user_id)   # kicked this session: ignore all non-HELLO traffic
-                                   #  (HELLO is handled above so we still send the REJECT)
-      if packet.type == Protocol::WORLD_REQUEST
-        # A guest that just loaded in wants the current world. Point-to-point, never relayed.
-        Session.send_world(user_id) if find_client(user_id)
-        return
-      end
-      return if MapAuthority.handle_control_packet(packet)
-      # Battle request: point-to-point to the host (host is the single battle
-      # authority). Never relayed — only the host runs the real Scene_Battle.
-      if packet.type == Protocol::BATTLE_REQUEST
-        Events.on_packet(packet)
-        return
-      end
-      return unless MapAuthority.relay_allowed?(packet, self)
-      BSMP.debug_packet_log { "Got packet from #{user_id}, type=#{packet.type}, data=#{packet.data}" }
-      MapAuthority.observe_relay(packet)
-      # Relay carries the plaintext data; send_packet_to re-frames per hop.
-      client = find_client(user_id)
-      if client
-        send_packet_to_all_except(packet, client)
-      else
-        send_packet_to_all(packet)
-      end
-      Events.on_packet(packet)
+      Events.receive_server(packet, self)
     end
 
   end

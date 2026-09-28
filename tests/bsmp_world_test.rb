@@ -127,7 +127,7 @@ class BSMPWorldTest < Minitest::Test
             assert A.claim_map(80, 10)
             refute A.claim_map(80, 20)
             assert A.claim_map(80, 10)
-            A.observe_relay(BasicNetworkPacket.new(21, 10, '80;7,1,2,6,128,4,0,1'))
+            A.cache_mob_snapshot_from_packet(BasicNetworkPacket.new(21, 10, '80;7,1,2,6,128,4,0,1'))
             A.handle_ownership_release(99, 80)
             assert_equal 10, A.server_map_owners[80]
             A.handle_player_leaved(10)
@@ -139,27 +139,26 @@ class BSMPWorldTest < Minitest::Test
     end
   end
 
-  def test_autorun_relay_requires_registered_owner_but_other_packets_keep_policy
+  def test_autorun_authority_requires_map_owner
     A.server_map_owners[80] = 42
-    BSMP::Runtime.server.stub(:find_client, proc { |id| id == 42 }) do
-      assert A.relay_allowed?(BasicNetworkPacket.new(57, 42, '80;7;0;run'), BSMP::Runtime.server)
-      refute A.relay_allowed?(BasicNetworkPacket.new(58, 99, '80;run;1;0'), BSMP::Runtime.server)
-      refute A.relay_allowed?(BasicNetworkPacket.new(57, 42, '81;7;0;run'), BSMP::Runtime.server)
-      assert A.relay_allowed?(BasicNetworkPacket.new(21, 99, '80;7,1,2,6'), BSMP::Runtime.server)
-    end
+    assert A.sender_owns_map?(BasicNetworkPacket.new(57, 42, '80;7;0;run'))
+    refute A.sender_owns_map?(BasicNetworkPacket.new(58, 99, '80;run;1;0'))
+    refute A.sender_owns_map?(BasicNetworkPacket.new(57, 42, '81;7;0;run'))
   end
 
   def test_net_consumes_ownership_packets_without_relay_and_caches_before_mob_relay
     trace = []
-    BSMP.stub(:host?, true) do
-      A.stub(:handle_ownership_request, proc { |id, map| trace << [:claim, id, map] }) do
-        BSMP::Runtime.server.stub(:send_packet_to_all, proc { |packet| trace << [:relay, packet.type, A.server_map_mob_cache.key?(80)] }) do
-          BSMP::Runtime.server.send(:on_packet_read, 42, BasicNetworkPacket.new(40, 0, BSMP::Wire.pack('80')))
-          assert_equal [[:claim, 42, 80]], trace
-          BSMP::Events.stub(:on_packet, proc { |packet| trace << [:dispatch, packet.type] }) do
-            BSMP::Runtime.server.send(:on_packet_read, 42, BasicNetworkPacket.new(21, 0, BSMP::Wire.pack('80;7,1,2,6,128,4,0,1')))
+    server = BSMP::Runtime.server
+    peer = BSMP::ServerClient.new(42, 0)
+    server.stub(:find_client, peer) do
+      BSMP.stub(:host?, true) do
+        A.stub(:handle_ownership_request, proc { |id, map| trace << [:claim, id, map] }) do
+          server.stub(:send_packet_to_all_except, proc { |packet, excluded| trace << [:relay, packet.type, A.server_map_mob_cache.key?(80), excluded.user_id] }) do
+            server.send(:on_packet_read, 42, BasicNetworkPacket.new(40, 0, BSMP::Wire.pack('80')))
+            assert_equal [[:claim, 42, 80]], trace
+            server.send(:on_packet_read, 42, BasicNetworkPacket.new(21, 0, BSMP::Wire.pack('80;7,1,2,6,128,4,0,1')))
+            assert_equal [[:claim, 42, 80], [:relay, 21, true, 42]], trace
           end
-          assert_equal [[:claim, 42, 80], [:relay, 21, true], [:dispatch, 21]], trace
         end
       end
     end

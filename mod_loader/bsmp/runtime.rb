@@ -56,10 +56,14 @@ module BSMP
     # never reach Scene_Base#update — chiefly Scene_Battle's wait_for_message ("Появился …"
     # emerge), animation/charge waits. Without this the host stops answering a guest's
     # WORLD_REQUEST (and everything else) for the whole message, stranding a joiner until the
-    # message is dismissed. Read-only side; self-guarded so it's a no-op when not networked.
+    # message is dismissed. Also drives addressed heartbeats during blocking waits.
     def self.net_pump
       SteamAPI.run_callbacks
       read_packets
+      Heartbeat.update
+      UI.update_connection_indicator
+      Chat.update_input
+      UI.update_chat
     end
 
     # Our own last measured ping to the host (ms); -1 = host / not measured yet.

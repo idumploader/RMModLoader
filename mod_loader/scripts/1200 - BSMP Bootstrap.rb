@@ -2,7 +2,7 @@
 # Paths come from ModLoader: the native loader supplies only a basename as __FILE__.
 $imported ||= {}
 unless $imported["IDL-BSMP"]
-  $imported["IDL-BSMP"] = "2.0"
+  $imported["IDL-BSMP"] = "2.1"
 
   if defined?(SteamAPI)
     module BSMP
@@ -18,6 +18,7 @@ unless $imported["IDL-BSMP"]
       logging.rb
       wire.rb
       session.rb
+      heartbeat.rb
       world_policy.rb
       world_snapshot.rb
       world_sync.rb
@@ -26,6 +27,7 @@ unless $imported["IDL-BSMP"]
       players.rb
       ui.rb
       runtime.rb
+      chat.rb
       world_events.rb
       loot.rb
       mobs.rb

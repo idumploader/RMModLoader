@@ -96,7 +96,8 @@ module BSMP
       event.erase if event
     end
 
-    Events.register(Protocol::MOB_SYNC, method(:on_mob_sync))
+    Events.register(Protocol::MOB_SYNC, method(:on_mob_sync),
+      :before_relay => MapAuthority.method(:cache_mob_snapshot_from_packet))
     Events.register(Protocol::MOB_BALLOON, method(:on_mob_balloon))
     Events.register(Protocol::MOB_ERASE, method(:on_mob_erase))
   end

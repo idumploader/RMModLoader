@@ -371,14 +371,14 @@ module BSMP
       BSMP::Runtime.players.set_player_ping(packet.from_id, packet.data.to_i)
     end
 
-    Events.register(Protocol::PLAYER_JOINED, method(:on_player_joined))
+    Events.register(Protocol::PLAYER_JOINED, :client => method(:on_player_joined))
     Events.register(Protocol::PLAYER_MOVED, method(:on_player_moved))
     Events.register(Protocol::PLAYER_CHANGED_POS, method(:on_player_changed_pos))
     Events.register(Protocol::PLAYER_CHANGED_SPEED, method(:on_player_changed_speed))
     Events.register(Protocol::PLAYER_CHANGED_CHARACTER, method(:on_player_changed_character))
     Events.register(Protocol::PLAYER_CHANGED_MAP, method(:on_player_changed_map))
     Events.register(Protocol::PLAYER_MOVED_DIAG, method(:on_player_moved_diag))
-    Events.register(Protocol::PLAYER_LEAVED, method(:on_player_leaved))
+    Events.register(Protocol::PLAYER_LEAVED, :client => method(:on_player_leaved))
     Events.register(Protocol::PLAYER_PING, method(:on_player_ping))
   end
 

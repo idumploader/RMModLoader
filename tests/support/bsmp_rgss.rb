@@ -9,6 +9,13 @@ end
 # Explicit engine surface for loading the whole BSMP script set in host Ruby.
 # Rendering and battle simulation are not exercised by this fixture.
 require 'zlib'
+module Input
+  def self.trigger?(*); false; end
+  def self.press?(*); false; end
+  def self.repeat?(*); false; end
+  def self.dir4; 0; end
+  def self.dir8; 0; end
+end
 module SteamAPI
   def self.run_callbacks; end
   def self.send_basic_packet(*args); $wire_send = args; end
@@ -38,6 +45,7 @@ module ModLoader
   def self.input_press?(*); false; end
   # Menu registration surface; real navigation is covered by bsmp_players_menu_test.
   module ModMenu
+    def self.active?; false; end
     class Builder
       def header(*); end
       def action(*); end
@@ -51,6 +59,7 @@ module ModLoader
   def self.data_directory; File.expand_path('../../mod_loader', __dir__); end
   module Keyboard
     TAB = 9
+    F6 = 117
     F7 = 118
   end
 end
@@ -149,9 +158,11 @@ class Spriteset_Battle
   def update_actors; end
 end
 class Scene_Base
+  def update_basic; end
   def update; end
   def check_gameover; end
   def start; end
+  def modmenu_update_hotkey; end
   def terminate; end
 end
 class Scene_Map < Scene_Base
@@ -164,6 +175,7 @@ class Scene_Battle < Scene_Base
 end
 class Scene_Gameover < Scene_Base; end
 module SceneManager
+  def self.run; end
   def self.goto(*); end
   def self.scene; nil; end
   def self.scene_is?(*); false; end
@@ -183,3 +195,7 @@ end
 
 # RGSS native modal dialog; recorded instead of opening a desktop window.
 def msgbox(message); ($message_boxes ||= []) << message; end
+
+load File.expand_path('../../mod_loader/scripts/8 - ModLoaderTextInput.rb', __dir__)
+
+load File.expand_path('../../mod_loader/scripts/8 - ModLoaderInput.rb', __dir__)

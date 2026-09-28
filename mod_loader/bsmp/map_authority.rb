@@ -77,7 +77,7 @@ module BSMP
       end
     end
 
-    # --- registrar entry-points (host-side; called from Net's on_packet_read) --
+    # --- registrar entry-points (host-side; called by registered packet handlers) --
     # The host is the single authority on who owns which map; guests send it
     # MAP_OWNERSHIP_REQUEST / RELEASE and get back MAP_OWNERSHIP_REPLY. These three
     # methods are the only registrar mutation points; everything else is internal.
@@ -212,31 +212,19 @@ module BSMP
       end
     end
 
-    # Host-side routing hooks: Net supplies a decoded packet after its ban check.
-    # Ownership control is point-to-point and must never enter the relay path.
-    def self.handle_control_packet(packet)
-      case packet.type
-      when Protocol::MAP_OWNERSHIP_REQUEST
-        handle_ownership_request(packet.from_id, packet.data.to_i)
-      when Protocol::MAP_OWNERSHIP_RELEASE
-        handle_ownership_release(packet.from_id, packet.data.to_i)
-      else
-        return false
-      end
-      true
-    end
-
-    def self.relay_allowed?(packet, server)
-      return true unless [Protocol::AUTORUN_START, Protocol::AUTORUN_BATTLE_RESULT].include?(packet.type)
+    # Shared authority predicate; the feature selects which packets require it.
+    def self.sender_owns_map?(packet)
       map_id = packet.data.to_s.split(';', 2)[0].to_i
-      server.find_client(packet.from_id) && @server_map_owners[map_id] == packet.from_id
+      @server_map_owners[map_id] == packet.from_id
     end
 
-    def self.observe_relay(packet)
-      cache_mob_snapshot_from_packet(packet) if packet.type == Protocol::MOB_SYNC
-    end
+    Events.register(Protocol::MAP_OWNERSHIP_REQUEST,
+      :server => proc { |packet| handle_ownership_request(packet.from_id, packet.data.to_i) })
+    Events.register(Protocol::MAP_OWNERSHIP_RELEASE,
+      :server => proc { |packet| handle_ownership_release(packet.from_id, packet.data.to_i) })
+    Events.register(Protocol::MAP_OWNERSHIP_REPLY,
+      :client => method(:on_map_ownership_reply))
 
-    Events.register(Protocol::MAP_OWNERSHIP_REPLY, method(:on_map_ownership_reply))
   end
 end
 

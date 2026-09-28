@@ -386,3 +386,18 @@ module BSMP
     end
   end
 end
+
+# Session control never enters the ordinary relay path.
+BSMP::Events.register(BSMP::Protocol::HANDSHAKE_HELLO,
+  :admission => :handshake,
+  :server => proc { |packet| BSMP::Session.handle_hello(packet.from_id, packet) })
+BSMP::Events.register(BSMP::Protocol::HANDSHAKE_WELCOME,
+  :client => proc { |packet| BSMP::Session.accepted })
+BSMP::Events.register(BSMP::Protocol::HANDSHAKE_REJECT,
+  :client => proc { |packet| BSMP::Session.disconnect(:rejected, packet.data) })
+BSMP::Events.register(BSMP::Protocol::WORLD_SNAPSHOT,
+  :client => proc { |packet| BSMP::Session.receive_world(packet.data) })
+BSMP::Events.register(BSMP::Protocol::WORLD_REQUEST,
+  :server => proc { |packet| BSMP::Session.send_world(packet.from_id) })
+BSMP::Events.register(BSMP::Protocol::KICK,
+  :client => proc { |packet| BSMP::Session.disconnect(:kicked) })

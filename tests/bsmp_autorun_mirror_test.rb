@@ -17,6 +17,7 @@ EventData = Struct.new(:pages)
 module BSMP
   module MapAuthority
     def self.map_owner_here?; $owner; end
+    def self.sender_owns_map?(packet); false; end # Routing is covered by bsmp_packet_routes_test.
   end
   module WorldPolicy
     def self.world_owned_condition?(c); c; end

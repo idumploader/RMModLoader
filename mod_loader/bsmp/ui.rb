@@ -383,7 +383,153 @@ module BSMP
   # Lifecycle for the sync overlay. Kept as module state (not a scene ivar) so it
   # survives the Scene_Load -> Scene_Map handoff during a save-load. Driven from
   # Scene_Base#update so it shows on any scene.
+  # Small non-interactive overlay, independent of scene windows and ModMenu input.
+  # The cable is drawn entirely with Bitmap rectangles; no external asset needed.
+  class Connection_Window < Window
+    ROW_HEIGHT = 32
+    def initialize(rows)
+      @rows = rows
+      super()
+      self.z = 1000
+      self.x = 12
+      self.y = 12
+      contents.font.size = 18
+      refresh
+    end
+
+    def window_width; [240, Graphics.width - 24].min; end
+    def window_height; @rows.size * ROW_HEIGHT + standard_padding * 2; end
+
+    def refresh
+      contents.clear
+      contents.fill_rect(0, 0, contents.width, contents.height, BACK_COLOR)
+      @rows.each_with_index do |row, index|
+        name, level = row
+        y = index * ROW_HEIGHT
+        color = level == :lost ? Color.new(255, 88, 78, 255) : Color.new(255, 205, 70, 255)
+        draw_cable(8, y + 4, color)
+        contents.font.color = Color.new(255, 255, 255, 255)
+        draw_text(48, y, contents.width - 56, ROW_HEIGHT, name)
+      end
+    end
+
+    def draw_cable(x, y, color)
+      # 28 x 24 pixels: cable tails, opposing plugs and a broken-contact spark.
+      [[0, 10, 6, 4], [4, 6, 7, 12], [11, 8, 3, 2], [11, 14, 3, 2],
+       [22, 10, 6, 4], [18, 6, 6, 12], [15, 8, 3, 2], [15, 14, 3, 2],
+       [13, 0, 2, 4], [16, 3, 2, 3], [12, 20, 2, 4], [16, 18, 2, 3]].each do |rect|
+        dx, dy, width, height = rect
+        contents.fill_rect(x + dx, y + dy, width, height, color)
+      end
+    end
+  end
+
+  class Chat_Window < Window
+    def initialize(expanded)
+      @expanded = expanded
+      super()
+      self.x = 12
+      self.y = Graphics.height - height - 12
+      self.z = 990
+      contents.font.size = 18
+      @signature = nil
+      refresh
+    end
+
+    def window_width; [520, Graphics.width - 24].min; end
+    def window_height
+      @expanded ? [300, Graphics.height - 72].min : line_height * 3 + standard_padding * 2
+    end
+
+    # Draw plain text, never engine escape codes (a chat message is not a script).
+    def wrap(text)
+      lines, line = [], ''
+      text.each_char do |char|
+        if !line.empty? && text_size(line + char).width > contents.width - 12
+          lines << line
+          line = ''
+        end
+        line += char
+      end
+      lines << line
+      lines
+    end
+
+    def refresh
+      signature = [Chat.history.hash, Chat.draft.dup, Chat.scroll]
+      return if signature == @signature
+      @signature = signature
+      contents.clear
+      contents.fill_rect(0, 0, contents.width, contents.height, BACK_COLOR)
+      contents.font.color = Color.new(255, 255, 255, 255)
+      history = Chat.history.first([Chat.history.size - Chat.scroll, 0].max)
+      lines = history.last(20).map { |name, text| wrap("#{name}: #{text}") }.flatten
+      reserve = @expanded ? 3 : 0
+      count = [contents.height / line_height - reserve, 1].max
+      y = 0
+      if @expanded
+        draw_text(6, y, contents.width - 12, line_height, BSMP.t('bsmp.chat_title'))
+        y += line_height
+      end
+      lines.last(count).each do |line|
+        draw_text(6, y, contents.width - 12, line_height, line)
+        y += line_height
+      end
+      return unless @expanded
+      draft = Chat.draft.dup
+      draft = draft[1..-1] while !draft.empty? && text_size('> ' + draft + '|').width > contents.width - 12
+      draw_text(6, contents.height - line_height * 2, contents.width - 12, line_height, '> ' + draft + '|')
+      contents.font.color = Color.new(180, 195, 215, 255)
+      draw_text(6, contents.height - line_height, contents.width - 12, line_height, BSMP.t('bsmp.chat_hint'))
+    end
+  end
+
   module UI
+    def self.clear_chat
+      @chat_window.dispose if @chat_window
+      @chat_window = @chat_expanded = nil
+    end
+
+    def self.update_chat
+      unless Chat.visible?
+        clear_chat
+        return
+      end
+      expanded = Chat.active?
+      if !@chat_window || @chat_expanded != expanded
+        clear_chat
+        @chat_window = Chat_Window.new(expanded)
+        @chat_expanded = expanded
+      end
+      @chat_window.refresh
+    end
+
+    def self.clear_connection_indicator
+      @connection_window.dispose if @connection_window
+      @connection_window = @connection_rows = nil
+    end
+
+    def self.update_connection_indicator
+      rows = Heartbeat.warnings
+      if rows.empty?
+        clear_connection_indicator
+        return
+      end
+      # Keep the overlay within the viewport even with a large lobby.
+      limit = [(Graphics.height - 48) / Connection_Window::ROW_HEIGHT, 1].max
+      if rows.size > limit
+        hidden = rows.size - limit + 1
+        level = rows.any? { |row| row[1] == :lost } ? :lost : :warning
+        rows = rows.first(limit - 1) + [[BSMP.t('bsmp.connection_more') % hidden, level]]
+      end
+      if rows != @connection_rows
+        clear_connection_indicator
+        @connection_window = Connection_Window.new(rows)
+        @connection_rows = rows
+      end
+      @connection_window.visible = (Heartbeat.now * 2).to_i.even?
+    end
+
     # Translate the known handshake verdicts without changing their wire format.
     # Unknown host messages remain readable as plain text in the native dialog.
     def self.session_notice_text(reason, detail)
@@ -448,3 +594,5 @@ BSMP::Session.on(:disconnected) do |reason|
   BSMP::Session.defer { BSMP::UI.update_sync_overlay }
   BSMP::UI.queue_session_notice(reason, BSMP::Session.detail)
 end
+
+BSMP::Session.on(:disconnected) { |reason| BSMP::UI.clear_connection_indicator }

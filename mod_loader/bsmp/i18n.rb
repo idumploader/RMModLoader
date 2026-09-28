@@ -46,6 +46,10 @@ module BSMP
     "bsmp.notice_content" => "Your game data does not match the host's.\nCheck that both players use the same game and mods.",
     "bsmp.notice_rejected" => "The host rejected the connection.",
     "bsmp.notice_reason" => "Reason: %s",
+    "bsmp.connection_host" => "Host",
+    "bsmp.connection_more" => "+%d players",
+    "bsmp.chat_title" => "Lobby chat",
+    "bsmp.chat_hint" => "Enter: send   Esc: close   PgUp/PgDn: history",
     # --- co-op gates / turns ---
     "bsmp.ready_gate_wait"    => "Waiting for party  %d/%d", # here / needed
     "bsmp.battle_wait_others" => "Waiting for other players...",

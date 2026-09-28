@@ -3,13 +3,13 @@
 module BSMP
   module Protocol
     MAJOR_VERSION = 2
-    MINOR_VERSION = 0
+    MINOR_VERSION = 1
 
     # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire
     # changes bump it); a peer MINOR is accepted iff it falls in this range on BOTH
     # sides (mutual acceptance). Divergence inside the range is fine.
-    ACCEPTED_MINOR_MIN = 0
-    ACCEPTED_MINOR_MAX = 0
+    ACCEPTED_MINOR_MIN = 1
+    ACCEPTED_MINOR_MAX = 1
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -41,7 +41,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 59. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 61. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -252,20 +252,73 @@ module BSMP
     AUTORUN_START         = 57
     AUTORUN_BATTLE_RESULT = 58
 
+    # Addressed request/reply liveness probe; never relayed. See Heartbeat::Message.
+    HEARTBEAT = 59
+    # Lobby chat: host attributes the name and fans out plain text to admitted peers.
+    CHAT = 60
+
   end
 
   module Events
     HANDLERS = {}
 
-    def self.register(type, handler)
-      HANDLERS[type] = handler
+    # Short form: admitted guest -> other guests + local handler; host -> client.
+    # Explicit form: :server/:client receive one decoded packet each. An omitted
+    # side rejects that direction. :relay is :others or :none (explicit default).
+    # :admission defaults to :joined; :handshake also admits unknown/banned peers
+    # so HELLO can receive a rejection. Its handler must perform authentication.
+    # :allow runs before server relay/application; :before_relay observes accepted
+    # packets before forwarding (e.g. the ownership handoff cache).
+    # Registrations belong to their feature files, never to the transport.
+    def self.register(type, handler = nil, options = {})
+      if handler.is_a?(Hash)
+        options = handler
+        handler = nil
+      end
+      unknown = options.keys - [:server, :client, :relay, :admission, :allow, :before_relay]
+      raise ArgumentError, "unknown packet options: #{unknown.inspect}" unless unknown.empty?
+      route = { :server => handler, :client => handler,
+        :relay => handler ? :others : :none, :admission => :joined }.merge(options)
+      raise ArgumentError, "invalid relay" unless [:others, :none].include?(route[:relay])
+      raise ArgumentError, "invalid admission" unless [:joined, :handshake].include?(route[:admission])
+      raise ArgumentError, "packet needs a handler" unless route[:server] || route[:client]
+      raise ArgumentError, "relay needs a server handler" if route[:relay] == :others && !route[:server]
+      if route[:admission] == :handshake && (route[:relay] != :none || !route[:server])
+        raise ArgumentError, "handshake must be handled on the server without relay"
+      end
+      raise ArgumentError, "duplicate packet #{type}" if HANDLERS.key?(type)
+      HANDLERS[type] = route.freeze
     end
 
+    # Trusted local delivery (host roster events and the optional ghost harness).
+    # Network entry points below must not fall back to the opposite side's handler.
     def self.on_packet(packet)
-      # packet.data is UTF-8 for free now — BasicNetworkPacket#data re-tags on every read
-      # (see wire.rb), so handlers never need force_encoding.
-      handler = HANDLERS[packet.type]
-      handler.call(packet) if handler
+      route = HANDLERS[packet.type]
+      return unless route
+      (route[:client] || route[:server]).call(packet)
+    end
+
+    def self.receive_client(packet)
+      route = HANDLERS[packet.type]
+      return unless route && route[:client]
+      BSMP.debug_packet_log { "Client got packet from #{packet.from_id}, type=#{packet.type}" }
+      route[:client].call(packet)
+    end
+
+    def self.receive_server(packet, server)
+      route = HANDLERS[packet.type]
+      return unless route && route[:server]
+      client = server.find_client(packet.from_id)
+      unless route[:admission] == :handshake
+        return if server.banned?(packet.from_id) || !client
+      end
+      return if route[:allow] && !route[:allow].call(packet)
+      BSMP.debug_packet_log { "Server got packet from #{packet.from_id}, type=#{packet.type}" }
+      if route[:relay] == :others
+        route[:before_relay].call(packet) if route[:before_relay]
+        server.send_packet_to_all_except(packet, client)
+      end
+      route[:server].call(packet)
     end
 
     # Legacy packet retained as a no-op for compatibility.
@@ -273,7 +326,7 @@ module BSMP
 
     end
 
-    register(Protocol::SAVE_CONTENTS_PART, method(:on_save_contents_part))
+    register(Protocol::SAVE_CONTENTS_PART, method(:on_save_contents_part), :relay => :none)
   end
 
 end # module BSMP
