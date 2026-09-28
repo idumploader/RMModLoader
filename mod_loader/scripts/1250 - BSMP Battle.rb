@@ -33,6 +33,36 @@ if defined?(BSMP)
 
 module BSMP
 
+  # Sibling event_ids that share ONE battle with event_id on map_id (incl. itself), per
+  # Config::BATTLE_EVENT_GROUPS — so a win cached on any copy applies to all. Returns
+  # [event_id] when it isn't grouped. event_id 0 (common event) is never grouped.
+  def self.battle_event_group(map_id, event_id)
+    return [] if event_id.nil? or event_id == 0
+    groups = Config::BATTLE_EVENT_GROUPS[map_id]
+    if groups
+      g = groups.find { |grp| grp.include?(event_id) }
+      return g if g
+    end
+    [event_id]
+  end
+
+  # Number of players in a co-op battle (6.6). co-op battles are global, so this is the
+  # lobby size; 1 when solo/offline (no scaling). Stable for the whole fight and equal
+  # on every peer (synced roster), so enemy scaling agrees across host and guests.
+  def self.battle_player_count
+    return 1 unless bsmp_network_running?
+    return 1 if $bsmp_players.nil?
+    1 + $bsmp_players.size
+  end
+
+  # Enemy stat multiplier: +`rate` per EXTRA player. 1.0 when solo or rate <= 0.
+  def self.battle_scale(rate)
+    n = battle_player_count
+    return 1.0 if n <= 1 or rate <= 0
+    1.0 + (n - 1) * rate
+  end
+
+
   # Co-op battle session state. A guest holds a CLIENT session from the moment it
   # joins the host's battle until BATTLE_END; while active its Scene_Battle is mute.
   # The host holds a HOST session over the same span (its scene is otherwise the
@@ -241,7 +271,7 @@ module BSMP
           # command 335) only un-hides them on the host; mirror it so they show on guests.
           parts << "#{i},#{e.hp},#{e.mp},#{e.ap},#{st},#{e.enemy_id},#{e.hidden? ? 1 : 0}"
         end
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_SYNC, 0, parts.join(';')))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SYNC, 0, parts.join(';')))
       end
 
       # Host: re-announce the live battle so anyone on the map gets pulled back in — the
@@ -262,7 +292,7 @@ module BSMP
         @reannounce_tick = (@reannounce_tick || 0) + 1
         return if @reannounce_tick % BSMP::Config::BATTLE_REANNOUNCE_INTERVAL != 0
         data = "#{$game_map.map_id};#{$game_troop.troop.id};#{BattleManager.can_escape? ? 1 : 0}"
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_START, 0, data))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_START, 0, data))
       end
 
       # Host: an action is about to play an animation on its targets — push it so the
@@ -288,7 +318,7 @@ module BSMP
         enemies = targets.select { |t| t.enemy? }.map { |t| t.index }
         actors  = targets.select { |t| t.actor? }.map { |t| "#{bsmp_owner_of(t)}.#{t.id}" }
         return if enemies.empty? and actors.empty?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_ANIM, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ANIM, 0,
           "#{animation_id};#{mirror ? 1 : 0};#{enemies.join(',')};#{actors.join(',')}"))
       end
 
@@ -307,7 +337,7 @@ module BSMP
         end
         r = target.result
         flags = (r.missed ? 1 : 0) | (r.evaded ? 2 : 0) | (r.critical ? 4 : 0)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_RESULT, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_RESULT, 0,
           "#{tgt};#{r.hp_damage};#{r.mp_damage};#{r.tp_damage};#{flags}"))
       end
 
@@ -344,7 +374,7 @@ module BSMP
         return if not BSMP.host?
         return if host_session?  # Already initialized
         data = "#{$game_map.map_id};#{troop_id};#{can_escape ? 1 : 0}"
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_START, 0, data))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_START, 0, data))
         BSMP::Battle.begin_host_session # start streaming troop state to guests
       end
     end
@@ -582,17 +612,17 @@ module BSMP
       $game_player.reserve_transfer(map_id, x, y, dir)
     end
 
-    HANDLERS[STORY_TRANSFER] = method(:on_story_transfer)
-    HANDLERS[BATTLE_BACK]   = method(:on_battle_back)
-    HANDLERS[BATTLE_START]  = method(:on_battle_start)
-    HANDLERS[BATTLE_END]    = method(:on_battle_end)
-    HANDLERS[BATTLE_SYNC]   = method(:on_battle_sync)
-    HANDLERS[BATTLE_ANIM]   = method(:on_battle_anim)
-    HANDLERS[BATTLE_RESULT] = method(:on_battle_result)
-    HANDLERS[BATTLE_FLASH]  = method(:on_battle_flash)
-    HANDLERS[BATTLE_SHAKE]  = method(:on_battle_shake)
-    HANDLERS[BATTLE_WHITEN] = method(:on_battle_whiten)
-    HANDLERS[MIRROR_CE]     = method(:on_mirror_ce)
+    register(Protocol::STORY_TRANSFER, method(:on_story_transfer))
+    register(Protocol::BATTLE_BACK, method(:on_battle_back))
+    register(Protocol::BATTLE_START, method(:on_battle_start))
+    register(Protocol::BATTLE_END, method(:on_battle_end))
+    register(Protocol::BATTLE_SYNC, method(:on_battle_sync))
+    register(Protocol::BATTLE_ANIM, method(:on_battle_anim))
+    register(Protocol::BATTLE_RESULT, method(:on_battle_result))
+    register(Protocol::BATTLE_FLASH, method(:on_battle_flash))
+    register(Protocol::BATTLE_SHAKE, method(:on_battle_shake))
+    register(Protocol::BATTLE_WHITEN, method(:on_battle_whiten))
+    register(Protocol::MIRROR_CE, method(:on_mirror_ce))
 
     # Non-host peer asked us (the lobby host) to start a co-op battle for them —
     # they touched a hostile on a map we may not be standing on. We start the real
@@ -621,7 +651,7 @@ module BSMP
       $game_player.make_encounter_count
       SceneManager.call(Scene_Battle)
     end
-    HANDLERS[BATTLE_REQUEST] = method(:on_battle_request)
+    register(Protocol::BATTLE_REQUEST, method(:on_battle_request))
   end
 
 end # module BSMP
@@ -743,7 +773,7 @@ class Scene_Battle
   alias bsmp_battle_scene_execute_action execute_action
   def execute_action
     if BSMP::Battle.host_session? and @subject and @subject.enemy?
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_WHITEN, 0, @subject.index.to_s))
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_WHITEN, 0, @subject.index.to_s))
     end
     bsmp_battle_scene_execute_action
   end
@@ -799,7 +829,7 @@ class Scene_Battle
     # opens equip (they're kicked to the map immediately, then re-pulled on return).
     if BSMP.host? and BSMP::Battle.host_session? and bsmp_network_running? and not BSMP::Battle.equip_excursion?
       result = BSMP::Battle.result || -1
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_END, 0, result.to_s))
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_END, 0, result.to_s))
       BSMP::Battle.end_host_session
     end
     bsmp_battle_scene_terminate
@@ -824,7 +854,7 @@ module BattleManager
         # reader whose cutscene re-reaches this 301). Only wins are cached.
         origin = BSMP::Battle.battle_origin
         data   = origin ? "#{result};#{origin[0]};#{origin[1]}" : result.to_s
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_END, 0, data))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_END, 0, data))
         BSMP::Battle.cache_battle_win(origin[0], origin[1]) if result == 0 and origin
         BSMP::Battle.battle_origin = nil
       end
@@ -850,7 +880,7 @@ module BattleManager
       end
       return unless BSMP.host? and bsmp_network_running? and BSMP::Battle.host_session?
       return unless amount > 0
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::LOOT_GAIN, 0, "3;0;#{amount}"))
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "3;0;#{amount}"))
     end
 
     alias bsmp_battle_gain_drop_items gain_drop_items
@@ -869,7 +899,7 @@ module BattleManager
       items.each do |item|
         type, id = bsmp_drop_item_type_id(item)
         next if type.nil?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::LOOT_GAIN, 0, "#{type};#{id};1"))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};1"))
       end
     end
 
@@ -909,7 +939,7 @@ class Game_Screen
   def start_flash(color, duration)
     bsmp_battle_start_flash(color, duration)
     if BSMP::Battle.host_session? and $game_troop and equal?($game_troop.screen)
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_FLASH, 0,
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_FLASH, 0,
         "#{color.red.to_i};#{color.green.to_i};#{color.blue.to_i};#{color.alpha.to_i};#{duration}"))
     end
   end
@@ -918,7 +948,7 @@ class Game_Screen
   def start_shake(power, speed, duration)
     bsmp_battle_start_shake(power, speed, duration)
     if BSMP::Battle.host_session? and $game_troop and equal?($game_troop.screen)
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_SHAKE, 0,
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SHAKE, 0,
         "#{power};#{speed};#{duration}"))
     end
   end
@@ -1094,7 +1124,7 @@ class Game_Interpreter
     # Header carries the trigger origin (map, event_id) after can_lose so the host can stamp
     # the won battle's cache key (double-battle dedup) into BATTLE_END for every peer.
     data = "#{troop_id};#{can_escape};#{can_lose};#{$game_map.map_id};#{@event_id}\n#{roster.join("\n")}"
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_REQUEST, 0, data))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_REQUEST, 0, data))
     # Wait for the host's BATTLE_START to arrive. The host may take a frame or two
     # (the packet is read on the next Scene_Base#update), so yield until pending.
     BSMP::Battle.pending = nil
@@ -1149,7 +1179,7 @@ class Game_Map
   def change_battleback(battleback1_name, battleback2_name)
     bsmp_battle_change_battleback(battleback1_name, battleback2_name)
     if BSMP::Battle.host_session? and bsmp_network_running?
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_BACK, 0,
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_BACK, 0,
         "#{battleback1_name}\n#{battleback2_name}"))
     end
   end
@@ -1173,7 +1203,7 @@ class Game_Interpreter
     idxs = []
     iterate_enemy_index(@params[0]) { |e| idxs << e.index if e.alive? }
     return if idxs.empty?
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_ANIM, 0,
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ANIM, 0,
       "#{anim_id};0;#{idxs.join(',')};"))
   end
 end
@@ -1221,7 +1251,7 @@ class Game_Interpreter
       end
       dir = @params[4].to_i
       if map_id.to_i > 0
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::STORY_TRANSFER, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::STORY_TRANSFER, 0,
           "#{map_id};#{x};#{y};#{dir}"))
       end
     end

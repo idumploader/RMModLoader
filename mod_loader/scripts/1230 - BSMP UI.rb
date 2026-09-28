@@ -12,6 +12,13 @@ if defined?(BSMP)
 
 module BSMP
 
+  # Roster visibility for :toggle mode — kept at module level (not on the
+  # per-map spriteset) so a press-to-show survives map transfers. Hold mode
+  # ignores it; reset when networking stops (dispose_bsmp_windows).
+  def self.roster_shown?;        @roster_shown ||= false; end
+  def self.roster_shown=(value); @roster_shown = value;   end
+
+
   class Window < Window_Base
     Z          = 188
     MARGIN_X   = 16

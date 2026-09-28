@@ -238,7 +238,7 @@ module BSMP
       end
       $game_party.battle_members.each do |actor|
         next if actor.is_a?(Game_BSMPProxyActor)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_ACTOR, 0, snapshot(actor)))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ACTOR, 0, snapshot(actor)))
       end
     end
 
@@ -271,7 +271,7 @@ module BSMP
         parts << "#{owner}.#{a.id},#{a.hp},#{a.mp},#{a.ap},#{st},#{bf.join('.')}"
       end
       return if parts.empty?
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_PARTY_SYNC, 0, parts.join(';')))
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_PARTY_SYNC, 0, parts.join(';')))
     end
 
     # Guest: apply the host's party-state broadcast to our combined party. Match each
@@ -356,8 +356,8 @@ module BSMP
       BSMP::Battle.mark_status_dirty # coalesced redraw (mute Scene_Battle#update)
     end
 
-    HANDLERS[BATTLE_ACTOR]      = method(:on_battle_actor)
-    HANDLERS[BATTLE_PARTY_SYNC] = method(:on_battle_party_sync)
+    register(Protocol::BATTLE_ACTOR, method(:on_battle_actor))
+    register(Protocol::BATTLE_PARTY_SYNC, method(:on_battle_party_sync))
   end
 end
 

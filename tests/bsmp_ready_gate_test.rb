@@ -1,11 +1,9 @@
 # Standalone gate/movement regression harness; no RGSS or network required.
 require 'minitest/autorun'
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
+module BSMP; end
+load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
 module BSMP
-  module Events
-    READY_GATE, READY_GATE_CANCEL, READY_GATE_SYNC = 1, 2, 3
-    HANDLERS = {}
-  end
   class Progress_Window
     attr_accessor :text, :progress
     def update; end
@@ -76,6 +74,7 @@ end
 
 class ChoiceGateTest < Minitest::Test
   def setup
+    $bsmp_players = [2]
     $network, $cancel = true, false
     $bsmp_server = Struct.new(:server_user_id).new(1)
     $game_map, $game_player = Game_Map.new, Game_Player.new
@@ -173,13 +172,9 @@ module DataManager
   def self.load_game(*); true; end
   def self.setup_new_game; end
 end
+class Game_Character; end
+load File.expand_path('../mod_loader/scripts/1220 - BSMP Players.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/1260 - BSMP ReadyGate.rb', __dir__)
-
-# Exercise the real departure handler without loading Core's Steam/RGSS bootstrap.
-core = File.read(File.expand_path('../mod_loader/scripts/1200 - BSMP Core.rb', __dir__))
-departure = core[/    def self\.on_player_leaved\(packet\).*?^    end/m]
-raise 'Missing Core departure handler' unless departure
-BSMP::Events.module_eval(departure)
 
 class ReadyGateDepartureTest < Minitest::Test
   def setup
@@ -196,7 +191,7 @@ class ReadyGateDepartureTest < Minitest::Test
   end
 
   def leave(id)
-    BSMP::Events.on_player_leaved(BasicNetworkPacket.new(nil, id, ''))
+    BSMP::Events.on_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_LEAVED, id, ''))
   end
 
   def test_departure_releases_wait_without_cancel_or_network_shutdown
@@ -233,6 +228,7 @@ end
 
 class ReadyGateTest < Minitest::Test
   def setup
+    $bsmp_players = [2]
     $network, $cancel, $disable_player_move = true, false, false
     $bsmp_server = Struct.new(:server_user_id).new(1)
     $game_map, $game_player = Game_Map.new, Game_Player.new

@@ -79,7 +79,7 @@ module BSMP
         m = $game_message
         fields = [seq, m.face_name.to_s, m.face_index.to_i.to_s,
                   m.background.to_i.to_s, m.position.to_i.to_s] + m.texts.map { |t| t.to_s }
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_MSG_SHOW, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_SHOW, 0,
           fields.join(BSMP_MSG_US)))
       end
 
@@ -102,7 +102,7 @@ module BSMP
       end
 
       def apply(data)
-        # data is already UTF-8 (Events.on_packet re-tags every payload), so a multibyte
+        # data is already UTF-8 (BasicNetworkPacket#data re-tags every payload), so a multibyte
         # face/name reaches $game_message intact instead of crashing Cache later.
         f = data.to_s.split(BSMP_MSG_US, -1)
         return if f.size < 5
@@ -151,7 +151,7 @@ module BSMP
         if BSMP.host?
           host_add(seq, ($bsmp_server ? $bsmp_server.server_user_id : 0))
         else
-          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_MSG_ACK, 0, seq.to_s))
+          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_ACK, 0, seq.to_s))
         end
       end
 
@@ -167,7 +167,7 @@ module BSMP
 
       def broadcast_close(seq)
         seq = seq.to_s
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_MSG_CLOSE, 0, seq))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_CLOSE, 0, seq))
         mark_closed(seq)
         @acks.delete(seq)
       end
@@ -195,7 +195,7 @@ module BSMP
 
       def broadcast_log(op, arg = "")
         return unless host_broadcasting?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_LOG, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_LOG, 0,
           "#{op}#{BSMP_MSG_US}#{arg}"))
       end
 
@@ -244,10 +244,10 @@ module BSMP
       BSMP::BattleMsg.apply_log(packet.data)
     end
 
-    HANDLERS[BATTLE_MSG_SHOW]  = method(:on_battle_msg_show)
-    HANDLERS[BATTLE_MSG_ACK]   = method(:on_battle_msg_ack)
-    HANDLERS[BATTLE_MSG_CLOSE] = method(:on_battle_msg_close)
-    HANDLERS[BATTLE_LOG]       = method(:on_battle_log)
+    register(Protocol::BATTLE_MSG_SHOW, method(:on_battle_msg_show))
+    register(Protocol::BATTLE_MSG_ACK, method(:on_battle_msg_ack))
+    register(Protocol::BATTLE_MSG_CLOSE, method(:on_battle_msg_close))
+    register(Protocol::BATTLE_LOG, method(:on_battle_log))
   end
 end
 

@@ -66,7 +66,7 @@ class Spriteset_Map
       data << ";#{e.id},#{e.x},#{e.y},#{e.direction},#{e.bsmp_base_opacity},#{e.move_speed},#{e.transparent ? 1 : 0},#{forming}"
       BSMP.debug_log { "bcast mob #{e.id} base_op=#{e.bsmp_base_opacity} op=#{e.opacity} tr=#{e.transparent}" } if e.bsmp_base_opacity != 255 or e.transparent
     end
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::MOB_SYNC, 0, data))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0, data))
   end
 
   # Rising-edge balloon detection. A mob's balloon_id (the "!" notice etc.) is set
@@ -78,7 +78,7 @@ class Spriteset_Map
     @bsmp_balloons ||= {}
     current = event.balloon_id
     if current > 0 and @bsmp_balloons[event.id] != current
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::MOB_BALLOON, 0,
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_BALLOON, 0,
         "#{$game_map.map_id};#{event.id};#{current}"))
     end
     @bsmp_balloons[event.id] = current
@@ -316,14 +316,14 @@ class Game_Player
     sig = "#{@character_name};#{@character_index};#{self.actor ? self.actor.name : ''}"
     return if sig == @bsmp_last_char_sig
     @bsmp_last_char_sig = sig
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::PLAYER_CHANGED_CHARACTER, 0, sig))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_CHARACTER, 0, sig))
   end
 
   def move_straight(d, turn_ok = true)
     bsmp_orig_move_straight(d, turn_ok) if not $disable_player_move
 
     return if not bsmp_network_running?
-    packet = BasicNetworkPacket.new(BSMP::Events::PLAYER_MOVED, 0, d.to_s)
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_MOVED, 0, d.to_s)
     bsmp_send_packet(packet)
   end
 
@@ -331,19 +331,19 @@ class Game_Player
     bsmp_orig_move_diagonal(horz, vert)
 
     return if not bsmp_network_running?
-    packet = BasicNetworkPacket.new(BSMP::Events::PLAYER_MOVED_DIAG, 0, "#{horz};#{vert}")
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_MOVED_DIAG, 0, "#{horz};#{vert}")
     bsmp_send_packet(packet)
   end
 
   def send_pos_packet
     return if not bsmp_network_running?
-    packet = BasicNetworkPacket.new(BSMP::Events::PLAYER_CHANGED_POS, 0, "#{self.x};#{self.y}")
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_POS, 0, "#{self.x};#{self.y}")
     bsmp_send_packet(packet)
   end
 
   def send_speed_packet
     return if not bsmp_network_running?
-    packet = BasicNetworkPacket.new(BSMP::Events::PLAYER_CHANGED_SPEED, 0, self.real_move_speed.to_s)
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_SPEED, 0, self.real_move_speed.to_s)
     bsmp_send_packet(packet)
   end
 
@@ -412,7 +412,7 @@ class Game_Map
     # preserving aliases, which would blow this hook away; the polling fallback is
     # independent and idempotent on the same map_id, so it covers every case.
     return if not bsmp_network_running?
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::PLAYER_CHANGED_MAP, 0, BSMP.current_map_payload))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_MAP, 0, BSMP.current_map_payload))
   end
 
 end
@@ -456,7 +456,7 @@ class Game_Switches
     # :on_only keeps an OFF write LOCAL — the ferry dock's transient "I'm standing here"
     # toggle, vs the ON write which carries the durable "dock discovered" world fact.
     return if $bsmp_switch_filter == :on_only and not value
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::SWITCH_CHANGED, 0, "#{switch_id};#{value ? 1 : 0}"))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::SWITCH_CHANGED, 0, "#{switch_id};#{value ? 1 : 0}"))
   end
 end
 
@@ -507,7 +507,7 @@ class Game_Variables
     return if not bsmp_network_running?
     return if not shared
     data = BSMP::World.encode_variable_fact(variable_id, value)
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::VARIABLE_CHANGED, 0, data))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::VARIABLE_CHANGED, 0, data))
   end
 
   # In-place array mutations bypass []=. Compare independent snapshots first;
@@ -521,7 +521,7 @@ class Game_Variables
       next if snapshots.key?(id) && snapshots[id].eql?(value)
       data = BSMP::World.encode_variable_fact(id, value)
       snapshots[id] = BSMP::VariableArraySnapshots.copy(value)
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::VARIABLE_CHANGED, 0, data))
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::VARIABLE_CHANGED, 0, data))
     end
   end
 end
@@ -541,7 +541,7 @@ class Game_SelfSwitches
     # keep it LOCAL so the first viewer doesn't flip everyone else past the scene
     # (the event itself runs on every peer; see 1245 / Config::SHARED_CUTSCENE_EVENTS).
     return if BSMP::World.shared_cutscene_event?(key[0], key[1])
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::SELF_SWITCH_CHANGED, 0, "#{key[0]};#{key[1]};#{key[2]};#{value ? 1 : 0}"))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::SELF_SWITCH_CHANGED, 0, "#{key[0]};#{key[1]};#{key[2]};#{value ? 1 : 0}"))
   end
 end
 
@@ -617,7 +617,7 @@ def bsmp_update_ping
   $bsmp_ping_timer = 0
   return if not $bsmp_client.server_user_id
   $bsmp_my_ping = SteamAPI.get_session_ping($bsmp_client.server_user_id)
-  bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::PLAYER_PING, 0, $bsmp_my_ping.to_s))
+  bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_PING, 0, $bsmp_my_ping.to_s))
 end
 
 def set_nick(nick)

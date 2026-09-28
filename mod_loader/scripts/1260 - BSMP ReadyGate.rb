@@ -92,7 +92,7 @@ module BSMP
         if BSMP.host?
           host_add(gate_id, $bsmp_server.server_user_id)
         else
-          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::READY_GATE, 0, gate_id.to_s))
+          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE, 0, gate_id.to_s))
         end
       end
 
@@ -101,7 +101,7 @@ module BSMP
         if BSMP.host?
           host_remove(gate_id, $bsmp_server.server_user_id)
         else
-          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::READY_GATE_CANCEL, 0, gate_id.to_s))
+          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE_CANCEL, 0, gate_id.to_s))
         end
       end
 
@@ -157,7 +157,7 @@ module BSMP
         set  = @host_sets[gate_id] || []
         need = BSMP.battle_player_count
         done = set.size >= need
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::READY_GATE_SYNC, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE_SYNC, 0,
           "#{gate_id};#{set.size};#{need};#{done ? 1 : 0}"))
         apply_sync(gate_id, set.size, need, done)  # host applies to its own view too
         @host_sets.delete(gate_id) if done
@@ -190,9 +190,9 @@ module BSMP
       BSMP::ReadyGate.apply_sync(g, c.to_i, n.to_i, d.to_i != 0)
     end
 
-    HANDLERS[READY_GATE]        = method(:on_ready_gate)
-    HANDLERS[READY_GATE_CANCEL] = method(:on_ready_gate_cancel)
-    HANDLERS[READY_GATE_SYNC]   = method(:on_ready_gate_sync)
+    register(Protocol::READY_GATE, method(:on_ready_gate))
+    register(Protocol::READY_GATE_CANCEL, method(:on_ready_gate_cancel))
+    register(Protocol::READY_GATE_SYNC, method(:on_ready_gate_sync))
   end
 end
 

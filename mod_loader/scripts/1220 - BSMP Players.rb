@@ -212,6 +212,108 @@ module BSMP
 
   end
 
+  class Players
+    def self.on_player_joined(packet)
+      BSMP.debug_log { "Player #{packet.from_id} joined" }
+      $bsmp_players.add(packet.from_id, packet.data)
+    end
+
+    def self.on_player_leaved(packet)
+      BSMP.debug_log { "Player #{packet.from_id} leaved" }
+      $bsmp_players.delete(packet.from_id)
+      # The host's registrar drops the leaver's map ownership (releasing the map for
+      # reassignment). World owns this logic; Net just hands us the leaver id.
+      BSMP::World.handle_player_leaved(packet.from_id)
+      BSMP::ReadyGate.handle_player_leaved(packet.from_id) if defined?(BSMP::ReadyGate)
+    end
+
+    # True when we're on a real map and this peer is on a DIFFERENT real map, so its
+    # movement must NOT be simulated against our geometry: network_move/network_moveto
+    # run on $game_map (passability, width-wrap), so applying an off-map peer's steps
+    # here corrupts its stored position — it reappears "standing in the wrong spot"
+    # when we follow it over. With either side still map-less (title/load, map_id 0)
+    # we apply, so a joiner's initial position isn't dropped.
+    def self.peer_elsewhere?(from_id)
+      pl = $bsmp_players[from_id]
+      return false if pl.nil? or $game_map.nil? or $game_map.map_id == 0 or pl.map_id == 0
+      pl.map_id != $game_map.map_id
+    end
+
+    def self.on_player_moved(packet)
+      return if not SceneManager.scene_is?(Scene_Map) # needs a loaded map (round_x_with_direction)
+      return if peer_elsewhere?(packet.from_id)
+      dir = packet.data.to_i
+      $bsmp_players.move_player_straight(packet.from_id, dir)
+    end
+
+    def self.on_player_changed_pos(packet)
+      # No scene guard: positioning is plain data (network_moveto handles the no-map
+      # case), so a joiner's initial position isn't dropped off-map. But skip a peer
+      # on a DIFFERENT map — moveto would wrap its coords to our width and misplace it.
+      return if peer_elsewhere?(packet.from_id)
+      pos = packet.data.split(';')
+      $bsmp_players.player_moveto(packet.from_id, pos[0].to_i, pos[1].to_i)
+    end
+
+    def self.on_player_changed_speed(packet)
+      speed = packet.data.to_i
+
+      # p "Player #{packet.from_id} changed move speed to #{speed}"
+      $bsmp_players.set_player_speed(packet.from_id, speed)
+    end
+
+    def self.on_player_changed_character(packet)
+      # No scene guard: this is plain data (graphic/nick); the sprite picks it up
+      # when it exists. Dropping it off-map loses a joiner's graphic until it changes.
+      character_name, character_index, nickname = packet.data.force_encoding("UTF-8").split(';')
+
+      # Debug-only: this can arrive in bursts (e.g. a flurry of Game_Player#refresh on a
+      # battle/map transition), and console writes are slow enough to visibly stutter.
+      BSMP.debug_log { "Player #{packet.from_id} changed sprite to #{character_name}/#{character_index}, nick to #{nickname}" }
+      $bsmp_players.set_player_character(packet.from_id, character_name, character_index.to_i, nickname)
+    end
+
+    def self.on_player_changed_map(packet)
+      # No scene guard: set map_id ALWAYS (it's the visibility key). A joiner from the
+      # title received its peers' CHANGED_MAP before being on a map, the guard dropped
+      # it, and the peer stayed invisible (map_id 0) until they next changed maps. The
+      # sprite add is handled by the spriteset reconcile once we're on the map; the
+      # sprite update inside set_player_map is itself scene-guarded.
+      map_s, loc = packet.data.force_encoding("UTF-8").split(';', 2)
+      map = map_s.to_i
+
+      BSMP.debug_log { "Player #{packet.from_id} moved to map #{map} (#{loc})" }
+      $bsmp_players.set_player_map(packet.from_id, map)
+      $bsmp_players.set_player_location(packet.from_id, loc.to_s)
+      # A peer just arrived on OUR map — re-announce our position so it places us at
+      # once, even while we stand still (else we're invisible / offset to it until our
+      # next move sends a fresh anchor).
+      $game_player.send_pos_packet if $game_player and $game_map and map == $game_map.map_id
+    end
+
+    def self.on_player_moved_diag(packet)
+      return if not SceneManager.scene_is?(Scene_Map)
+      return if peer_elsewhere?(packet.from_id)
+      horz, vert = packet.data.split(';')
+
+      $bsmp_players.move_player_diagonal(packet.from_id, horz.to_i, vert.to_i)
+    end
+
+    def self.on_player_ping(packet)
+      $bsmp_players.set_player_ping(packet.from_id, packet.data.to_i)
+    end
+
+    Events.register(Protocol::PLAYER_JOINED, method(:on_player_joined))
+    Events.register(Protocol::PLAYER_MOVED, method(:on_player_moved))
+    Events.register(Protocol::PLAYER_CHANGED_POS, method(:on_player_changed_pos))
+    Events.register(Protocol::PLAYER_CHANGED_SPEED, method(:on_player_changed_speed))
+    Events.register(Protocol::PLAYER_CHANGED_CHARACTER, method(:on_player_changed_character))
+    Events.register(Protocol::PLAYER_CHANGED_MAP, method(:on_player_changed_map))
+    Events.register(Protocol::PLAYER_MOVED_DIAG, method(:on_player_moved_diag))
+    Events.register(Protocol::PLAYER_LEAVED, method(:on_player_leaved))
+    Events.register(Protocol::PLAYER_PING, method(:on_player_ping))
+  end
+
 end # module BSMP
 
 $bsmp_players = BSMP::Players.new

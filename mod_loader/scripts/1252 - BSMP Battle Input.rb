@@ -98,7 +98,7 @@ module BSMP
       # on — re-sent each request, so a mid-fight change propagates.
       def send_input_request(client, proxy)
         $bsmp_server.send_packet_to(client,
-          BasicNetworkPacket.new(BSMP::Events::BATTLE_INPUT_REQUEST, 0, "#{proxy.id};#{timeout_frames}"))
+          BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT_REQUEST, 0, "#{proxy.id};#{timeout_frames}"))
       end
 
       # Re-emit the parked request so a guest that MISSED or LOST the first one gets pulled
@@ -328,7 +328,7 @@ module BSMP
           end
           tgt = encode_target(act)
         end
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_INPUT, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0,
           "#{actor.id};#{kind};#{obj};#{tgt}"))
       end
 
@@ -394,8 +394,8 @@ module BSMP
       BSMP::BattleInput.on_reply(packet.from_id, packet.data)
     end
 
-    HANDLERS[BATTLE_INPUT_REQUEST] = method(:on_battle_input_request)
-    HANDLERS[BATTLE_INPUT]         = method(:on_battle_input)
+    register(Protocol::BATTLE_INPUT_REQUEST, method(:on_battle_input_request))
+    register(Protocol::BATTLE_INPUT, method(:on_battle_input))
   end
 end
 
@@ -511,7 +511,7 @@ class Scene_Battle
   def command_escape
     if BSMP::BattleInput.guest_active?
       actor = BSMP::BattleInput.guest_actor
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::BATTLE_INPUT, 0, "#{actor.id};e;0;0"))
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0, "#{actor.id};e;0;0"))
       BSMP::BattleInput.guest_end
       bsmp_guest_finish_input
     else

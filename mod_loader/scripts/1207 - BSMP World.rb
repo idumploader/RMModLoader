@@ -29,6 +29,33 @@ if defined?(BSMP)
 
 module BSMP
 
+  # A common event whose body runs "local-only": its item/gold gains must not be
+  # instanced to other peers (Souls Estus refill on bonfire rest / death). True for
+  # both the personal and shared/mirrored sets. See [[bsmp Loot]] (1246).
+  def self.local_ce?(id)
+    Config::PERSONAL_COMMON_EVENT_IDS.include?(id) or
+      Config::SHARED_COMMON_EVENT_IDS.include?(id)
+  end
+
+  # A common event mirrored to every peer on a co-op battle loss (death). A subset of
+  # local_ce? — mirrored CEs also run loot-local on each peer. Drives MIRROR_CE.
+  def self.shared_ce?(id)
+    Config::SHARED_COMMON_EVENT_IDS.include?(id)
+  end
+
+  # Switch-broadcast filter mode for a running MAP event's ControlSwitches (command_121),
+  # or nil if unfiltered. See Config::PERSONAL_MAP_EVENTS. event_id 0 (a common event /
+  # no map event) is never matched, so CE-driven writes (e.g. NG+ CE18) are unaffected.
+  def self.personal_map_event_mode(map_id, event_id)
+    return nil if event_id.nil? or event_id == 0
+    list = Config::PERSONAL_MAP_EVENTS[map_id]
+    return nil unless list
+    pair = list.assoc(event_id)
+    pair && pair[1]
+  end
+
+
+
   module World
 
     # Bump when the wire layout below changes incompatibly.
@@ -165,7 +192,7 @@ module BSMP
       if BSMP.host?
         @map_owner_here = host_claim_map(map_id)
       elsif BSMP.guest?
-        bsmp_send_packet(BasicNetworkPacket.new(Events::MAP_OWNERSHIP_REQUEST, 0, map_id.to_s))
+        bsmp_send_packet(BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REQUEST, 0, map_id.to_s))
       else
         @map_owner_here = true  # single-player / offline: always owner
       end
@@ -176,7 +203,7 @@ module BSMP
       if BSMP.host?
         handle_ownership_release($bsmp_server.server_user_id, @owned_map_id)
       elsif BSMP.guest?
-        bsmp_send_packet(BasicNetworkPacket.new(Events::MAP_OWNERSHIP_RELEASE, 0, @owned_map_id.to_s))
+        bsmp_send_packet(BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_RELEASE, 0, @owned_map_id.to_s))
       end
       @map_owner_here = false
     end
@@ -308,7 +335,7 @@ module BSMP
       snap_str = snap.map { |id, s| "#{id},#{s[:x]},#{s[:y]},#{s[:dir]},#{s[:op]},#{s[:speed]},#{s[:trans]},#{s[:forming] ? 1 : 0}" }.join(';')
       data = "#{map_id};#{granted ? 1 : 0}"
       data << ";#{snap_str}" unless snap_str.empty?
-      packet = BasicNetworkPacket.new(Events::MAP_OWNERSHIP_REPLY, $bsmp_server.server_user_id, data)
+      packet = BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REPLY, $bsmp_server.server_user_id, data)
       if target_user_id == $bsmp_server.server_user_id
         # We're granting to ourselves (the host); deliver locally, no network hop.
         on_map_ownership_reply(packet)
@@ -496,15 +523,12 @@ module BSMP
       @applied_mode = full ? :blacklist : :whitelist  # adopt the host's mode for event-ownership
       # Applying the snapshot writes thousands of switches/vars; guard so the
       # live-sync setter hooks don't re-broadcast each one as a fact.
-      $bsmp_applying_fact = true
-      begin
+      WorldSync.apply_fact do
         load_switches(r, full)
         load_variables(r, full)
         load_self_switches(r)
         load_spirits(r)
         load_extras(r)          # stash game-specific payloads (handlers run post-guard)
-      ensure
-        $bsmp_applying_fact = false
       end
       $game_map.need_refresh = true if $game_map
       fire_after_apply          # now safe for handlers to touch game state
@@ -725,9 +749,9 @@ module BSMP
   end
 
   # Map-ownership reply dispatches straight to World (it owns the local owner flag
-  # + the mob-snapshot apply), so Core's Events table needs no thin wrapper.
+  # + the mob-snapshot apply), so the Events dispatcher needs no thin wrapper.
   module Events
-    HANDLERS[MAP_OWNERSHIP_REPLY] = World.method(:on_map_ownership_reply)
+    register(Protocol::MAP_OWNERSHIP_REPLY, World.method(:on_map_ownership_reply))
   end
 
 end # module BSMP

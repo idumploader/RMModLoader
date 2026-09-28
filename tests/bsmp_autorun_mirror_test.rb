@@ -1,15 +1,11 @@
 # Standalone regression harness; no RGSS/Steam required.
 require 'minitest/autorun'
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
+module BSMP; end
+load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
 Page = Struct.new(:trigger, :list)
 EventData = Struct.new(:pages)
 module BSMP
-  module Events
-    PLAYER_LEAVED = 9
-    AUTORUN_START = 57
-    AUTORUN_BATTLE_RESULT = 58
-    HANDLERS = {}
-  end
   module World
     def self.map_owner_here?; $owner; end
     def self.world_owned_condition?(c); c; end

@@ -1,0 +1,166 @@
+require 'minitest/autorun'
+require 'open3'
+require 'rbconfig'
+require_relative 'support/bsmp_rgss'
+
+BSMP_SCRIPTS = Dir[File.expand_path('../mod_loader/scripts/*BSMP*.rb', __dir__)].sort_by { |path| File.basename(path).to_i }
+# Observe every registration, including the intentional PLAYER_LEAVED decorator.
+REGISTRATION_WRITES = Hash.new(0)
+BSMP_SCRIPTS.each do |path|
+  load path
+  if File.basename(path) == '1203 - BSMP Protocol.rb'
+    BSMP::Events::HANDLERS.each_key { |id| REGISTRATION_WRITES[id] += 1 }
+    class << BSMP::Events::HANDLERS
+      def []=(id, handler)
+        REGISTRATION_WRITES[id] += 1
+        super
+      end
+    end
+  end
+end
+
+class BSMPProtocolTest < Minitest::Test
+  P = BSMP::Protocol
+  def setup
+    $bsmp_applying_fact = $bsmp_applying_loot = false
+    $game_map = nil
+    $game_party = Game_Party.new
+    $gains, $spirits = [], []
+    BSMP.settings.reset
+  end
+
+  def dispatch(type, data, from = 42)
+    BSMP::Events.on_packet(BasicNetworkPacket.new(type, from, data))
+  end
+
+  def test_packet_ids_match_the_existing_wire_protocol
+    names = %w[
+      INVALID_PACKET PLAYER_JOINED PLAYER_MOVED PLAYER_CHANGED_POS PLAYER_CHANGED_NICK
+      PLAYER_CHANGED_SPEED PLAYER_CHANGED_CHARACTER PLAYER_CHANGED_MAP PLAYER_MOVED_DIAG
+      PLAYER_LEAVED SAVE_CONTENTS_PART HANDSHAKE_HELLO HANDSHAKE_WELCOME HANDSHAKE_REJECT
+      WORLD_SNAPSHOT SWITCH_CHANGED VARIABLE_CHANGED SELF_SWITCH_CHANGED PLAYER_PING
+      LOOT_GAIN WORLD_REQUEST MOB_SYNC MOB_BALLOON MOB_ERASE BATTLE_START BATTLE_END
+      BATTLE_SYNC BATTLE_ANIM BATTLE_RESULT BATTLE_FLASH BATTLE_WHITEN BATTLE_SHAKE
+      BATTLE_ACTOR BATTLE_PARTY_SYNC BATTLE_INPUT_REQUEST BATTLE_INPUT
+      RESERVED RESERVED RESERVED RESERVED
+      MAP_OWNERSHIP_REQUEST MAP_OWNERSHIP_REPLY MAP_OWNERSHIP_RELEASE BATTLE_REQUEST
+      MIRROR_CE READY_GATE READY_GATE_CANCEL READY_GATE_SYNC BATTLE_MSG_SHOW BATTLE_MSG_ACK
+      BATTLE_MSG_CLOSE BATTLE_LOG SPIRIT_GAIN BATTLE_BACK STORY_TRANSFER LOOT_CLAIM KICK
+      AUTORUN_START AUTORUN_BATTLE_RESULT
+    ]
+    names.each_with_index do |name, id|
+      next if name == 'RESERVED'
+      assert_equal id, P.const_get(name), name
+    end
+    assert_nil dispatch(9999, 'unknown')
+    assert_nil dispatch(10, 'legacy no-op')
+  end
+
+  def test_registered_packet_set_and_only_intentional_decoration
+    expected = (1..58).to_a - [4, 11, 12, 13, 14, 20, 36, 37, 38, 39, 40, 42, 56]
+    assert_equal expected, BSMP::Events::HANDLERS.keys.sort
+    assert_equal({9 => 2}, REGISTRATION_WRITES.select { |id, count| count != 1 })
+    assert_same BSMP::Players, BSMP::Events::HANDLERS[1].receiver
+    assert_same BSMP::Loot, BSMP::Events::HANDLERS[19].receiver
+    assert_same BSMP::Mobs, BSMP::Events::HANDLERS[21].receiver
+    assert_same BSMP::WorldSync, BSMP::Events::HANDLERS[15].receiver
+    before = REGISTRATION_WRITES.dup
+    BSMP_SCRIPTS.each { |path| load path }
+    assert_equal before, REGISTRATION_WRITES
+  end
+
+  def test_without_steam_all_scripts_skip_cleanly
+    program = 'ARGV.each { |path| load path }; abort "BSMP was defined" if defined?(BSMP)'
+    out, err, status = Open3.capture3(RbConfig.ruby, '-e', program, *BSMP_SCRIPTS)
+    assert status.success?, out + err
+  end
+
+  def test_wire_bytes_and_native_copy
+    assert_equal "\x00x;y".b, BSMP::Wire.pack('x;y')
+    assert_equal 'x;y', BSMP::Wire.unpack("\x00x;y".b)
+    payload = 'a' * 300
+    assert_equal [1, 120, 218, 75, 76, 28, 5, 196, 2, 0, 216, 168, 113, 173].pack('C*'), BSMP::Wire.pack(payload)
+    assert_equal payload, BSMP::Wire.unpack(BSMP::Wire.pack(payload))
+    packet = BasicNetworkPacket.new(6, 42, 'Игрок')
+    BSMP::Wire.send_framed(7, 0, packet, 8)
+    assert_equal 'Игрок', packet.data
+    assert_equal [7, 0, 8], [$wire_send[0], $wire_send[1], $wire_send[3]]
+    assert_equal 'Игрок'.b, BSMP::Wire.unpack($wire_send[2].data)
+  end
+
+  def test_settings_and_handshake_defaults
+    assert_equal 1, BSMP.settings.lobby_type
+    assert_equal 300, BSMP.settings.battle_watchdog_frames
+    assert_equal 7200, BSMP.settings.battle_input_timeout_frames
+    peer = {:major => 1, :minor => 0, :accept_min => 0, :accept_max => 0}
+    BSMP.settings.check_game = BSMP.settings.check_data_hash = false
+    assert BSMP::Handshake.validate(peer)[0]
+    refute BSMP::Handshake.validate(peer.merge(:major => 2))[0]
+  end
+
+  def test_world_facts_and_guard_cleanup_on_exception
+    $game_switches, $game_variables, $game_self_switches = {}, {}, {}
+    dispatch(15, '73;1')
+    dispatch(17, '80;123;A;1')
+    data = BSMP::World.encode_variable_fact(77, [1, 'два'])
+    dispatch(16, data)
+    assert_equal true, $game_switches[73]
+    assert_equal true, $game_self_switches[[80, 123, 'A']]
+    assert_equal [1, 'два'], $game_variables[77]
+    assert_raises(RuntimeError) { BSMP::WorldSync.apply_fact { raise 'failure' } }
+    assert_equal false, $bsmp_applying_fact
+  end
+
+  def test_loot_and_spirit_use_real_command_hooks_without_echo
+    dispatch(19, '0;7;2')
+    assert_equal [[126, [7, 0, 0, 2], true]], $gains
+    assert_equal false, $bsmp_applying_loot
+    dispatch(19, '0;7;0')
+    assert_equal 1, $gains.size
+    dispatch(52, '9')
+    assert_equal [[9, true]], $spirits
+    assert_equal false, $bsmp_applying_fact
+  end
+
+  def test_player_data_dispatch_and_departure_decorator
+    $bsmp_players = BSMP::Players.new
+    BSMP::AutorunMirror.reset
+    BSMP::ReadyGate.reset
+    dispatch(1, 'Игрок')
+    dispatch(6, 'Actor;2;Новое имя')
+    dispatch(7, '80;Локация')
+    dispatch(18, '24')
+    player = $bsmp_players[42]
+    assert_equal ['Actor', 2, 'Новое имя', 80, 'Локация', 24],
+                 [player.character_name, player.character_index, player.nickname, player.map_id, player.location_name, player.ping]
+    run = {:source => 42}
+    BSMP::AutorunMirror.instance_variable_set(:@runs, {'pending' => run})
+    dispatch(9, '')
+    assert run[:cancelled]
+    assert_nil $bsmp_players[42]
+  end
+
+  def test_mob_packets_keep_legacy_optional_fields_and_map_filter
+    event = Object.new
+    class << event
+      attr_accessor :balloon_id, :received, :erased
+      def bsmp_apply_sync(*args); self.received = args; end
+      def erase; self.erased = true; end
+    end
+    event.instance_variable_set(:@forming, false)
+    $game_map = Game_Map.new
+    $game_map.map_id, $game_map.events = 80, {7 => event}
+    BSMP::World.instance_variable_set(:@map_owner_here, false)
+    dispatch(21, '80;7,1,2,6')
+    assert_equal [1, 2, 6, nil, nil, nil], event.received
+    dispatch(21, '80;7,3,4,2,128,5,1,1')
+    assert_equal [3, 4, 2, 128, 5, 1], event.received
+    assert event.instance_variable_get(:@forming)
+    dispatch(22, '81;7;3')
+    assert_nil event.balloon_id
+    dispatch(22, '80;7;3')
+    assert_equal 3, event.balloon_id
+    dispatch(23, '80;7')
+    assert event.erased
+  end
+end

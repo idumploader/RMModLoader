@@ -24,6 +24,102 @@ $imported["IDL-BSMP-Loot"] = "1.0"
 
 if defined?(BSMP)
 
+#==============================================================================
+# ■ BSMP::Loot — host-side chest-claim arbiter (item-dupe guard)
+#==============================================================================
+# Two players can open the SAME chest within one RTT window — before either's self-switch
+# propagates to gate the other's page — and each grants + broadcasts, doubling the loot.
+# The host serializes by (map, event): the first claimer wins and the host emits ONE
+# LOOT_GAIN to everyone; later claims for that key are dropped. Entries self-expire after a
+# few seconds (the window only needs to outlast self-switch propagation), keeping it
+# cross-map / NG+ safe with no reset hook. Key is the chest's placement (map, event) — NOT
+# the loot contents — so hundreds of chests with identical loot stay independent.
+module BSMP
+  module Loot
+    # Grant our own copy of loot another player picked up (instanced loot). Runs the
+    # real interpreter command on a throwaway interpreter so the game's own
+    # command_* hooks fire (item-get popup, any other mod) exactly as if the event
+    # granted it here. @params mimics a constant increase: see operate_value.
+    # Guarded so the command's own broadcast hook doesn't re-broadcast.
+    def self.on_loot_gain(packet)
+      type, id, amount = packet.data.split(';').map { |s| s.to_i }
+      apply_loot_gain(type, id, amount)
+    end
+
+    # Grant one copy of a loot gain on THIS peer (type 0=item 1=weapon 2=armor 3=gold).
+    # Factored out of on_loot_gain so the host's loot-claim arbiter (1246) can apply a
+    # winning claim locally with the same item-get popup / command hooks. Runs on a
+    # throwaway interpreter (event_id 0, so it never re-enters the claim path);
+    # $bsmp_applying_loot suppresses the command's own re-broadcast.
+    def self.apply_loot_gain(type, id, amount)
+      return if amount <= 0
+      $bsmp_applying_loot = true
+      begin
+        interp = Game_Interpreter.new
+        case type
+        when 0 then interp.bsmp_run_gain(:command_126, [id, 0, 0, amount])
+        when 1 then interp.bsmp_run_gain(:command_127, [id, 0, 0, amount, false])
+        when 2 then interp.bsmp_run_gain(:command_128, [id, 0, 0, amount, false])
+        when 3 then interp.bsmp_run_gain(:command_125, [0, 0, amount])
+        end
+      ensure
+        $bsmp_applying_loot = false
+      end
+    end
+
+    # A peer earned a world-unique covenant token: grant our own copy. add_spirit is
+    # idempotent (no dup); apply_fact's guard stops our own add_spirit hook re-broadcasting.
+    def self.on_spirit_gain(packet)
+      return if $game_party.nil? or not $game_party.respond_to?(:add_spirit)
+      WorldSync.apply_fact { $game_party.add_spirit(packet.data.to_i) }
+    end
+
+    TTL_FRAMES = 300   # ~5s @ 60fps
+    @owner = {}        # { [map, event] => claimer (a peer id, or :host for the host's own open) }
+    @stamp = {}        # { [map, event] => Graphics.frame_count at first claim }
+
+    class << self
+      # First claimer of (map,event) wins; that same claimer's later calls (a multi-item
+      # chest fires 12X several times) also pass; a DIFFERENT claimer is rejected. Expired
+      # entries are pruned first so a respawn / NG+ re-open isn't wrongly blocked.
+      def host_claim(map_id, event_id, claimer)
+        key = [map_id, event_id]
+        prune
+        return @owner[key] == claimer if @owner.key?(key)
+        @owner[key] = claimer
+        @stamp[key] = Graphics.frame_count
+        true
+      end
+
+      def prune
+        now = Graphics.frame_count
+        @stamp.keys.each do |k|
+          t = @stamp[k]
+          if t.nil? or now - t > TTL_FRAMES or now < t  # expired, or frame counter reset
+            @owner.delete(k); @stamp.delete(k)
+          end
+        end
+      end
+
+      # A non-host asked us to open a chest. Win the claim once -> grant on the host AND echo
+      # a single LOOT_GAIN so every peer (incl. the claimer) grants exactly one copy.
+      def on_loot_claim(packet)
+        return unless BSMP.host?
+        return unless bsmp_network_running?
+        type, id, amount, map_id, event_id = packet.data.to_s.split(';').map { |s| s.to_i }
+        return if amount.nil? or amount <= 0
+        return unless host_claim(map_id, event_id, packet.from_id)
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
+        BSMP::Loot.apply_loot_gain(type, id, amount)
+      end
+    end
+  end
+end
+
+BSMP::Events.register(BSMP::Protocol::LOOT_GAIN, BSMP::Loot.method(:on_loot_gain))
+BSMP::Events.register(BSMP::Protocol::SPIRIT_GAIN, BSMP::Loot.method(:on_spirit_gain))
+BSMP::Events.register(BSMP::Protocol::LOOT_CLAIM, BSMP::Loot.method(:on_loot_claim))
+
 class Game_Interpreter
 
   alias bsmp_orig_command_125 command_125
@@ -91,7 +187,7 @@ class Game_Interpreter
       # is loot-local) can't re-broadcast and loop. A non-shared loss broadcasts
       # nothing, so guests no longer wrongly die on scripted cutscene losses.
       if BSMP.shared_ce?(@params[0]) and not @bsmp_local_ce and bsmp_network_running?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::MIRROR_CE, 0, @params[0].to_s))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MIRROR_CE, 0, @params[0].to_s))
       end
       child.run
     end
@@ -103,7 +199,7 @@ class Game_Interpreter
     return if amount <= 0
     return if @bsmp_local_ce  # inside a personal/death CE: items stay on this peer
     return if $bsmp_applying_loot or not bsmp_network_running?
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
   end
 
   # Claimable loot = a real chest/pickup we can arbitrate: networked, NOT mid-apply of a
@@ -130,7 +226,7 @@ class Game_Interpreter
       return false if BSMP::Loot.host_claim($game_map.map_id, @event_id, :host)  # won -> grant+broadcast
       true                                                                        # lost -> drop
     else
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::LOOT_CLAIM, 0,
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_CLAIM, 0,
         "#{type};#{id};#{amount};#{$game_map.map_id};#{@event_id}"))
       true   # deferred: the host applies it and echoes one LOOT_GAIN back to us
     end
@@ -145,62 +241,6 @@ class Game_Interpreter
   end
 
 end
-
-#==============================================================================
-# ■ BSMP::Loot — host-side chest-claim arbiter (item-dupe guard)
-#==============================================================================
-# Two players can open the SAME chest within one RTT window — before either's self-switch
-# propagates to gate the other's page — and each grants + broadcasts, doubling the loot.
-# The host serializes by (map, event): the first claimer wins and the host emits ONE
-# LOOT_GAIN to everyone; later claims for that key are dropped. Entries self-expire after a
-# few seconds (the window only needs to outlast self-switch propagation), keeping it
-# cross-map / NG+ safe with no reset hook. Key is the chest's placement (map, event) — NOT
-# the loot contents — so hundreds of chests with identical loot stay independent.
-module BSMP
-  module Loot
-    TTL_FRAMES = 300   # ~5s @ 60fps
-    @owner = {}        # { [map, event] => claimer (a peer id, or :host for the host's own open) }
-    @stamp = {}        # { [map, event] => Graphics.frame_count at first claim }
-
-    class << self
-      # First claimer of (map,event) wins; that same claimer's later calls (a multi-item
-      # chest fires 12X several times) also pass; a DIFFERENT claimer is rejected. Expired
-      # entries are pruned first so a respawn / NG+ re-open isn't wrongly blocked.
-      def host_claim(map_id, event_id, claimer)
-        key = [map_id, event_id]
-        prune
-        return @owner[key] == claimer if @owner.key?(key)
-        @owner[key] = claimer
-        @stamp[key] = Graphics.frame_count
-        true
-      end
-
-      def prune
-        now = Graphics.frame_count
-        @stamp.keys.each do |k|
-          t = @stamp[k]
-          if t.nil? or now - t > TTL_FRAMES or now < t  # expired, or frame counter reset
-            @owner.delete(k); @stamp.delete(k)
-          end
-        end
-      end
-
-      # A non-host asked us to open a chest. Win the claim once -> grant on the host AND echo
-      # a single LOOT_GAIN so every peer (incl. the claimer) grants exactly one copy.
-      def on_loot_claim(packet)
-        return unless BSMP.host?
-        return unless bsmp_network_running?
-        type, id, amount, map_id, event_id = packet.data.to_s.split(';').map { |s| s.to_i }
-        return if amount.nil? or amount <= 0
-        return unless host_claim(map_id, event_id, packet.from_id)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
-        BSMP::Events.apply_loot_gain(type, id, amount)
-      end
-    end
-  end
-end
-
-BSMP::Events::HANDLERS[BSMP::Events::LOOT_CLAIM] = BSMP::Loot.method(:on_loot_claim)
 
 #==============================================================================
 # ■ Game_Party — broadcast world-unique covenant tokens (spirits)
@@ -219,7 +259,7 @@ class Game_Party
     def add_spirit(spirit_id)
       bsmp_orig_add_spirit(spirit_id)
       if not $bsmp_applying_fact and bsmp_network_running?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::SPIRIT_GAIN, 0, spirit_id.to_s))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::SPIRIT_GAIN, 0, spirit_id.to_s))
       end
     end
   end

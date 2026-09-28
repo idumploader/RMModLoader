@@ -112,7 +112,7 @@ module BSMPTests
   def self.rejects?(peer); H.validate(peer)[0] == false; end
 
   def self.pick_in_range_minor(base)
-    (BSMP::Config::ACCEPTED_MINOR_MIN..BSMP::Config::ACCEPTED_MINOR_MAX).find { |m| m != base[:minor] }
+    (BSMP::Protocol::ACCEPTED_MINOR_MIN..BSMP::Protocol::ACCEPTED_MINOR_MAX).find { |m| m != base[:minor] }
   end
 
   # Flip the data-hash gate around a block, restoring it even if the block raises.
@@ -228,7 +228,7 @@ module BSMPTests
     # Anti-echo guard: apply_fact must set the flag inside the block and clear it
     # after (even self-switch facts apply under it).
     $bsmp_applying_fact = false
-    BSMP::Events.apply_fact { expect("apply_fact sets guard", $bsmp_applying_fact == true) }
+    BSMP::WorldSync.apply_fact { expect("apply_fact sets guard", $bsmp_applying_fact == true) }
     expect("apply_fact clears guard", $bsmp_applying_fact == false)
   end
 

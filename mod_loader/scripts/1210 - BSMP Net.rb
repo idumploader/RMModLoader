@@ -12,6 +12,36 @@ if defined?(BSMP)
 
 module BSMP
 
+  class Callback
+
+    def initialize(callback, method)
+      @callback = callback
+      @method = method
+      @listener = nil
+    end
+
+    def on(listener)
+      @listener = listener
+    end
+
+    def call(args)
+      @method.call(*args)
+      @listener.call
+    end
+
+  end
+
+  # --- network role ---------------------------------------------------------
+
+  def self.host?
+    $bsmp_server and $bsmp_server.running?
+  end
+
+  def self.guest?
+    $bsmp_client and $bsmp_client.connected? and not host?
+  end
+
+
   # Handshake payloads + validation. The HELLO is a small ';'-delimited string the
   # guest sends right after entering the lobby; the host validates it (mutual
   # version acceptance + game + content hash) and answers WELCOME (+ world snapshot)
@@ -24,10 +54,10 @@ module BSMP
     # local fingerprint of the gameplay database.
     def self.hello
       [
-        Config::MAJOR_VERSION,
-        Config::MINOR_VERSION,
-        Config::ACCEPTED_MINOR_MIN,
-        Config::ACCEPTED_MINOR_MAX,
+        Protocol::MAJOR_VERSION,
+        Protocol::MINOR_VERSION,
+        Protocol::ACCEPTED_MINOR_MIN,
+        Protocol::ACCEPTED_MINOR_MAX,
         game_title,
         data_hash,
       ].join(DELIM)
@@ -47,17 +77,17 @@ module BSMP
 
     # => [accepted(bool), reason(String)]
     def self.validate(peer)
-      if peer[:major] != Config::MAJOR_VERSION
-        return [false, "protocol major #{peer[:major]} != #{Config::MAJOR_VERSION}"]
+      if peer[:major] != Protocol::MAJOR_VERSION
+        return [false, "protocol major #{peer[:major]} != #{Protocol::MAJOR_VERSION}"]
       end
       # Mutual MINOR acceptance: peer must accept our minor AND we must accept theirs.
-      peer_accepts_us = peer[:accept_min] <= Config::MINOR_VERSION && Config::MINOR_VERSION <= peer[:accept_max]
-      we_accept_peer  = Config::ACCEPTED_MINOR_MIN <= peer[:minor] && peer[:minor] <= Config::ACCEPTED_MINOR_MAX
+      peer_accepts_us = peer[:accept_min] <= Protocol::MINOR_VERSION && Protocol::MINOR_VERSION <= peer[:accept_max]
+      we_accept_peer  = Protocol::ACCEPTED_MINOR_MIN <= peer[:minor] && peer[:minor] <= Protocol::ACCEPTED_MINOR_MAX
       if not (peer_accepts_us and we_accept_peer)
-        return [false, "minor #{peer[:minor]} not mutually accepted (ours #{Config::MINOR_VERSION})"]
+        return [false, "minor #{peer[:minor]} not mutually accepted (ours #{Protocol::MINOR_VERSION})"]
       end
-      if peer[:major] != Config::MAJOR_VERSION || peer[:minor] != Config::MINOR_VERSION
-        BSMP.debug_log { "BSMP handshake: minor differs (peer #{peer[:major]}.#{peer[:minor]}, us #{Config::MAJOR_VERSION}.#{Config::MINOR_VERSION}) but mutually accepted" }
+      if peer[:major] != Protocol::MAJOR_VERSION || peer[:minor] != Protocol::MINOR_VERSION
+        BSMP.debug_log { "BSMP handshake: minor differs (peer #{peer[:major]}.#{peer[:minor]}, us #{Protocol::MAJOR_VERSION}.#{Protocol::MINOR_VERSION}) but mutually accepted" }
       end
       if BSMP.settings.check_game and peer[:game_title] != game_title
         return [false, "different game (peer '#{peer[:game_title]}' vs '#{game_title}')"]
@@ -97,10 +127,10 @@ module BSMP
     attr_accessor :read_channel_id
 
     def initialize
-      @lobby_joined_callresult = SteamCCallResult.new(Config::CALL_RESULT_LOBBY_JOINED)
+      @lobby_joined_callresult = SteamCCallResult.new(Protocol::CALL_RESULT_LOBBY_JOINED)
       @lobby_joined_callresult.register(self, :on_lobby_enter)
-      @lobby_join_requested_callback = SteamCCallback.new(Config::CALLBACK_JOIN_REQUESTED, self, :on_lobby_join_requested)
-      @lobby_chat_update_callback = SteamCCallback.new(Config::CALLBACK_LOBBY_CHAT_UPDATE, self, :on_lobby_chat_update)
+      @lobby_join_requested_callback = SteamCCallback.new(Protocol::CALLBACK_JOIN_REQUESTED, self, :on_lobby_join_requested)
+      @lobby_chat_update_callback = SteamCCallback.new(Protocol::CALLBACK_LOBBY_CHAT_UPDATE, self, :on_lobby_chat_update)
 
       @channel_id = 0
       @read_channel_id = 0
@@ -135,7 +165,7 @@ module BSMP
 
     def send_packet(packet)
       return if not connected?
-      Wire.send_framed(@server_user_id, @channel_id, packet, Config::SEND_FLAG_RELIABLE)
+      Wire.send_framed(@server_user_id, @channel_id, packet, Protocol::SEND_FLAG_RELIABLE)
     end
 
     def read_packets
@@ -152,18 +182,18 @@ module BSMP
     # map yet. ensure_announced retries until this goes through.
     def update_player_data
       return false if not $game_player.actor
-      char_packet = BasicNetworkPacket.new(Events::PLAYER_CHANGED_CHARACTER, 0, "#{$game_player.character_name};#{$game_player.character_index};#{$game_player.actor.name}")
+      char_packet = BasicNetworkPacket.new(Protocol::PLAYER_CHANGED_CHARACTER, 0, "#{$game_player.character_name};#{$game_player.character_index};#{$game_player.actor.name}")
       send_packet(char_packet)
 
-      char_packet.type = Events::PLAYER_CHANGED_POS
+      char_packet.type = Protocol::PLAYER_CHANGED_POS
       char_packet.data = "#{$game_player.x};#{$game_player.y}"
       send_packet(char_packet)
 
-      char_packet.type = Events::PLAYER_CHANGED_MAP
+      char_packet.type = Protocol::PLAYER_CHANGED_MAP
       char_packet.data = BSMP.current_map_payload
       send_packet(char_packet)
 
-      char_packet.type = Events::PLAYER_CHANGED_SPEED
+      char_packet.type = Protocol::PLAYER_CHANGED_SPEED
       char_packet.data = "#{$game_player.move_speed}"
       send_packet(char_packet)
       true
@@ -216,7 +246,7 @@ module BSMP
     def request_world
       @awaiting_world = true
       @await_frames = AWAIT_TIMEOUT
-      send_packet(BasicNetworkPacket.new(Events::WORLD_REQUEST, 0, ""))
+      send_packet(BasicNetworkPacket.new(Protocol::WORLD_REQUEST, 0, ""))
     end
 
     # Block until the host's current world arrives and is applied, behind the
@@ -313,7 +343,7 @@ module BSMP
     # Just put a HELLO on the wire (no state change) — used by the retry, which
     # must not knock @handshake_state back to :hello_sent after WELCOME arrived.
     def resend_hello
-      send_packet(BasicNetworkPacket.new(Events::HANDSHAKE_HELLO, 0, Handshake.hello))
+      send_packet(BasicNetworkPacket.new(Protocol::HANDSHAKE_HELLO, 0, Handshake.hello))
     end
 
     def handle_welcome(packet)
@@ -375,13 +405,13 @@ module BSMP
       return unless user_id == @server_user_id
       packet.data = Wire.unpack(packet.data)
       case packet.type
-      when Events::HANDSHAKE_WELCOME
+      when Protocol::HANDSHAKE_WELCOME
         return handle_welcome(packet)
-      when Events::HANDSHAKE_REJECT
+      when Protocol::HANDSHAKE_REJECT
         return handle_reject(packet)
-      when Events::WORLD_SNAPSHOT
+      when Protocol::WORLD_SNAPSHOT
         return handle_world_snapshot(packet) # binary blob — don't log its data
-      when Events::KICK
+      when Protocol::KICK
         return handle_kicked(packet)         # host kicked us: leave the lobby
       end
       BSMP.debug_packet_log { "Client got packet from #{packet.from_id}, type=#{packet.type}, data=#{packet.data}" }
@@ -411,10 +441,10 @@ module BSMP
     attr_accessor :clients
 
     def initialize
-      @lobby_created_callresult = SteamCCallResult.new(Config::CALL_RESULT_LOBBY_CREATED)
+      @lobby_created_callresult = SteamCCallResult.new(Protocol::CALL_RESULT_LOBBY_CREATED)
       @lobby_created_callresult.register(self, :on_lobby_created)
-      @lobby_chat_update_callback = SteamCCallback.new(Config::CALLBACK_LOBBY_CHAT_UPDATE, self, :on_lobby_chat_update)
-      @lobby_join_requested_callback = SteamCCallback.new(Config::CALLBACK_JOIN_REQUESTED, self, :on_lobby_join_requested)
+      @lobby_chat_update_callback = SteamCCallback.new(Protocol::CALLBACK_LOBBY_CHAT_UPDATE, self, :on_lobby_chat_update)
+      @lobby_join_requested_callback = SteamCCallback.new(Protocol::CALLBACK_JOIN_REQUESTED, self, :on_lobby_join_requested)
 
       @channel_id = 0
       @server_user_id = nil
@@ -464,7 +494,7 @@ module BSMP
 
     def send_packet_to(client, packet)
       return if not running?
-      Wire.send_framed(client.user_id, client.channel_id, packet, Config::SEND_FLAG_RELIABLE)
+      Wire.send_framed(client.user_id, client.channel_id, packet, Protocol::SEND_FLAG_RELIABLE)
     end
 
     def send_packet_to_all(packet)
@@ -502,18 +532,18 @@ module BSMP
     def handle_hello(user_id, packet)
       if banned?(user_id)
         BSMP.debug_log { "Rejecting kicked #{user_id}" }
-        send_control(user_id, Events::HANDSHAKE_REJECT, "kicked")
+        send_control(user_id, Protocol::HANDSHAKE_REJECT, "kicked")
         return
       end
       peer = Handshake.parse(packet.data)
       ok, reason = Handshake.validate(peer)
       if not ok
         BSMP.debug_log { "Rejecting #{user_id}: #{reason}" }
-        send_control(user_id, Events::HANDSHAKE_REJECT, reason)
+        send_control(user_id, Protocol::HANDSHAKE_REJECT, reason)
         return
       end
       BSMP.debug_log { "Accepting #{user_id}" }
-      send_control(user_id, Events::HANDSHAKE_WELCOME, "")
+      send_control(user_id, Protocol::HANDSHAKE_WELCOME, "")
       existing = find_client(user_id)
       if existing
         # Re-HELLO from an already-onboarded guest: its earlier WELCOME or our join
@@ -543,7 +573,7 @@ module BSMP
       return if not World.ready?
       blob = World.dump
       target = ServerClient.new(user_id, @channel_id)
-      send_packet_to(target, BasicNetworkPacket.new(Events::WORLD_SNAPSHOT, @server_user_id, blob))
+      send_packet_to(target, BasicNetworkPacket.new(Protocol::WORLD_SNAPSHOT, @server_user_id, blob))
       BSMP.debug_log { "Sent world snapshot to #{user_id} (#{blob.bytesize} B raw)" }
     end
 
@@ -551,22 +581,22 @@ module BSMP
       # Host not in-game yet (still loading / at the title): skip — there's no
       # actor/position to announce. The guest's HELLO retry re-asks until we can.
       return if not ($game_player and $game_player.actor)
-      char_packet = BasicNetworkPacket.new(Events::PLAYER_JOINED, @server_user_id, $game_player.actor.name)
+      char_packet = BasicNetworkPacket.new(Protocol::PLAYER_JOINED, @server_user_id, $game_player.actor.name)
       send_packet_to(client, char_packet)
 
-      char_packet.type = Events::PLAYER_CHANGED_CHARACTER
+      char_packet.type = Protocol::PLAYER_CHANGED_CHARACTER
       char_packet.data = "#{$game_player.character_name};#{$game_player.character_index};#{$game_player.actor.name}"
       send_packet_to(client, char_packet)
 
-      char_packet.type = Events::PLAYER_CHANGED_POS
+      char_packet.type = Protocol::PLAYER_CHANGED_POS
       char_packet.data = "#{$game_player.x};#{$game_player.y}"
       send_packet_to(client, char_packet)
 
-      char_packet.type = Events::PLAYER_CHANGED_MAP
+      char_packet.type = Protocol::PLAYER_CHANGED_MAP
       char_packet.data = BSMP.current_map_payload
       send_packet_to(client, char_packet)
 
-      char_packet.type = Events::PLAYER_CHANGED_SPEED
+      char_packet.type = Protocol::PLAYER_CHANGED_SPEED
       char_packet.data = "#{$game_player.move_speed}"
       send_packet_to(client, char_packet)
     end
@@ -583,13 +613,13 @@ module BSMP
     end
 
     def send_client_joined(client)
-      packet = BasicNetworkPacket.new(Events::PLAYER_JOINED, client.user_id, "")
+      packet = BasicNetworkPacket.new(Protocol::PLAYER_JOINED, client.user_id, "")
       send_packet_to_all_except(packet, client)
       Events.on_packet(packet)
     end
 
     def send_client_leaved(client)
-      packet = BasicNetworkPacket.new(Events::PLAYER_LEAVED, client.user_id, "")
+      packet = BasicNetworkPacket.new(Protocol::PLAYER_LEAVED, client.user_id, "")
       send_packet_to_all_except(packet, client)
       Events.on_packet(packet)
     end
@@ -603,7 +633,7 @@ module BSMP
       return if user_id.nil? or user_id == @server_user_id
       @kicked ||= []
       @kicked << user_id unless @kicked.include?(user_id)
-      send_control(user_id, Events::KICK, "")
+      send_control(user_id, Protocol::KICK, "")
       client = find_client(user_id)
       delete_client(client) if client
     end
@@ -637,7 +667,7 @@ module BSMP
       BSMP.debug_log { "User #{user_id} changed lobby #{lobby_id}: #{update_enum}" }
 
       return if update_enum == 0
-      if update_enum == Config::LOBBY_CHAT_UPDATE_JOINED
+      if update_enum == Protocol::LOBBY_CHAT_UPDATE_JOINED
         # Admission is deferred to the handshake: the client is added only after a
         # valid HELLO (see handle_hello). Here we just note the lobby join.
         BSMP.debug_log { "User #{user_id} entered the lobby; awaiting handshake" }
@@ -657,42 +687,41 @@ module BSMP
     def on_packet_read(user_id, packet)
       packet.from_id = user_id
       packet.data = Wire.unpack(packet.data)
-      if packet.type == Events::HANDSHAKE_HELLO
+      if packet.type == Protocol::HANDSHAKE_HELLO
         return handle_hello(user_id, packet) # validates; REJECTs a kicked id
       end
       return if banned?(user_id)   # kicked this session: ignore all non-HELLO traffic
                                    #  (HELLO is handled above so we still send the REJECT)
-      if packet.type == Events::WORLD_REQUEST
+      if packet.type == Protocol::WORLD_REQUEST
         # A guest that just loaded in wants the current world. Point-to-point, never relayed.
         send_world_snapshot(user_id) if find_client(user_id)
         return
       end
       # Map-ownership registrar: point-to-point with the host, never relayed. The
       # world logic (claim rules, reassign, snapshot cache) lives in BSMP::World.
-      if packet.type == Events::MAP_OWNERSHIP_REQUEST
+      if packet.type == Protocol::MAP_OWNERSHIP_REQUEST
         BSMP::World.handle_ownership_request(user_id, packet.data.to_i)
         return
       end
-      if packet.type == Events::MAP_OWNERSHIP_RELEASE
+      if packet.type == Protocol::MAP_OWNERSHIP_RELEASE
         BSMP::World.handle_ownership_release(user_id, packet.data.to_i)
         return
       end
       # Battle request: point-to-point to the host (host is the single battle
       # authority). Never relayed — only the host runs the real Scene_Battle.
-      if packet.type == Events::BATTLE_REQUEST
+      if packet.type == Protocol::BATTLE_REQUEST
         Events.on_packet(packet)
         return
       end
       # Only the registered map owner may announce autoruns and their results.
-      if defined?(Events::AUTORUN_START) &&
-         [Events::AUTORUN_START, Events::AUTORUN_BATTLE_RESULT].include?(packet.type)
+      if [Protocol::AUTORUN_START, Protocol::AUTORUN_BATTLE_RESULT].include?(packet.type)
         map_id = packet.data.to_s.split(';', 2)[0].to_i
         return unless find_client(user_id) && BSMP::World.server_map_owners[map_id] == user_id
       end
       BSMP.debug_packet_log { "Got packet from #{user_id}, type=#{packet.type}, data=#{packet.data}" }
       # Cache the latest mob snapshot from the map owner before relaying — used as the
       # initial state when ownership is reassigned (release / disconnect).
-      BSMP::World.cache_mob_snapshot_from_packet(packet) if packet.type == Events::MOB_SYNC
+      BSMP::World.cache_mob_snapshot_from_packet(packet) if packet.type == Protocol::MOB_SYNC
       # Relay carries the plaintext data; send_packet_to re-frames per hop.
       client = find_client(user_id)
       if client

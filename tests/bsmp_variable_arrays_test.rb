@@ -1,9 +1,8 @@
 require 'minitest/autorun'
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
+module BSMP; end
+load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
 module BSMP
-  module Events
-    VARIABLE_CHANGED = 1
-  end
   module World
     def self.shared_variable?(id); id != 2; end
     def self.encode_variable_fact(id, value)

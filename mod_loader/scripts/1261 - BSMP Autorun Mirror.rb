@@ -39,7 +39,7 @@ module BSMP
       @epoch ||= (Time.now.to_f * 1000000).to_i
       token = "#{@epoch}-#{@serial}"
       run = { :token => token, :map => $game_map.map_id, :mirror => false, :battle => 0 }
-      bsmp_send_packet(BasicNetworkPacket.new(Events::AUTORUN_START, 0,
+      bsmp_send_packet(BasicNetworkPacket.new(Protocol::AUTORUN_START, 0,
         "#{run[:map]};#{event_id};#{page};#{token}"))
       BSMP.debug_log { "autorun send #{run[:map]}/#{event_id} page=#{page} run=#{token}" }
       run
@@ -86,10 +86,10 @@ module BSMP
       @runs.each_value { |run| run[:cancelled] = true if run[:source] == id }
     end
 
-    Events::HANDLERS[Events::AUTORUN_START] = method(:receive)
-    Events::HANDLERS[Events::AUTORUN_BATTLE_RESULT] = method(:receive_result)
-    previous_leave = Events::HANDLERS[Events::PLAYER_LEAVED]
-    Events::HANDLERS[Events::PLAYER_LEAVED] = proc do |packet|
+    Events.register(Protocol::AUTORUN_START, method(:receive))
+    Events.register(Protocol::AUTORUN_BATTLE_RESULT, method(:receive_result))
+    previous_leave = Events::HANDLERS[Protocol::PLAYER_LEAVED]
+    Events::HANDLERS[Protocol::PLAYER_LEAVED] = proc do |packet|
       cancel_sender(packet.from_id)
       previous_leave.call(packet) if previous_leave
     end
@@ -159,7 +159,7 @@ class Game_Interpreter
       bsmp_autorun_command_301
       result = @branch[@indent]
       if bsmp_network_running? && [0, 1, 2].include?(result)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::AUTORUN_BATTLE_RESULT, 0,
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::AUTORUN_BATTLE_RESULT, 0,
           "#{run[:map]};#{run[:token]};#{ordinal};#{result}"))
       end
     end

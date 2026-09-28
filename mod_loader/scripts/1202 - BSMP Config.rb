@@ -1,8 +1,8 @@
 #==============================================================================
 # BSMP Config — game-specific shared/personal state, event groups, gates and balance.
-# Loads after 1200 Core and before 1205 World. Core alone decides whether BSMP is
+# Loads after 1200 Core and before 1207 World. Core alone decides whether BSMP is
 # available; this file only extends its Config namespace and never checks Steam.
-# Protocol constants, network timing and runtime Settings stay in Core.
+# Protocol constants and runtime preferences live in Protocol and Settings.
 #==============================================================================
 
 $imported ||= {}
@@ -12,6 +12,54 @@ $imported["IDL-BSMP-Config"] = "1.0"
 if defined?(BSMP)
 module BSMP
   module Config
+    DEBUG = false
+
+    # --- Host-driven mobs (step 4) ---
+    # The host re-broadcasts the positions of all moving events on its current map
+    # every this many frames; guests on that map glide their copies to match. Small
+    # = smoother but chattier (zlib + "only movers" keep it cheap).
+    MOB_SYNC_INTERVAL = 4
+    # Tiles of position error before a guest hard-snaps a mob instead of gliding
+    # (teleport, map seam, first sync). Mirrors the remote-player SNAP_DISTANCE.
+    MOB_SNAP_DISTANCE = 3
+
+    # --- co-op battle (step 6) ---
+    # The host re-broadcasts its troop's battler state (HP/MP/ATB) every this many
+    # frames so a guest's mute battle scene mirrors it. Enemy HP barely changes
+    # between hits, so this is mostly about how smoothly the ATB gauges step.
+    BATTLE_SYNC_INTERVAL = 4
+
+    # Combined party (step 6.3b). Every this many frames each player re-broadcasts its
+    # OWN battle actors (BATTLE_ACTOR) so every peer can build/refresh a render proxy of
+    # everyone else — periodic so a player who joins mid-battle catches up within this
+    # window. Lower frequency than BATTLE_SYNC: identity/params barely change, the live
+    # HP/MP/ATB rides BATTLE_PARTY_SYNC instead.
+    BATTLE_ROSTER_INTERVAL = 30
+
+    # Auto-rejoin (shared-battle guarantee). The co-op battle is global — nobody should
+    # be running around the map while a fight is live. So the host re-announces its live
+    # battle (re-broadcasts BATTLE_START) every this many frames. Any peer that's on the
+    # map and NOT already in the battle (a fresh joiner, a guest that F12-reset and
+    # reloaded its save, or one the watchdog bailed) picks it up and gets pulled back in.
+    # A peer already a mute client ignores it (on_battle_start early-returns). Slow: this
+    # is a recovery net, not a hot path — ~1s is fine.
+    BATTLE_REANNOUNCE_INTERVAL = 60
+
+    # Heartbeat watchdog: a mute guest that hasn't received ANY battle state from the
+    # host for this many of its own frames assumes the host's battle is over / lost and
+    # bails to the map. Catches a BATTLE_END missed during an F12 reset (the guest
+    # re-enters a battle the host already left) or any desync. The host streams during
+    # waits too (update_for_wait), so normal emerge / charge / animation pauses never
+    # starve the guest — only the host genuinely leaving its battle does. Generous so a
+    # brief host window-defocus (RGSS pauses unfocused) doesn't wrongly kick the guest.
+    BATTLE_STARVE_FRAMES = 300
+
+    # Remote-turn input (6.4): frames the host waits for a guest's command before
+    # auto-resolving its turn (a plain attack), so an AFK/silent guest never hangs the
+    # fight. A true disconnect is caught at once (no owner), independent of this. Doubles
+    # as the guest's on-screen turn-timer length. ~2 min @ 60fps; overridable in settings.
+    BATTLE_INPUT_TIMEOUT = 7200
+
     # --- Shared world state (live sync) ---
     # Which switches / variables count as "shared progression" and sync live as
     # facts. self-switches are ALWAYS shared (no list). Start empty and grow as the

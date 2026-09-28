@@ -25,6 +25,68 @@ $imported["IDL-BSMP-Mobs"] = "1.0"
 
 if defined?(BSMP)
 
+module BSMP
+  module Mobs
+    # Owner-driven mobs: apply the owner's positions to our copies of the moving
+    # events, but only while we're NOT the owner of this map (otherwise the mobs are
+    # ours to simulate). Each entry is "id,x,y,dir[,op,speed,trans,forming]"; the event
+    # glides or snaps to it (see Game_Event#bsmp_apply_sync). Unknown ids are skipped.
+    def self.on_mob_sync(packet)
+      return if BSMP::World.map_owner_here?  # we're the source of this; ignore our echo
+      return if not $game_map
+      parts = packet.data.split(';')
+      return if parts.empty?
+      map_id = parts.shift.to_i
+      return if map_id != $game_map.map_id # owner is on another map than us
+      parts.each do |entry|
+        f = entry.split(',')
+        next if f.size < 4
+        event = $game_map.events[f[0].to_i]
+        next if not event
+        opacity = f[4] ? f[4].to_i : nil
+        speed   = f[5] ? f[5].to_i : nil
+        transp  = f[6] ? f[6].to_i : nil
+        event.bsmp_apply_sync(f[1].to_i, f[2].to_i, f[3].to_i, opacity, speed, transp)
+        # Mirror the chase "!" state from the owner across the handoff boundary so the
+        # mob doesn't visibly "calm down" between owners. @forming only exists on
+        # symbol-encounter mobs; the rescue covers events without it.
+        if f.size >= 8 and event.instance_variable_defined?(:@forming)
+          event.instance_variable_set(:@forming, f[7].to_i == 1)
+        end
+      end
+    end
+
+    # Owner showed a balloon icon on an event (the enemy "!" notice and friends);
+    # mirror it onto our copy. Setting balloon_id is read by Sprite_Character, so the
+    # animation plays just as locally. Only applies to non-owners on the same map.
+    def self.on_mob_balloon(packet)
+      return if BSMP::World.map_owner_here?  # we're the source; ignore echo
+      return if not $game_map
+      map_id, event_id, balloon = packet.data.split(';')
+      return if map_id.to_i != $game_map.map_id
+      event = $game_map.events[event_id.to_i]
+      event.balloon_id = balloon.to_i if event
+    end
+
+    # Owner erased an event (e.g. a defeated enemy removed itself after battle); erase
+    # our copy too so it disappears in lockstep. erase() on a non-owner doesn't re-emit
+    # (the hook only broadcasts on the owner).
+    def self.on_mob_erase(packet)
+      return if BSMP::World.map_owner_here?  # we're the source; ignore echo
+      return if not $game_map
+      map_id, event_id = packet.data.split(';')
+      BSMP.debug_log { "recv MOB_ERASE map=#{map_id} ev=#{event_id} (mymap=#{$game_map.map_id})" }
+      return if map_id.to_i != $game_map.map_id
+      event = $game_map.events[event_id.to_i]
+      event.erase if event
+    end
+
+    Events.register(Protocol::MOB_SYNC, method(:on_mob_sync))
+    Events.register(Protocol::MOB_BALLOON, method(:on_mob_balloon))
+    Events.register(Protocol::MOB_ERASE, method(:on_mob_erase))
+  end
+end
+
 class Game_Event < Game_Character
 
   # An event the host positions for everyone: an autonomous mover (active page has
@@ -123,7 +185,7 @@ class Game_Event < Game_Character
   # Host-authoritative removal: erasing an event (a defeated symbol enemy removes
   # itself via the event's post-battle "Erase Event") is local — not a self-switch —
   # so it never reached guests and the enemy lingered. Broadcast it; the guest erases
-  # its copy (Events.on_mob_erase). Only the host emits, so a guest applying the erase
+  # its copy (Mobs.on_mob_erase). Only the host emits, so a guest applying the erase
   # doesn't echo.
   alias_method :bsmp_orig_erase, :erase
   def erase
@@ -132,7 +194,7 @@ class Game_Event < Game_Character
     return if not BSMP::World.map_owner_here?
     return if not bsmp_network_running?
     return if not $game_map
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Events::MOB_ERASE, 0, "#{$game_map.map_id};#{@id}"))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_ERASE, 0, "#{$game_map.map_id};#{@id}"))
   end
 
   # --- Co-op-aware AI targeting (host computes; guests are puppets) --------------
@@ -261,7 +323,7 @@ end
 # command and the balloon_id= setter. So instead of catching the *write*, the host
 # watches the *value*: Scene_Map#bsmp_detect_balloon (1240) broadcasts MOB_BALLOON
 # on a 0 -> N rising edge of a mob's balloon_id. The guest sets balloon_id on its
-# copy (Events.on_mob_balloon) and Sprite_Character plays it; the sprite zeroes it
+# copy (Mobs.on_mob_balloon) and Sprite_Character plays it; the sprite zeroes it
 # again when the animation ends, so the edge re-arms for the next notice.
 
 end # if defined?(BSMP)

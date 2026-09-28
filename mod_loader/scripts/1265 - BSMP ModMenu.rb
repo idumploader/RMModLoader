@@ -71,10 +71,10 @@ module BSMP
         #--- Lobby --------------------------------------------------------------
         menu.header("Lobby")
         menu.choice("Visibility", bind(:lobby_type).merge(
-                 :values => [BSMP::Config::LOBBY_PRIVATE,
-                             BSMP::Config::LOBBY_FRIENDS_ONLY,
-                             BSMP::Config::LOBBY_PUBLIC,
-                             BSMP::Config::LOBBY_INVISIBLE],
+                 :values => [BSMP::Protocol::LOBBY_PRIVATE,
+                             BSMP::Protocol::LOBBY_FRIENDS_ONLY,
+                             BSMP::Protocol::LOBBY_PUBLIC,
+                             BSMP::Protocol::LOBBY_INVISIBLE],
                  :labels => ["Private", "Friends", "Public", "Invisible"]))
         menu.toggle("Verify same game", bind(:check_game).merge(
                  :on_text => "ON", :off_text => "OFF"))
