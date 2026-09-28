@@ -1,5 +1,5 @@
 require 'minitest/autorun'
-BasicNetworkPacket = Struct.new(:type, :from_id, :data)
+require_relative 'support/bsmp_rgss'
 module BSMP; end
 load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
 module BSMP
@@ -18,11 +18,7 @@ class Game_Variables
 end
 def bsmp_network_running?; $network; end
 def bsmp_send_packet(packet); $sent << Marshal.load(packet.data); end
-path = File.expand_path('../mod_loader/scripts/1240 - BSMP Hooks.rb', __dir__)
-source = File.read(path)
-start = source.index('module BSMP::VariableArraySnapshots')
-finish = source.index('class Game_SelfSwitches', start)
-eval(source[start...finish], TOPLEVEL_BINDING, path)
+load File.expand_path('../mod_loader/scripts/1209 - BSMP WorldSync.rb', __dir__)
 
 class VariableArrayTest < Minitest::Test
   def setup

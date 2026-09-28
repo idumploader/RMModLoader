@@ -2,6 +2,7 @@
 # Rendering and battle simulation are not exercised by this fixture.
 require 'zlib'
 module SteamAPI
+  def self.run_callbacks; end
   def self.send_basic_packet(*args); $wire_send = args; end
 end
 class SteamCCallResult

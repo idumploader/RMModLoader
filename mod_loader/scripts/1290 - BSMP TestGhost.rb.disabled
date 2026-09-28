@@ -153,17 +153,19 @@ class Game_Player
 
 end
 
-def ghost_spawn
-  BSMPTestGhost.spawn
-end
+module ExecutorEnvironment
+  def self.ghost_spawn
+    BSMPTestGhost.spawn
+  end
 
-def ghost_despawn
-  BSMPTestGhost.despawn
-end
+  def self.ghost_despawn
+    BSMPTestGhost.despawn
+  end
 
-def ghost_follow(on = true)
-  BSMPTestGhost.active = on
-  p "Ghost mirroring #{on ? 'on' : 'off'}"
+  def self.ghost_follow(on = true)
+    BSMPTestGhost.active = on
+    p "Ghost mirroring #{on ? 'on' : 'off'}"
+  end
 end
 
 end # if defined?(BSMP)

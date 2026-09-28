@@ -1,7 +1,7 @@
 #==============================================================================
 # BSMP Mobs — host-driven moving events (step 4). A "mob" is just a Game_Event
 # whose active page moves on its own (random / approach / custom). The host keeps
-# simulating them normally and broadcasts their positions (MOB_SYNC, see 1240);
+# simulating them normally and broadcasts their positions (MOB_SYNC, see Spriteset_Map below);
 # a guest standing on the host's map turns its own copies into puppets — it stops
 # running their autonomous movement and instead glides them to the host's
 # positions, reusing the same target+glide interpolation as remote players.
@@ -321,10 +321,68 @@ end
 # hookable path here: BS2's monster AI sets `@balloon_id = ...` directly (an ivar
 # write — see "怪物行为设定" start_forming), bypassing both the Show Balloon Icon
 # command and the balloon_id= setter. So instead of catching the *write*, the host
-# watches the *value*: Scene_Map#bsmp_detect_balloon (1240) broadcasts MOB_BALLOON
+# watches the *value*: Spriteset_Map#bsmp_detect_balloon (below) broadcasts MOB_BALLOON
 # on a 0 -> N rising edge of a mob's balloon_id. The guest sets balloon_id on its
 # copy (Mobs.on_mob_balloon) and Sprite_Character plays it; the sprite zeroes it
 # again when the animation ends, so the edge re-arms for the next notice.
+
+class Spriteset_Map
+  alias bsmp_mobs_update update
+  def update
+    bsmp_mobs_update
+    bsmp_broadcast_mobs
+  end
+
+  # Map owner only: every MOB_SYNC_INTERVAL frames, broadcast the positions of all
+  # moving events on this map so non-owners glide their copies to match. Skipped when
+  # no remote player shares our map (no one to render them), so an owner wandering
+  # alone spends nothing. "Only movers" + zlib keep the packet small.
+  def bsmp_broadcast_mobs
+    return if not BSMP::World.map_owner_here?
+    return if not $game_map
+    @bsmp_mob_tick = (@bsmp_mob_tick || 0) + 1
+    return if @bsmp_mob_tick < BSMP::Config::MOB_SYNC_INTERVAL
+    @bsmp_mob_tick = 0
+    return if not bsmp_guest_on_this_map?
+    events = $game_map.events.values
+    # Balloons can appear on any event (a static enemy shows "!" before it starts
+    # moving), so scan all of them; positions only matter for movers.
+    events.each { |e| bsmp_detect_balloon(e) }
+    movers = events.select { |e| e.bsmp_mover? }
+    return if movers.empty?
+    data = $game_map.map_id.to_s
+    movers.each do |e|
+      forming = e.instance_variable_get(:@forming) ? 1 : 0 rescue 0
+      data << ";#{e.id},#{e.x},#{e.y},#{e.direction},#{e.bsmp_base_opacity},#{e.move_speed},#{e.transparent ? 1 : 0},#{forming}"
+      BSMP.debug_log { "bcast mob #{e.id} base_op=#{e.bsmp_base_opacity} op=#{e.opacity} tr=#{e.transparent}" } if e.bsmp_base_opacity != 255 or e.transparent
+    end
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0, data))
+  end
+
+  # Rising-edge balloon detection. A mob's balloon_id (the "!" notice etc.) is set
+  # by AI as a direct ivar write, so we watch the value rather than the write: when
+  # it goes 0 -> N (or N -> M), broadcast MOB_BALLOON once. Sprite_Character zeroes
+  # balloon_id when the animation ends, which re-arms the edge. Per-map state in
+  # @bsmp_balloons (Scene_Map is recreated per map, so it resets on transfer).
+  def bsmp_detect_balloon(event)
+    @bsmp_balloons ||= {}
+    current = event.balloon_id
+    if current > 0 and @bsmp_balloons[event.id] != current
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_BALLOON, 0,
+        "#{$game_map.map_id};#{event.id};#{current}"))
+    end
+    @bsmp_balloons[event.id] = current
+  end
+
+  def bsmp_guest_on_this_map?
+    return false if not $bsmp_players
+    $bsmp_players.bsmp_players.each_value do |pl|
+      return true if pl.map_id == $game_map.map_id
+    end
+    false
+  end
+
+end
 
 end # if defined?(BSMP)
 

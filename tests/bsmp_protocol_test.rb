@@ -163,4 +163,108 @@ class BSMPProtocolTest < Minitest::Test
     dispatch(23, '80;7')
     assert event.erased
   end
+  def test_map_update_and_dispose_keep_feature_order
+    trace = []
+    map = Spriteset_Map.new
+    map.stub(:bsmp_orig_update, proc { trace << :engine }) do
+      map.stub(:bsmp_reconcile_players, proc { trace << :players }) do
+        map.stub(:bsmp_broadcast_mobs, proc { trace << :mobs }) do
+          map.stub(:update_bsmp_status, proc { trace << :windows }) do
+            BSMP::PlayerMarkers.stub(:update, proc { |*| trace << :markers }) { map.update }
+          end
+        end
+      end
+    end
+    assert_equal [:engine, :players, :mobs, :windows, :markers], trace
+    trace.clear
+    map.stub(:bsmp_orig_dispose, proc { trace << :engine }) do
+      map.stub(:dispose_bsmp_windows, proc { trace << :windows }) do
+        BSMP::PlayerMarkers.stub(:dispose_all, proc { |*| trace << :markers }) { map.dispose }
+      end
+    end
+    assert_equal [:markers, :windows, :engine], trace
+  end
+
+  def test_runtime_keeps_host_heartbeat_outside_battle_scene
+    trace = []
+    old_variables = $game_variables
+    $game_variables = Object.new
+    $game_variables.define_singleton_method(:bsmp_poll_array_changes) { trace << :arrays }
+    BSMP::Runtime.stub(:net_pump, proc { trace << :network }) do
+      BSMP::Runtime.stub(:update_ping, proc { trace << :ping }) do
+        BSMP::Battle.stub(:host_session?, true) do
+          BSMP::Battle.stub(:host_broadcast_state, proc { trace << :heartbeat }) do
+            BSMP::UI.stub(:update_sync_overlay, proc { trace << :overlay }) do
+              BSMP::Runtime.update
+            end
+          end
+        end
+      end
+    end
+    assert_equal [:network, :arrays, :ping, :heartbeat, :overlay], trace
+  ensure
+    $game_variables = old_variables
+  end
+
+  def test_wait_pumps_network_before_heartbeat_and_party
+    trace = []
+    scene = Scene_Battle.new
+    scene.stub(:bsmp_battle_scene_update_for_wait, proc { trace << :engine_wait }) do
+      scene.stub(:bsmp_party_pump, proc { trace << :party }) do
+        BSMP::Runtime.stub(:net_pump, proc { trace << :network }) do
+          BSMP::Battle.stub(:host_session?, true) do
+            BSMP::Battle.stub(:host_broadcast_state, proc { trace << :heartbeat }) do
+              BSMP::Battle.stub(:host_reannounce_battle, proc { trace << :reannounce }) do
+                scene.update_for_wait
+              end
+            end
+          end
+        end
+      end
+    end
+    assert_equal [:engine_wait, :network, :heartbeat, :reannounce, :party], trace
+  end
+
+  def test_network_pump_reads_server_then_client_and_announces
+    trace = []
+    server, client = $bsmp_server, $bsmp_client
+    server.stub(:running?, true) do
+      client.stub(:connected?, true) do
+        SteamAPI.stub(:run_callbacks, proc { trace << :callbacks }) do
+          server.stub(:read_packets, proc { trace << :server }) do
+            client.stub(:read_packets, proc { trace << :client }) do
+              client.stub(:ensure_announced, proc { trace << :announce }) { bsmp_net_pump }
+            end
+          end
+        end
+      end
+    end
+    assert_equal [:callbacks, :server, :client, :announce], trace
+  end
+
+  def test_load_sync_precedes_gate_reset_and_preserves_failed_load_behavior
+    [true, false].each do |result|
+      trace = []
+      DataManager.stub(:bsmp_orig_load_game, proc { |index| trace << [:load, index]; result }) do
+        $bsmp_client.stub(:connected?, true) do
+          $bsmp_client.stub(:sync_world_blocking, proc { trace << :sync }) do
+            BSMP::ReadyGate.stub(:reset_map, proc { trace << :gate_reset }) do
+              assert_equal result, DataManager.load_game(3)
+            end
+          end
+        end
+      end
+      assert_equal(result ? [[:load, 3], :sync, :gate_reset] : [[:load, 3], :sync], trace)
+    end
+    trace = []
+    DataManager.stub(:bsmp_orig_setup_new_game, proc { trace << :new_game }) do
+      $bsmp_client.stub(:connected?, true) do
+        $bsmp_client.stub(:sync_world_blocking, proc { trace << :sync }) do
+          BSMP::ReadyGate.stub(:reset_map, proc { trace << :gate_reset }) { DataManager.setup_new_game }
+        end
+      end
+    end
+    assert_equal [:new_game, :sync, :gate_reset], trace
+  end
+
 end

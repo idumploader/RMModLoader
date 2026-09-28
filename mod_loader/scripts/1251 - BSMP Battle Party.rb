@@ -29,7 +29,7 @@
 # input replacing auto_battle? is 6.4; rewards routing / orphan cleanup is 6.5.
 #
 # Loads after the game's Game_Actor / Game_Party (BS2) and after BSMP core/battle
-# (1200 / 1240 / 1250).
+# (1200 / 1239 / 1250).
 #==============================================================================
 
 $imported ||= {}

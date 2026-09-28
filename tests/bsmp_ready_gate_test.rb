@@ -1,6 +1,6 @@
 # Standalone gate/movement regression harness; no RGSS or network required.
 require 'minitest/autorun'
-BasicNetworkPacket = Struct.new(:type, :from_id, :data)
+require_relative 'support/bsmp_rgss'
 module BSMP; end
 load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
 module BSMP
@@ -172,7 +172,6 @@ module DataManager
   def self.load_game(*); true; end
   def self.setup_new_game; end
 end
-class Game_Character; end
 load File.expand_path('../mod_loader/scripts/1220 - BSMP Players.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/1260 - BSMP ReadyGate.rb', __dir__)
 

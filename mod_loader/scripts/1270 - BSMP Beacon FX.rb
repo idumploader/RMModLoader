@@ -11,7 +11,7 @@
 #
 # Trigger: switch 20 ("时间重叠开启") is in SHARED_SWITCH_IDS, so a toggle on one peer is
 # applied on the others through on_switch_changed -> apply_fact (sets $bsmp_applying_fact).
-# We alias Game_Switches#[]= (after 1240's broadcast alias): when switch 20 is applied
+# We alias Game_Switches#[]= (after 1209's broadcast alias): when switch 20 is applied
 # FROM THE NETWORK and the value actually flips, we play the matching FX. A LOCAL toggle
 # (the peer that used the device, running CE55) has $bsmp_applying_fact = false there — it
 # already saw CE55's own FX — so it never double-plays.
@@ -32,7 +32,7 @@
 # it flips (or one that joins with switch 20 already on) won't get the persistent fog/tone
 # until a fresh toggle — that's the separate "apply persistent map state on entry" problem.
 #
-# Loads after 1240 (Game_Switches broadcast alias) and 1200 (BSMP / $bsmp_applying_fact).
+# Loads after 1209 WorldSync (broadcast alias / $bsmp_applying_fact).
 #==============================================================================
 
 $imported ||= {}
@@ -166,7 +166,7 @@ end
 #==============================================================================
 # ■ Game_Switches — play the beacon FX when switch 20 arrives from the network
 #==============================================================================
-# Wraps 1240's broadcast alias. A local toggle has $bsmp_applying_fact = false here (and
+# Wraps 1209's broadcast alias. A local toggle has $bsmp_applying_fact = false here (and
 # already played CE55's FX), so it's skipped; only a network-applied flip mirrors the anim.
 class Game_Switches
   alias bsmp_beaconfx_set []=

@@ -1,5 +1,5 @@
 #==============================================================================
-# BSMP Players — part 3/5: remote-player model. Player_Character (a Game_Character
+# BSMP Players — remote-player model, packet handlers and engine hooks. Player_Character (a Game_Character
 # driven by network packets) and Players (the id => character registry that the
 # event handlers and spriteset hooks operate on). See 1200 - BSMP Core.rb.
 #==============================================================================
@@ -316,7 +316,265 @@ module BSMP
 
 end # module BSMP
 
-$bsmp_players = BSMP::Players.new
+class Spriteset_Map
+  attr_reader :character_sprites
+  attr_reader :bsmp_players
+
+  alias bsmp_orig_initialize initialize
+  alias bsmp_orig_create_characters create_characters
+  alias bsmp_orig_update update
+
+  def create_characters
+    bsmp_orig_create_characters
+    @bsmp_players = {}
+    $bsmp_players.bsmp_players.each_value do |player|
+      next if player.map_id != $game_map.map_id
+      add_player(player)
+    end
+  end
+
+  def update
+    bsmp_orig_update
+    bsmp_reconcile_players
+  end
+
+  # Self-healing: keep the on-screen sprites matching the players currently on this
+  # map, and advance their interpolation. Doing add/remove only on join/leave/map
+  # packets was racy -- a player joining mid-map had map_id 0 at add() time and only
+  # appeared after a map change (create_characters). Reconciling every frame fixes
+  # that; add_player and the dispose below are idempotent/cheap.
+  def bsmp_reconcile_players
+    $bsmp_players.bsmp_players.each_value do |character|
+      next if character.map_id != $game_map.map_id
+      add_player(character)
+      character.update
+    end
+    @bsmp_players.keys.each do |player_id|
+      player = $bsmp_players[player_id]
+      next if player and player.map_id == $game_map.map_id
+      sprite = @bsmp_players.delete(player_id)
+      next if sprite.nil?
+      @character_sprites.delete(sprite)
+      sprite.dispose
+    end
+  end
+
+  def add_player(player)
+    return if @bsmp_players.key?(player.player_id)
+    sprite = Sprite_Character.new(@viewport1, player)
+    @bsmp_players[player.player_id] = sprite
+    @character_sprites.push(sprite)
+  end
+
+  def delete_player(player)
+    return if not @bsmp_players.key?(player.player_id)
+    sprite = @bsmp_players.delete(player.player_id)
+    @character_sprites.delete(sprite)
+    sprite.dispose
+  end
+
+  def update_player(player)
+    on_map = player.map_id == $game_map.map_id
+    shown = @bsmp_players.key?(player.player_id)
+    if on_map and not shown
+      # joined our map
+      add_player(player)
+    elsif shown and not on_map
+      # left our map
+      delete_player(player)
+    end
+  end
+end
+
+class Sprite_Character
+
+  attr_reader :nickname_sprite
+
+  alias bsmp_orig_initialize initialize
+  alias bsmp_orig_update update
+  alias bsmp_orig_dispose dispose
+  alias bsmp_orig_update_position update_position
+
+  def initialize(viewport, character)
+    bsmp_orig_initialize(viewport, character)
+    @character_nickname = nil
+  end
+
+  def dispose
+    bsmp_orig_dispose
+    @nickname_sprite.dispose if @nickname_sprite
+  end
+
+  def nickname_width
+    return 64
+  end
+
+  def nickname_height
+    return 20
+  end
+
+  def create_nickname_sprite
+    @nickname_sprite = Sprite_Base.new(self.viewport)
+    @nickname_sprite.bitmap = Bitmap.new(nickname_width, nickname_height)
+    @nickname_sprite.bitmap.font.size = 21
+    @nickname_sprite.x = self.x - nickname_width / 2
+    @nickname_sprite.y = self.y - 32 - nickname_height
+    # Above ALL map content in this viewport — character sprites (screen_z up to ~200) and
+    # "above-priority" / star tiles (tree tops, roofs, signs) that otherwise drew over the
+    # nick. Still below scene windows (those live in a separate viewport).
+    @nickname_sprite.z = 1000
+  end
+
+  def nickname_changed?
+    return @character_nickname != @character.nickname
+  end
+
+  def update
+    bsmp_orig_update
+    update_nickname if nickname_changed?
+    # Only show the floating nickname while in a co-op session — hide it in single-player
+    # (the local player still carries a nickname, so the sprite would otherwise show solo).
+    @nickname_sprite.visible = bsmp_network_running? if @nickname_sprite
+  end
+
+  def update_nickname
+    @character_nickname = @character.nickname
+
+    create_nickname_sprite if not @nickname_sprite
+    @nickname_sprite.bitmap.fill_rect(0, 0, @nickname_sprite.bitmap.width, @nickname_sprite.bitmap.height, Color.new(0, 0, 0, 0))
+
+    off_x = [0, @nickname_sprite.bitmap.width - @nickname_sprite.bitmap.text_size(@character_nickname).width].max / 2
+    @nickname_sprite.bitmap.draw_text(off_x, 0, @nickname_sprite.bitmap.width, @nickname_sprite.bitmap.height, @character_nickname)
+  end
+
+  def update_position
+    bsmp_orig_update_position
+    if @nickname_sprite
+      @nickname_sprite.x = self.x - nickname_width / 2
+      @nickname_sprite.y = self.y - 32 - nickname_height
+    end
+  end
+
+  def character_pos_changed?
+    @old_x != self.x or @old_y != self.y
+  end
+
+  def update_nickname_pos
+    @nickname_sprite.x = self.x - nickname_width / 2
+    @nickname_sprite.y = self.y - 32 - nickname_height
+  end
+
+end
+
+class Game_Player
+
+  alias bsmp_orig_update update
+  alias bsmp_orig_refresh refresh
+  alias bsmp_orig_move_straight move_straight
+  alias bsmp_orig_move_diagonal move_diagonal
+
+  attr_accessor :last_real_move_speed
+
+  def update
+    last_moving = moving?
+    bsmp_orig_update
+    bsmp_update_network_state(last_moving)
+  end
+
+  def bsmp_update_network_state(last_moving)
+    send_pos_packet if last_moving and not moving?
+    # Just arrived on a new map: announce our (now settled) position so peers already
+    # here see us at once, even if we never take a step. Game_Map#setup runs BEFORE
+    # the transfer's moveto, so its coords are stale — do it here, post-transfer.
+    if bsmp_network_running? and $game_map and @bsmp_last_map != $game_map.map_id
+      @bsmp_last_map = $game_map.map_id
+      send_pos_packet
+    end
+    if @last_real_move_speed != real_move_speed
+      @last_real_move_speed = real_move_speed
+      send_speed_packet
+    end
+  end
+
+  def refresh
+    bsmp_orig_refresh
+    bsmp_send_character
+  end
+
+  def bsmp_send_character
+    return if not bsmp_network_running?
+    # Game_Player#refresh fires in bursts (party/leader changes, transfers, battle entry),
+    # almost always with the SAME graphic/nick — broadcasting each one floods peers (and
+    # their console logging) and visibly stutters on a battle transition. Send only when
+    # it actually changed.
+    sig = "#{@character_name};#{@character_index};#{self.actor ? self.actor.name : ''}"
+    return if sig == @bsmp_last_char_sig
+    @bsmp_last_char_sig = sig
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_CHARACTER, 0, sig))
+  end
+
+  def move_straight(d, turn_ok = true)
+    bsmp_orig_move_straight(d, turn_ok) if not $disable_player_move
+
+    return if not bsmp_network_running?
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_MOVED, 0, d.to_s)
+    bsmp_send_packet(packet)
+  end
+
+  def move_diagonal(horz, vert)
+    bsmp_orig_move_diagonal(horz, vert)
+
+    return if not bsmp_network_running?
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_MOVED_DIAG, 0, "#{horz};#{vert}")
+    bsmp_send_packet(packet)
+  end
+
+  def send_pos_packet
+    return if not bsmp_network_running?
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_POS, 0, "#{self.x};#{self.y}")
+    bsmp_send_packet(packet)
+  end
+
+  def send_speed_packet
+    return if not bsmp_network_running?
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_SPEED, 0, self.real_move_speed.to_s)
+    bsmp_send_packet(packet)
+  end
+
+  def bsmp_enable_nickname
+    @nickname = $game_party.battle_members[0].name
+  end
+
+end
+
+class Game_Character
+
+  attr_accessor :nickname
+
+end
+
+class Scene_Map
+
+  attr_reader :spriteset
+
+end
+
+class Game_Map
+
+  alias bsmp_orig_setup setup
+
+  def setup(map_id)
+    bsmp_orig_setup(map_id)
+    # Note: ownership re-evaluation lives in the Scene_Base#update polling path
+    # (one level up), not here. Some BS2 mods redefine Game_Map#setup without
+    # preserving aliases, which would blow this hook away; the polling fallback is
+    # independent and idempotent on the same map_id, so it covers every case.
+    return if not bsmp_network_running?
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_MAP, 0, BSMP.current_map_payload))
+  end
+
+end
+
 
 end # if defined?(BSMP)
 

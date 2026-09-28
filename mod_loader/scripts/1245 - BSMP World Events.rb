@@ -5,7 +5,7 @@
 # whose activating condition references a SHARED flag (a shared switch/variable,
 # or any self-switch — all self-switches are shared). Those "world cutscenes" run
 # only on the host; their outcome flags arrive as live facts (see the setter hooks
-# in 1240) and refresh the guest's events into the post-cutscene state. See spec
+# in 1209 WorldSync) and refresh the guest's events into the post-cutscene state. See spec
 # sections 5.3 / 6.
 #
 # Untouched: the host, single-player, and a guest's unconditional or local-switch

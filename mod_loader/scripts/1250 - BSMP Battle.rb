@@ -22,7 +22,7 @@
 # trigger its own local encounter; that battle stays local and never broadcasts).
 #
 # Loads after the game's Scene_Battle / BattleManager (BS2 scripts 116 / 161 / 6)
-# so the aliases wrap the final versions, and after BSMP core/hooks (1200 / 1240).
+# so the aliases wrap the final versions, and after BSMP Core and Runtime (1200 / 1239).
 #==============================================================================
 
 $imported ||= {}

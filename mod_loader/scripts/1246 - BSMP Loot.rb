@@ -24,6 +24,8 @@ $imported["IDL-BSMP-Loot"] = "1.0"
 
 if defined?(BSMP)
 
+$bsmp_applying_loot = false
+
 #==============================================================================
 # ■ BSMP::Loot — host-side chest-claim arbiter (item-dupe guard)
 #==============================================================================

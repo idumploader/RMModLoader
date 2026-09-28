@@ -234,20 +234,22 @@ module BSMPTests
 
 end
 
-def bsmp_test
-  BSMPTests.run_all
-end
+module ExecutorEnvironment
+  def self.bsmp_test
+    BSMPTests.run_all
+  end
 
-def bsmp_test_handshake
-  BSMPTests.run_handshake
-end
+  def self.bsmp_test_handshake
+    BSMPTests.run_handshake
+  end
 
-def bsmp_test_world
-  BSMPTests.run_world
-end
+  def self.bsmp_test_world
+    BSMPTests.run_world
+  end
 
-def bsmp_test_sync
-  BSMPTests.run_sync
+  def self.bsmp_test_sync
+    BSMPTests.run_sync
+  end
 end
 
 end # if defined?(BSMP)
