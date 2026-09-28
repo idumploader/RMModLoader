@@ -42,15 +42,13 @@ module BSMP
     # status plate flips to HOST once Steam confirms the lobby.
     def self.host!
       return unless $bsmp_server
-      $bsmp_client.leave_lobby if $bsmp_client and $bsmp_client.connected?
       $bsmp_server.create_lobby(BSMP.settings.lobby_type, BSMP.settings.max_players)
     end
 
     # Leave the session: a host stops its server (the only way out for the host),
     # a guest leaves the lobby. Both clear their roster/sprites.
     def self.leave!
-      $bsmp_server.leave_lobby if $bsmp_server and $bsmp_server.running?
-      $bsmp_client.leave_lobby if $bsmp_client and $bsmp_client.connected?
+      BSMP::Session.disconnect(:left)
     end
 
     def self.install

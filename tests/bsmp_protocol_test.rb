@@ -4,7 +4,7 @@ require 'rbconfig'
 require_relative 'support/bsmp_rgss'
 
 BSMP_SCRIPTS = Dir[File.expand_path('../mod_loader/scripts/*BSMP*.rb', __dir__)].sort_by { |path| File.basename(path).to_i }
-# Observe every registration, including the intentional PLAYER_LEAVED decorator.
+# Observe every registration, including PLAYER_LEAVED (now a single dispatch into Session).
 REGISTRATION_WRITES = Hash.new(0)
 BSMP_SCRIPTS.each do |path|
   load path
@@ -56,17 +56,19 @@ class BSMPProtocolTest < Minitest::Test
     assert_nil dispatch(10, 'legacy no-op')
   end
 
-  def test_registered_packet_set_and_only_intentional_decoration
+  def test_registered_packet_set_and_single_registration
     expected = (1..58).to_a - [4, 11, 12, 13, 14, 20, 36, 37, 38, 39, 40, 42, 56]
     assert_equal expected, BSMP::Events::HANDLERS.keys.sort
-    assert_equal({9 => 2}, REGISTRATION_WRITES.select { |id, count| count != 1 })
+    assert_equal({}, REGISTRATION_WRITES.select { |id, count| count != 1 })
     assert_same BSMP::Players, BSMP::Events::HANDLERS[1].receiver
     assert_same BSMP::Loot, BSMP::Events::HANDLERS[19].receiver
     assert_same BSMP::Mobs, BSMP::Events::HANDLERS[21].receiver
     assert_same BSMP::WorldSync, BSMP::Events::HANDLERS[15].receiver
     before = REGISTRATION_WRITES.dup
+    listeners = BSMP::Session.instance_variable_get(:@listeners).transform_values(&:size)
     BSMP_SCRIPTS.each { |path| load path }
     assert_equal before, REGISTRATION_WRITES
+    assert_equal listeners, BSMP::Session.instance_variable_get(:@listeners).transform_values(&:size)
   end
 
   def test_without_steam_all_scripts_skip_cleanly
@@ -150,7 +152,7 @@ class BSMPProtocolTest < Minitest::Test
     event.instance_variable_set(:@forming, false)
     $game_map = Game_Map.new
     $game_map.map_id, $game_map.events = 80, {7 => event}
-    BSMP::WorldSnapshot.instance_variable_set(:@map_owner_here, false)
+    BSMP::MapAuthority.instance_variable_set(:@map_owner_here, false)
     dispatch(21, '80;7,1,2,6')
     assert_equal [1, 2, 6, nil, nil, nil], event.received
     dispatch(21, '80;7,3,4,2,128,5,1,1')
@@ -233,7 +235,7 @@ class BSMPProtocolTest < Minitest::Test
         SteamAPI.stub(:run_callbacks, proc { trace << :callbacks }) do
           server.stub(:read_packets, proc { trace << :server }) do
             client.stub(:read_packets, proc { trace << :client }) do
-              client.stub(:ensure_announced, proc { trace << :announce }) { bsmp_net_pump }
+              BSMP::Session.stub(:update, proc { trace << :announce }) { bsmp_net_pump }
             end
           end
         end
@@ -247,7 +249,7 @@ class BSMPProtocolTest < Minitest::Test
       trace = []
       DataManager.stub(:bsmp_orig_load_game, proc { |index| trace << [:load, index]; result }) do
         $bsmp_client.stub(:connected?, true) do
-          $bsmp_client.stub(:sync_world_blocking, proc { trace << :sync }) do
+          BSMP::Session.stub(:sync_world_blocking, proc { trace << :sync }) do
             BSMP::ReadyGate.stub(:reset_map, proc { trace << :gate_reset }) do
               assert_equal result, DataManager.load_game(3)
             end
@@ -259,7 +261,7 @@ class BSMPProtocolTest < Minitest::Test
     trace = []
     DataManager.stub(:bsmp_orig_setup_new_game, proc { trace << :new_game }) do
       $bsmp_client.stub(:connected?, true) do
-        $bsmp_client.stub(:sync_world_blocking, proc { trace << :sync }) do
+        BSMP::Session.stub(:sync_world_blocking, proc { trace << :sync }) do
           BSMP::ReadyGate.stub(:reset_map, proc { trace << :gate_reset }) { DataManager.setup_new_game }
         end
       end

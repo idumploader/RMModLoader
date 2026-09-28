@@ -114,7 +114,7 @@ module BSMP
       @server_map_owners.dup.each do |map_id, owner|
         next if owner != user_id
         @server_map_owners.delete(map_id)
-        reassign_map_ownership(map_id)
+        reassign_map_ownership(map_id, user_id)
       end
     end
 
@@ -166,7 +166,7 @@ module BSMP
     # peers) so there's no race; the cached MOB_SYNC snapshot is appended to the grant
     # so the new owner resumes mid-state. The host itself only auto-reclaims when it's
     # standing on the freed map.
-    def self.reassign_map_ownership(map_id)
+    def self.reassign_map_ownership(map_id, departed_id = nil)
       return unless registrar?
       return if @server_map_owners.key?(map_id)
       candidates = []
@@ -175,7 +175,7 @@ module BSMP
       candidates << $bsmp_server.server_user_id if $game_map and $game_map.map_id == map_id
       if $bsmp_players
         $bsmp_players.bsmp_players.each do |uid, pl|
-          candidates << uid if pl.map_id == map_id
+          candidates << uid if pl.map_id == map_id && uid != departed_id
         end
       end
       return if candidates.empty?
@@ -250,5 +250,16 @@ module BSMP
   end
 end
 
+BSMP::Session.on(:connected) do
+  BSMP::MapAuthority.on_map_setup($game_map.map_id) if $game_map
+end
+BSMP::Session.on(:peer_left) { |id| BSMP::MapAuthority.handle_player_leaved(id) }
+BSMP::Session.on(:leaving) { |reason| BSMP::MapAuthority.release_owned_map }
+BSMP::Session.on(:disconnected) do |reason|
+  BSMP::MapAuthority.server_map_owners.clear
+  BSMP::MapAuthority.server_map_mob_cache.clear
+  BSMP::MapAuthority.owned_map_id = nil
+  BSMP::MapAuthority.map_owner_here = true
+end
 end # if defined?(BSMP)
 end # not $imported["IDL-BSMP-MapAuthority"]

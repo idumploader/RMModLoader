@@ -236,6 +236,34 @@ module BSMP
         end_host_session
       end
 
+      def disconnect_session
+        leave_battle = @active
+        @disconnect_pending = true if leave_battle
+        abort_sessions
+        @pending = @pending_roster = @pending_mirror_ce = @battle_origin = nil
+        @result = nil
+        @battle_wins.clear
+        @status_dirty = false
+        if leave_battle
+          # The equip screen is part of the same operation. Do not wait for its
+          # Scene_Battle to resume, or for a result from the departed host.
+          Session.defer do
+            @disconnect_pending = false
+            $game_temp.battle_equip = false if $game_temp && $game_temp.respond_to?(:battle_equip=)
+            $game_message.clear if $game_message
+            $game_party.on_battle_end if $game_party
+            $game_troop.on_battle_end if $game_troop
+            SceneManager.goto(Scene_Map) if is_battle_scene? || @disconnect_equip
+            @disconnect_equip = false
+          end
+          @disconnect_equip = equip_excursion?
+        end
+      end
+
+      def disconnect_pending?
+        @disconnect_pending
+      end
+
       # Mark that the host ended the battle; the mute Scene_Battle#update returns to
       # the map on its next tick (doing it there keeps the scene change between frames).
       def request_end(result)
@@ -696,8 +724,13 @@ class Scene_Battle
   # packets, so BATTLE_END arrives. The host's facts will animate this scene in 6.2+.
   alias bsmp_battle_scene_update update
   def update
+    if BSMP::Battle.disconnect_pending?
+      super
+      return
+    end
     if BSMP::Battle.client_session?
       super
+      return unless BSMP::Battle.client_session?
       BSMP::Battle.client_tick
       # Leave on the owner's BATTLE_END, or as a fallback if we lost the network
       # entirely (disconnect). The "not BSMP.guest?" guard used to be the fallback,
@@ -1128,10 +1161,11 @@ class Game_Interpreter
     # Wait for the host's BATTLE_START to arrive. The host may take a frame or two
     # (the packet is read on the next Scene_Base#update), so yield until pending.
     BSMP::Battle.pending = nil
-    while BSMP::Battle.pending.nil? and bsmp_network_running?
+    generation = BSMP::Session.generation
+    while BSMP::Battle.pending.nil? && bsmp_network_running? && generation == BSMP::Session.generation
       Fiber.yield
     end
-    return unless bsmp_network_running?  # we lost the host — bail, leave the event
+    return unless bsmp_network_running? && generation == BSMP::Session.generation
     start = BSMP::Battle.pending
     BSMP::Battle.pending = nil
     BSMP::Battle.begin_client_session
@@ -1293,6 +1327,7 @@ class Spriteset_Battle
   end
 end
 
+BSMP::Session.on(:disconnected) { |reason| BSMP::Battle.disconnect_session }
 end # if defined?(BSMP)
 
 end # not $imported["IDL-BSMP-Battle"]

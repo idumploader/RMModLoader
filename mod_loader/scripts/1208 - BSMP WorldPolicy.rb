@@ -134,5 +134,6 @@ module BSMP
   end
 end
 
+BSMP::Session.on(:disconnected) { |reason| BSMP::WorldPolicy.applied_mode = nil }
 end # if defined?(BSMP)
 end # not $imported["IDL-BSMP-WorldPolicy"]

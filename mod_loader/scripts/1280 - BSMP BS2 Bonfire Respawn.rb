@@ -81,7 +81,7 @@ module BSMP
         @host_pos     = nil
       end
 
-      # Re-arm the once-per-join latch (aliased onto Client#leave_lobby below).
+      # Re-arm the once-per-join latch on the Session disconnect event.
       def reset_session
         @done_for = nil
       end
@@ -136,13 +136,7 @@ BSMP::WorldSnapshot.after_apply { BSMP::BonfireRespawn.on_world_applied }
 
 # Re-arm the once-per-join latch whenever we leave a session (so a rejoin — even to
 # the same host — runs the join logic again).
-class BSMP::Client
-  alias bonfire_respawn_orig_leave_lobby leave_lobby
-  def leave_lobby
-    BSMP::BonfireRespawn.reset_session
-    bonfire_respawn_orig_leave_lobby
-  end
-end
+BSMP::Session.on(:disconnected) { |reason| BSMP::BonfireRespawn.reset_session }
 
 BSMP.log("[BonfireRespawn] installed\n") if BSMP.respond_to?(:log)
 

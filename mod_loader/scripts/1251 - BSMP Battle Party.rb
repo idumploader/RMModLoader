@@ -423,6 +423,7 @@ class Scene_Battle
   end
 end
 
+BSMP::Session.on(:disconnected) { |reason| BSMP::BattleParty.clear }
 end # if defined?(BSMP)
 
 end # not $imported["IDL-BSMP-BattleParty"]

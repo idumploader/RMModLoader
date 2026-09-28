@@ -49,8 +49,8 @@ module BSMP
       $bsmp_server.read_packets if $bsmp_server.running?
       if $bsmp_client.connected?
         $bsmp_client.read_packets
-        $bsmp_client.ensure_announced # re-announce once in-game (joined from the title)
       end
+      Session.update
     end
 
     # Minimal network pump (Steam callbacks + incoming packets) for blocking wait loops that
@@ -97,6 +97,9 @@ def bsmp_update_ping; BSMP::Runtime.update_ping; end
 class Scene_Base
   alias bsmp_orig_update update
   def update
+    scene = SceneManager.scene
+    BSMP::Session.flush_deferred
+    return if SceneManager.scene != scene
     bsmp_orig_update
     BSMP::Runtime.update
   end
@@ -114,14 +117,14 @@ module DataManager
     alias bsmp_orig_load_game load_game
     def load_game(index)
       result = bsmp_orig_load_game(index)
-      $bsmp_client.sync_world_blocking if $bsmp_client and $bsmp_client.connected?
+      BSMP::Session.sync_world_blocking
       result
     end
 
     alias bsmp_orig_setup_new_game setup_new_game
     def setup_new_game
       bsmp_orig_setup_new_game
-      $bsmp_client.sync_world_blocking if $bsmp_client and $bsmp_client.connected?
+      BSMP::Session.sync_world_blocking
     end
   end
 end

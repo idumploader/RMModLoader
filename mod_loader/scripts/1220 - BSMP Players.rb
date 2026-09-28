@@ -241,16 +241,12 @@ module BSMP
   class Players
     def self.on_player_joined(packet)
       BSMP.debug_log { "Player #{packet.from_id} joined" }
-      $bsmp_players.add(packet.from_id, packet.data)
+      Session.peer_joined(packet.from_id, packet.data)
     end
 
     def self.on_player_leaved(packet)
       BSMP.debug_log { "Player #{packet.from_id} leaved" }
-      $bsmp_players.delete(packet.from_id)
-      # The host's registrar drops the leaver's map ownership (releasing the map for
-      # reassignment). MapAuthority owns this logic; Net just hands us the leaver id.
-      BSMP::MapAuthority.handle_player_leaved(packet.from_id)
-      BSMP::ReadyGate.handle_player_leaved(packet.from_id) if defined?(BSMP::ReadyGate)
+      Session.peer_left(packet.from_id)
     end
 
     # True when we're on a real map and this peer is on a DIFFERENT real map, so its
@@ -602,6 +598,9 @@ class Game_Map
 end
 
 
+BSMP::Session.on(:peer_joined) { |id, nickname| $bsmp_players.add(id, nickname) }
+BSMP::Session.on(:peer_left) { |id| $bsmp_players.delete(id) }
+BSMP::Session.on(:disconnected) { |reason| $bsmp_players.clear }
 end # if defined?(BSMP)
 
 end # not $imported["IDL-BSMP-Players"]

@@ -59,6 +59,7 @@ module BSMP
 
       # Drop all parked/active input state — called on battle start so nothing leaks in.
       def reset
+        @resume_local = false
         @awaiting         = nil   # host: the proxy whose command we're waiting on
         @wait             = 0     # host: frames parked
         @advance          = false # host: a reply/fallback is ready; resume on the next tick
@@ -68,6 +69,28 @@ module BSMP
         @host_timeout     = nil   # guest: host's authoritative budget from the last request
         @guest_timeout    = nil   # guest: that budget snapshotted for the current turn
         dispose_guest_timer       # guest: drop any leftover timer window
+      end
+
+      def disconnect_session
+        proxy = @awaiting
+        fallback_auto(proxy) if proxy
+        timer, @guest_timer = @guest_timer, nil
+        Session.defer { timer.dispose unless timer.disposed? } if timer
+        reset
+        @resume_local = !!proxy
+      end
+
+      def peer_left(id)
+        return unless @awaiting && @awaiting.bsmp_owner == id
+        fallback_auto(@awaiting)
+        @advance = true
+        @escape_requested = false
+      end
+
+      def resume_local(scene)
+        return unless @resume_local
+        @resume_local = false
+        scene.next_command
       end
 
       # --- host side ----------------------------------------------------------
@@ -440,6 +463,7 @@ class Scene_Battle
   # auto-resolve on timeout.
   alias bsmp_input_scene_update update
   def update
+    BSMP::BattleInput.resume_local(self)
     bsmp_input_scene_update
     if BSMP::Battle.host_session?
       BSMP::BattleInput.host_tick(self)
@@ -563,6 +587,9 @@ class Window_BattleEnemy < Window_Selectable
     @old_index = @index
   end
 end
+
+BSMP::Session.on(:disconnected) { |reason| BSMP::BattleInput.disconnect_session }
+BSMP::Session.on(:peer_left) { |id| BSMP::BattleInput.peer_left(id) }
 
 end # if defined?(BSMP)
 

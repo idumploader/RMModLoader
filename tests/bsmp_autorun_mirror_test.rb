@@ -3,6 +3,7 @@ require 'minitest/autorun'
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
 module BSMP; end
 load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
+load File.expand_path('../mod_loader/scripts/1207 - BSMP Session.rb', __dir__)
 Page = Struct.new(:trigger, :list)
 EventData = Struct.new(:pages)
 module BSMP
@@ -194,7 +195,8 @@ class AutorunMirrorTest < Minitest::Test
     start
     assert $game_map.setup_starting_event
     $game_map.interpreter.update
-    BSMP::Events::HANDLERS[9].call(BasicNetworkPacket.new(9, 111, ''))
+    BSMP::Session.peer_joined(111, '')
+    BSMP::Session.peer_left(111)
     $game_map.interpreter.update
     refute $game_map.interpreter.running?
     assert_empty $game_map.interpreter.branch

@@ -18,15 +18,13 @@ module ExecutorEnvironment
 
   def self.make_server(type = BSMP.settings.lobby_type, max_players = BSMP.settings.max_players)
     # $bsmp_server = BSMP::Server.new
-    $bsmp_client.leave_lobby if $bsmp_client.connected?
     $bsmp_server.create_lobby(type, max_players)
   end
 
   def self.make_test_client
     # $bsmp_client = BSMP::Client.new
     return if not $bsmp_server.running?
-    $bsmp_client.read_channel_id = 1
-    $bsmp_client.join_lobby($bsmp_server.lobby_id)
+    $bsmp_client.connect_loopback($bsmp_server)
   end
 
   def self.make_test_player

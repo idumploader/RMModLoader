@@ -15,7 +15,7 @@ class Game_Variables
 end
 def bsmp_network_running?; $network; end
 def bsmp_send_packet(packet); $sent << Marshal.load(packet.data); end
-load File.expand_path('../mod_loader/scripts/1209 - BSMP WorldSync.rb', __dir__)
+load File.expand_path('../mod_loader/scripts/1210 - BSMP WorldSync.rb', __dir__)
 module BSMP::WorldSync
     def self.encode_variable_fact(id, value)
       $encoded += 1

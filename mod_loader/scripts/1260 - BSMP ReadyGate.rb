@@ -141,7 +141,7 @@ module BSMP
         host_broadcast(gate_id)
       end
 
-      # Called after the peer is removed from the live roster. Recount EVERY
+      # Session has removed the peer before notifying subscribers. Recount EVERY
       # pending gate, including ones the departing player never confirmed.
       def handle_player_leaved(pid)
         return unless BSMP.host?
@@ -155,7 +155,7 @@ module BSMP
       # lowers the bar. On completion the set is consumed so the gate can run again.
       def host_broadcast(gate_id)
         set  = @host_sets[gate_id] || []
-        need = BSMP.battle_player_count
+        need = 1 + Session.peer_count
         done = set.size >= need
         bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE_SYNC, 0,
           "#{gate_id};#{set.size};#{need};#{done ? 1 : 0}"))
@@ -275,12 +275,14 @@ class Game_Interpreter
   # abort the event; choice gates pass false to return to their menu instead.
   def bsmp_ready_gate(gate_id = nil, abort_on_cancel = true)
     return true unless bsmp_network_running?  # solo: no gate, run the rest of the page
+    generation = BSMP::Session.generation
     gate_id = (gate_id || "#{@map_id}:#{@event_id}").to_s
     BSMP::ReadyGate.clear(gate_id)
     BSMP::ReadyGate.signal(gate_id)
     win = BSMP::Progress_Window.new
     loop do
-      unless bsmp_network_running?  # lost the session mid-wait -> proceed (now solo)
+      unless bsmp_network_running? && generation == BSMP::Session.generation
+        # This wait belongs to the old session, even if we already reconnected.
         win.dispose
         return true
       end
@@ -459,6 +461,8 @@ module DataManager
   end
 end
 
+BSMP::Session.on(:peer_left) { |id| BSMP::ReadyGate.handle_player_leaved(id) }
+BSMP::Session.on(:disconnected) { |reason| BSMP::ReadyGate.reset }
 end # if defined?(BSMP)
 
 end # not $imported["IDL-BSMP-ReadyGate"]

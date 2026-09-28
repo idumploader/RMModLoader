@@ -93,6 +93,11 @@ module BSMP
         true
       end
 
+      def reset_session
+        @owner.clear
+        @stamp.clear
+      end
+
       def prune
         now = Graphics.frame_count
         @stamp.keys.each do |k|
@@ -266,6 +271,8 @@ class Game_Party
     end
   end
 end
+
+BSMP::Session.on(:disconnected) { |reason| BSMP::Loot.reset_session }
 
 end # if defined?(BSMP)
 

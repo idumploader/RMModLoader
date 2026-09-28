@@ -55,6 +55,12 @@ module BSMP
         @suppress_local = false
       end
 
+      def disconnect_session
+        reset
+        $game_temp.bsmp_dialogue_pending = false if $game_temp
+        $game_message.bsmp_msg_seq = nil if $game_message
+      end
+
       # True while we should be syncing/gating battle messages: networked and inside a
       # co-op battle session (host streaming, or a mute guest joined to one).
       def gated?
@@ -123,12 +129,13 @@ module BSMP
       def wait_consensus(seq)
         return if seq.nil?
         seq = seq.to_s
+        generation = Session.generation
         signal(seq)
         win = nil
         t = 0
         begin
           until closed?(seq)
-            break unless gated?            # lost the session mid-wait -> just proceed
+            break unless gated? && generation == Session.generation
             if win.nil?
               win = BSMP::Progress_Window.new
               win.text = BSMP.t("bsmp.battle_wait_others")
@@ -162,7 +169,15 @@ module BSMP
         return if @closed[seq]
         s = (@acks[seq] ||= [])
         s << pid unless s.include?(pid)
-        broadcast_close(seq) if s.size >= BSMP.battle_player_count
+        broadcast_close(seq) if s.size >= 1 + Session.peer_count
+      end
+
+      def peer_left(id)
+        return unless BSMP.host?
+        @acks.keys.each do |seq|
+          @acks[seq].delete(id)
+          broadcast_close(seq) if @acks[seq].size >= 1 + Session.peer_count
+        end
       end
 
       def broadcast_close(seq)
@@ -461,6 +476,8 @@ module BattleManager
   end
 end
 
+BSMP::Session.on(:disconnected) { |reason| BSMP::BattleMsg.disconnect_session }
+BSMP::Session.on(:peer_left) { |id| BSMP::BattleMsg.peer_left(id) }
 end # if defined?(BSMP)
 
 end # not $imported["IDL-BSMP-BattleMessages"]

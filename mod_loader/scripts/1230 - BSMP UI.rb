@@ -392,7 +392,7 @@ module BSMP
   # Scene_Base#update so it shows on any scene.
   module UI
     def self.update_sync_overlay
-      if $bsmp_client and $bsmp_client.connected? and $bsmp_client.syncing?
+      if Session.syncing?
         @sync_window ||= Sync_Window.new
         @sync_window.update
       elsif @sync_window
@@ -404,6 +404,12 @@ module BSMP
 
 end # module BSMP
 
+BSMP::Session.on(:sync_frame) { BSMP::UI.update_sync_overlay }
+BSMP::Session.on(:disconnected) do |reason|
+  BSMP::Session.defer { BSMP::UI.update_sync_overlay }
+  p "Connection rejected by host: #{BSMP::Session.detail}" if reason == :rejected
+  p "You were kicked by the host." if reason == :kicked
+end
 end # if defined?(BSMP)
 
 end # not $imported["IDL-BSMP-UI"]

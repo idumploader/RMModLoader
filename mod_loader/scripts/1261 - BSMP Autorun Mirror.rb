@@ -88,11 +88,8 @@ module BSMP
 
     Events.register(Protocol::AUTORUN_START, method(:receive))
     Events.register(Protocol::AUTORUN_BATTLE_RESULT, method(:receive_result))
-    previous_leave = Events::HANDLERS[Protocol::PLAYER_LEAVED]
-    Events::HANDLERS[Protocol::PLAYER_LEAVED] = proc do |packet|
-      cancel_sender(packet.from_id)
-      previous_leave.call(packet) if previous_leave
-    end
+    Session.on(:peer_left) { |id| cancel_sender(id) }
+    Session.on(:disconnected) { |reason| reset }
   end
 end
 

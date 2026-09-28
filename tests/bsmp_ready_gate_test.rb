@@ -3,6 +3,7 @@ require 'minitest/autorun'
 require_relative 'support/bsmp_rgss'
 module BSMP; end
 load File.expand_path('../mod_loader/scripts/1203 - BSMP Protocol.rb', __dir__)
+load File.expand_path('../mod_loader/scripts/1207 - BSMP Session.rb', __dir__)
 module BSMP
   class Progress_Window
     attr_accessor :text, :progress
@@ -75,6 +76,7 @@ end
 class ChoiceGateTest < Minitest::Test
   def setup
     $bsmp_players = [2]
+    BSMP::Session.instance_variable_set(:@peers, {2 => true})
     $network, $cancel = true, false
     $bsmp_server = Struct.new(:server_user_id).new(1)
     $game_map, $game_player = Game_Map.new, Game_Player.new
@@ -179,6 +181,7 @@ class ReadyGateDepartureTest < Minitest::Test
   def setup
     $network, $cancel = true, false
     $bsmp_players = [2]
+    BSMP::Session.instance_variable_set(:@peers, {2 => true})
     $sent_packets = []
     $bsmp_server = Struct.new(:server_user_id).new(1)
     BSMP::ReadyGate.reset
@@ -206,6 +209,7 @@ class ReadyGateDepartureTest < Minitest::Test
 
   def test_departed_confirmation_is_removed_and_all_gates_are_recounted
     $bsmp_players = [2, 3]
+    BSMP::Session.instance_variable_set(:@peers, {2 => true, 3 => true})
     BSMP::ReadyGate.host_add('a', 1)
     BSMP::ReadyGate.host_add('a', 2)
     BSMP::ReadyGate.host_add('b', 1)
@@ -228,6 +232,7 @@ end
 class ReadyGateTest < Minitest::Test
   def setup
     $bsmp_players = [2]
+    BSMP::Session.instance_variable_set(:@peers, {2 => true})
     $network, $cancel, $disable_player_move = true, false, false
     $bsmp_server = Struct.new(:server_user_id).new(1)
     $game_map, $game_player = Game_Map.new, Game_Player.new
