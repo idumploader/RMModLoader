@@ -125,12 +125,11 @@ module BSMP
     def self.cache_mob_snapshot_from_packet(packet)
       return unless registrar?
       return if packet.data.nil? or packet.data.empty?
-      parts = packet.data.split(';')
-      map_id = parts.shift.to_i
+      snapshot = Mobs::Snapshot.decode(packet.data)
+      return unless snapshot
+      map_id, entries = snapshot
       snap = (@server_map_mob_cache[map_id] ||= {})
-      parts.each do |entry|
-        f = entry.split(',')
-        next if f.size < 7
+      entries.each do |f|
         id = f[0].to_i
         snap[id] = {
           :x       => f[1].to_i,
@@ -139,7 +138,7 @@ module BSMP
           :op      => f[4].to_i,
           :speed   => f[5].to_i,
           :trans   => f[6].to_i,
-          :forming => (f[7] ? f[7].to_i == 1 : false)
+          :forming => (f[7] == 1)
         }
       end
     end
@@ -190,7 +189,7 @@ module BSMP
     def self.send_ownership_reply(target_user_id, map_id, granted)
       return unless registrar? and $bsmp_server
       snap = granted ? (@server_map_mob_cache[map_id] || {}) : {}
-      snap_str = snap.map { |id, s| "#{id},#{s[:x]},#{s[:y]},#{s[:dir]},#{s[:op]},#{s[:speed]},#{s[:trans]},#{s[:forming] ? 1 : 0}" }.join(';')
+      snap_str = snap.map { |id, s| Mobs::Snapshot.encode_entry(id, s[:x], s[:y], s[:dir], s[:op], s[:speed], s[:trans], s[:forming] ? 1 : 0) }.join(';')
       data = "#{map_id};#{granted ? 1 : 0}"
       data << ";#{snap_str}" unless snap_str.empty?
       packet = BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REPLY, $bsmp_server.server_user_id, data)
@@ -211,13 +210,11 @@ module BSMP
     def self.apply_mob_snapshot(entries)
       return if $game_map.nil?
       entries.each do |entry|
-        f = entry.split(',')
-        next if f.size < 7
+        f = Mobs::Snapshot.decode_entry(entry)
+        next if f.nil?
         ev = $game_map.events[f[0].to_i]
         next if ev.nil?
-        ev.bsmp_apply_sync(f[1].to_i, f[2].to_i, f[3].to_i, f[4].to_i, f[5].to_i, f[6].to_i)
-        # forming flag isn't a public ivar; reflectively set it for the symbol AI
-        ev.instance_variable_set(:@forming, f[7].to_i == 1) if ev.instance_variable_defined?(:@forming)
+        Mobs.apply_snapshot_entry(ev, f)
       end
     end
 

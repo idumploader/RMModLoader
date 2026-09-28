@@ -129,14 +129,29 @@ module BSMP
     # values (so equips/level/plus are baked in); states are ids; ap is the ATB. The
     # hp/mp/tp/ap here are only the ENTRY state — once a proxy exists, the authority owns
     # its live state (host battle / BATTLE_PARTY_SYNC), and re-sends don't reset it.
-    def self.snapshot(actor)
-      p = (0..7).map { |i| actor.param(i) }
-      states = actor.states.map { |s| s.id }.join('.')
-      [actor.id, actor.name, actor.character_name, actor.character_index,
-       actor.face_name, actor.face_index,
-       p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
-       actor.hp, actor.mp, actor.tp, actor.ap, states,
-       (actor.auto_battle? ? 1 : 0)].join(';')  # field 19: AI ally vs player actor
+    module ActorSnapshot
+      def self.encode(actor)
+        p = (0..7).map { |i| actor.param(i) }
+        states = actor.states.map { |s| s.id }.join('.')
+        [actor.id, actor.name, actor.character_name, actor.character_index,
+         actor.face_name, actor.face_index,
+         p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
+         actor.hp, actor.mp, actor.tp, actor.ap, states,
+         (actor.auto_battle? ? 1 : 0)].join(';')  # field 19: AI ally vs player actor
+      end
+
+      # Exactly 20 fields. Empty names/graphics and an empty states list are valid;
+      # numeric fields must be present, and auto_battle is explicitly 0 or 1.
+      # Layout: id,name,char,index,face,index,params[8],hp,mp,tp,ap,states,auto_battle.
+      def self.decode(data)
+        f = data.to_s.force_encoding("UTF-8").split(';', -1)
+        return nil unless f.size == 20
+        return nil if ([0, 3, 5] + (6..17).to_a).any? { |index| f[index].empty? }
+        return nil unless f[19] == '0' or f[19] == '1'
+        [f[0].to_i, f[1], [f[2], f[3].to_i, f[4], f[5].to_i],
+         f[6, 8].map { |value| value.to_i }, f[14, 5],
+         f[19] == '1']
+      end
     end
 
     # Build (or refresh) a proxy from a peer's snapshot. Keyed by (owner, actor_id) so a
@@ -145,13 +160,9 @@ module BSMP
     # is first built — after that the authority owns them (the host's running battle, or
     # a guest's BATTLE_PARTY_SYNC), so a periodic re-send must not clobber them.
     def self.apply_snapshot(owner_id, data)
-      # split(';', -1): KEEP trailing empty fields. A stateless actor's snapshot ends
-      # with an empty states field ("...;ap;"); a plain split(';') drops it, leaving 18
-      # fields, so the actor (e.g. a freshly-added temp ally with no buffs) was silently
-      # dropped and never built into a proxy — the root of "the ally never appears".
-      f = data.to_s.force_encoding("UTF-8").split(';', -1)
-      return if f.size < 19
-      actor_id = f[0].to_i
+      snapshot = ActorSnapshot.decode(data)
+      return unless snapshot
+      actor_id, name, graphics, params, entry_state, auto_battle = snapshot
       proxy = $bsmp_battle_proxies.find { |a| a.bsmp_owner == owner_id and a.id == actor_id }
       fresh = proxy.nil?
       proxy ||= begin
@@ -160,14 +171,14 @@ module BSMP
         $bsmp_battle_proxies.push(a)
         a
       end
-      proxy.instance_variable_set(:@name, f[1])
-      proxy.set_graphic(f[2], f[3].to_i, f[4], f[5].to_i)
-      proxy.bsmp_params = f[6, 8].map { |s| s.to_i }
-      proxy.bsmp_auto_battle = (f[19].to_i != 0) if f[19]  # AI ally auto-acts on the host
+      proxy.instance_variable_set(:@name, name)
+      proxy.set_graphic(*graphics)
+      proxy.bsmp_params = params
+      proxy.bsmp_auto_battle = auto_battle  # AI ally auto-acts on the host
       proxy.instance_variable_set(:@action_input_index, 0) # never nil (input/next_command)
       if fresh
         proxy.on_battle_start
-        apply_state(proxy, f[14], f[15], f[16], f[17], f[18])
+        apply_state(proxy, *entry_state)
       end
     end
 
@@ -238,7 +249,7 @@ module BSMP
       end
       $game_party.battle_members.each do |actor|
         next if actor.is_a?(Game_BSMPProxyActor)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ACTOR, 0, snapshot(actor)))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ACTOR, 0, ActorSnapshot.encode(actor)))
       end
     end
 
@@ -255,23 +266,59 @@ module BSMP
       @party_tick = (@party_tick || 0) + 1
       return if @party_tick % BSMP::Config::BATTLE_SYNC_INTERVAL != 0
       host_id = $bsmp_server.server_user_id
-      parts = []
-      $game_party.battle_members.each do |a|
-        owner = a.is_a?(Game_BSMPProxyActor) ? a.bsmp_owner : host_id
-        turns = a.instance_variable_get(:@state_turns) || {}
-        st = a.states.map { |s| "#{s.id}:#{turns[s.id] || 0}" }.join('.')
-        # @buffs are param up/down (ATK/DEF…), stored apart from @states — the guest's
-        # status icons miss them unless streamed too. Carry the turn count too (@buff_turns):
-        # BS2's icon-turn display reads @buff_turns[i].truncate for every non-zero buff, so a
-        # missing entry crashes (script 183). Non-zero param levels only, "param:level:turns".
-        buffs  = a.instance_variable_get(:@buffs) || []
-        bturns = a.instance_variable_get(:@buff_turns) || {}
-        bf = []
-        buffs.each_with_index { |lvl, i| bf << "#{i}:#{lvl}:#{bturns[i] || 0}" if lvl and lvl != 0 }
-        parts << "#{owner}.#{a.id},#{a.hp},#{a.mp},#{a.ap},#{st},#{bf.join('.')}"
+      data = StateSync.encode($game_party.battle_members, host_id)
+      return if data.empty?
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_PARTY_SYNC, 0, data))
+    end
+
+    module StateSync
+      def self.encode(members, host_id)
+        parts = []
+        members.each do |a|
+          owner = a.is_a?(Game_BSMPProxyActor) ? a.bsmp_owner : host_id
+          turns = a.instance_variable_get(:@state_turns) || {}
+          st = a.states.map { |s| "#{s.id}:#{turns[s.id] || 0}" }.join('.')
+          # @buffs are param up/down (ATK/DEF…), stored apart from @states — the guest's
+          # status icons miss them unless streamed too. Carry the turn count too (@buff_turns):
+          # BS2's icon-turn display reads @buff_turns[i].truncate for every non-zero buff, so a
+          # missing entry crashes (script 183). Non-zero param levels only, "param:level:turns".
+          buffs  = a.instance_variable_get(:@buffs) || []
+          bturns = a.instance_variable_get(:@buff_turns) || {}
+          bf = []
+          buffs.each_with_index { |lvl, i| bf << "#{i}:#{lvl}:#{bturns[i] || 0}" if lvl and lvl != 0 }
+          parts << "#{owner}.#{a.id},#{a.hp},#{a.mp},#{a.ap},#{st},#{bf.join('.')}"
+        end
+        parts.join(';')
       end
-      return if parts.empty?
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_PARTY_SYNC, 0, parts.join(';')))
+
+      # owner.actor_id,hp,mp,ap,states,buffs: all six fields are mandatory.
+      # Empty lists clear effects. TP is not used in the live battle sync contract.
+      # This packet also defines roster membership, so never discard just one row.
+      def self.decode(data)
+        text = data.to_s
+        return reject(data, "empty snapshot") if text.empty?
+        result = []
+        text.split(';', -1).each_with_index do |entry, index|
+          f = entry.split(',', -1)
+          return reject(data, "entry #{index}: expected six fields") unless f.size == 6
+          unless f[0] =~ /\A\d+\.\d+\z/
+            return reject(data, "entry #{index}: invalid owner.actor_id")
+          end
+          unless f[1, 3].all? { |value| value =~ Battle::StateFields::NUMBER }
+            return reject(data, "entry #{index}: invalid HP/MP/AP")
+          end
+          return reject(data, "entry #{index}: invalid states") unless Battle::StateFields.states?(f[4])
+          return reject(data, "entry #{index}: invalid buffs") unless Battle::StateFields.buffs?(f[5])
+          owner, actor_id = f[0].split('.').map { |value| value.to_i }
+          result << [owner, actor_id, f[1].to_i, f[2].to_i, f[3].to_i, f[4], f[5]]
+        end
+        result
+      end
+
+      def self.reject(data, reason)
+        BSMP.log_invalid_packet('BATTLE_PARTY_SYNC', reason, data)
+        nil
+      end
     end
 
     # Guest: apply the host's party-state broadcast to our combined party. Match each
@@ -279,18 +326,13 @@ module BSMP
     # (we never built a self-proxy) UNLESS the owner is a known other player (then its
     # proxy is just lagging the roster — skip; the next re-send builds it).
     def self.apply_party_state(data)
+      entries = StateSync.decode(data)
+      return unless entries
       seen_owners = {}   # owners we heard about in THIS sync (authoritative roster)
       seen_keys   = {}   # "owner.actor_id" present in THIS sync
-      data.to_s.split(';').each do |entry|
-        head, rest = entry.split(',', 2)
-        next if head.nil? or rest.nil?
-        owner_s, aid_s = head.split('.')
-        next if owner_s.nil? or aid_s.nil?
-        owner = owner_s.to_i
-        actor_id = aid_s.to_i
+      entries.each do |owner, actor_id, hp, mp, ap, st, bf|
         seen_owners[owner]               = true
         seen_keys["#{owner}.#{actor_id}"] = true
-        hp, mp, ap, st, bf = rest.split(',')
         target = $bsmp_battle_proxies.find { |a| a.bsmp_owner == owner and a.id == actor_id }
         if target.nil?
           next if $bsmp_players and $bsmp_players[owner] # other player, proxy pending
@@ -299,9 +341,8 @@ module BSMP
           end
         end
         next if target.nil?
-        # bf.to_s (never nil) so party sync is authoritative for buffs too: an empty field
-        # means "no buffs" and clears stale icons, vs the snapshot which omits buffs (nil).
-        apply_state(target, hp, mp, nil, ap, st, bf.to_s)
+        # Explicitly empty buffs clear stale icons; missing buffs were rejected.
+        apply_state(target, hp, mp, nil, ap, st, bf)
       end
       # Prune proxies the authority no longer lists. A skill that temporarily summons
       # an ally adds it to the host's battle (streamed here so guests proxy it); when

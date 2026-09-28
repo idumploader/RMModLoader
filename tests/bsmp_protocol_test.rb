@@ -142,7 +142,7 @@ class BSMPProtocolTest < Minitest::Test
     assert_nil $bsmp_players[42]
   end
 
-  def test_mob_packets_keep_legacy_optional_fields_and_map_filter
+  def test_mob_packets_require_complete_state_and_keep_map_filter
     event = Object.new
     class << event
       attr_accessor :balloon_id, :received, :erased
@@ -154,7 +154,7 @@ class BSMPProtocolTest < Minitest::Test
     $game_map.map_id, $game_map.events = 80, {7 => event}
     BSMP::MapAuthority.instance_variable_set(:@map_owner_here, false)
     dispatch(21, '80;7,1,2,6')
-    assert_equal [1, 2, 6, nil, nil, nil], event.received
+    assert_nil event.received
     dispatch(21, '80;7,3,4,2,128,5,1,1')
     assert_equal [3, 4, 2, 128, 5, 1], event.received
     assert event.instance_variable_get(:@forming)

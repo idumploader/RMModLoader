@@ -36,6 +36,33 @@ if defined?(BSMP)
 
 module BSMP
   module BattleInput
+    # BATTLE_INPUT_REQUEST: actor_id;timeout_frames. Older hosts omit the budget.
+    module Request
+      def self.encode(actor_id, timeout_frames)
+        "#{actor_id};#{timeout_frames}"
+      end
+
+      def self.decode(data)
+        fields = data.to_s.split(';')
+        [fields[0].to_i, fields[1] ? fields[1].to_i : nil]
+      end
+    end
+
+    # BATTLE_INPUT: actor_id;kind;object_id;target. Keep the target spec opaque;
+    # apply_spec resolves it against the current battle. Ignore trailing fields
+    # and reject short replies, just as the existing receiver did.
+    module Reply
+      def self.encode(actor_id, kind, object_id, target)
+        "#{actor_id};#{kind};#{object_id};#{target}"
+      end
+
+      def self.decode(data)
+        fields = data.to_s.split(';')
+        return nil if fields.size < 4
+        [fields[0].to_i, fields[1], fields[2].to_i, fields[3]]
+      end
+    end
+
     class << self
       # Frames the host waits for a guest's command before auto-resolving its turn
       # (settings-driven, BSMP::Config::BATTLE_INPUT_TIMEOUT default). Generous so a
@@ -121,7 +148,7 @@ module BSMP
       # on — re-sent each request, so a mid-fight change propagates.
       def send_input_request(client, proxy)
         $bsmp_server.send_packet_to(client,
-          BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT_REQUEST, 0, "#{proxy.id};#{timeout_frames}"))
+          BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT_REQUEST, 0, Request.encode(proxy.id, timeout_frames)))
       end
 
       # Re-emit the parked request so a guest that MISSED or LOST the first one gets pulled
@@ -141,13 +168,14 @@ module BSMP
       # state change happens cleanly between frames).
       def on_reply(from_id, data)
         return unless @awaiting
-        f = data.to_s.split(';')
-        return if f.size < 4
-        return unless @awaiting.id == f[0].to_i and @awaiting.bsmp_owner == from_id
-        if f[1] == 'e'
+        reply = Reply.decode(data)
+        return unless reply
+        actor_id, kind, object_id, target = reply
+        return unless @awaiting.id == actor_id and @awaiting.bsmp_owner == from_id
+        if kind == 'e'
           @escape_requested = true # host-authoritative escape, resolved in host_tick
         else
-          apply_spec(@awaiting, f[1], f[2].to_i, f[3], from_id)
+          apply_spec(@awaiting, kind, object_id, target, from_id)
         end
         @advance = true
       end
@@ -352,7 +380,7 @@ module BSMP
           tgt = encode_target(act)
         end
         bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0,
-          "#{actor.id};#{kind};#{obj};#{tgt}"))
+          Reply.encode(actor.id, kind, obj, tgt)))
       end
 
       # Encode the action's target for the wire. Enemy targets ride a troop index (the
@@ -386,9 +414,8 @@ module BSMP
     def self.on_battle_input_request(packet)
       return if BSMP::Battle.host_session?  # the battle host doesn't get requests
       return if not BSMP::Battle.client_session?
-      parts    = packet.data.to_s.split(';')
-      actor_id = parts[0].to_i
-      BSMP::BattleInput.host_timeout = parts[1] ? parts[1].to_i : nil  # host's turn budget
+      actor_id, budget = BSMP::BattleInput::Request.decode(packet.data)
+      BSMP::BattleInput.host_timeout = budget
       # The host now re-asks periodically (so a rejoined/dropped guest gets pulled back into
       # its turn). If we're ALREADY choosing for this very actor, it's just that recurring
       # re-send — ignore it so our open command/targeting window and timer aren't reset.
@@ -535,7 +562,8 @@ class Scene_Battle
   def command_escape
     if BSMP::BattleInput.guest_active?
       actor = BSMP::BattleInput.guest_actor
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0, "#{actor.id};e;0;0"))
+      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0,
+        BSMP::BattleInput::Reply.encode(actor.id, 'e', 0, '0')))
       BSMP::BattleInput.guest_end
       bsmp_guest_finish_input
     else

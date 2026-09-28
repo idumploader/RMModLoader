@@ -27,6 +27,15 @@ module BSMP
     file_log(s)
   end
 
+  # Rejected state snapshots use the normal diagnostic log, independently of the
+  # verbose packet trace. Bound the preview so malformed data cannot flood a line.
+  def self.log_invalid_packet(type, reason, data)
+    debug_log do
+      text = data.to_s
+      "Rejected #{type}: #{reason}; bytes=#{text.bytesize}; data=#{text.byteslice(0, 512).inspect}"
+    end
+  end
+
   # Per-packet wire firehose, behind its own flag so plain :debug stays readable.
   # Fires on every packet (movement spam included) — keep block-form and opt-in. Goes
   # to the file too (only) when both its flag and :log_to_file are on.

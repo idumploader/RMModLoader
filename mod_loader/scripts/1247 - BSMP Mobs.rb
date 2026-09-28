@@ -27,32 +27,53 @@ if defined?(BSMP)
 
 module BSMP
   module Mobs
+    # Shared by MOB_SYNC, the host cache and ownership handoff. Every entry has
+    # exactly eight nonempty fields; partial snapshots are not supported.
+    module Snapshot
+      def self.encode_entry(id, x, y, direction, opacity, speed, transparent, forming)
+        "#{id},#{x},#{y},#{direction},#{opacity},#{speed},#{transparent},#{forming}"
+      end
+
+      def self.decode_entry(data)
+        fields = data.split(',', -1)
+        return nil unless fields.size == 8 && fields.none? { |field| field.empty? }
+        fields.map { |field| field.to_i }
+      end
+
+      def self.encode(map_id, entries)
+        ([map_id] + entries).join(';')
+      end
+
+      def self.decode(data)
+        parts = data.split(';')
+        return nil if parts.empty?
+        [parts.shift.to_i, parts.map { |entry| decode_entry(entry) }.compact]
+      end
+    end
+
     # Owner-driven mobs: apply the owner's positions to our copies of the moving
     # events, but only while we're NOT the owner of this map (otherwise the mobs are
-    # ours to simulate). Each entry is "id,x,y,dir[,op,speed,trans,forming]"; the event
+    # ours to simulate). Each entry is "id,x,y,dir,op,speed,trans,forming"; the event
     # glides or snaps to it (see Game_Event#bsmp_apply_sync). Unknown ids are skipped.
     def self.on_mob_sync(packet)
       return if BSMP::MapAuthority.map_owner_here?  # we're the source of this; ignore our echo
       return if not $game_map
-      parts = packet.data.split(';')
-      return if parts.empty?
-      map_id = parts.shift.to_i
+      snapshot = Snapshot.decode(packet.data)
+      return unless snapshot
+      map_id, entries = snapshot
       return if map_id != $game_map.map_id # owner is on another map than us
-      parts.each do |entry|
-        f = entry.split(',')
-        next if f.size < 4
-        event = $game_map.events[f[0].to_i]
+      entries.each do |fields|
+        event = $game_map.events[fields[0]]
         next if not event
-        opacity = f[4] ? f[4].to_i : nil
-        speed   = f[5] ? f[5].to_i : nil
-        transp  = f[6] ? f[6].to_i : nil
-        event.bsmp_apply_sync(f[1].to_i, f[2].to_i, f[3].to_i, opacity, speed, transp)
-        # Mirror the chase "!" state from the owner across the handoff boundary so the
-        # mob doesn't visibly "calm down" between owners. @forming only exists on
-        # symbol-encounter mobs; the rescue covers events without it.
-        if f.size >= 8 and event.instance_variable_defined?(:@forming)
-          event.instance_variable_set(:@forming, f[7].to_i == 1)
-        end
+        apply_snapshot_entry(event, fields)
+      end
+    end
+
+    # Display updates and ownership handoff restore the same complete state.
+    def self.apply_snapshot_entry(event, fields)
+      event.bsmp_apply_sync(*fields[1, 6])
+      if event.instance_variable_defined?(:@forming)
+        event.instance_variable_set(:@forming, fields[7] == 1)
       end
     end
 
@@ -350,13 +371,15 @@ class Spriteset_Map
     events.each { |e| bsmp_detect_balloon(e) }
     movers = events.select { |e| e.bsmp_mover? }
     return if movers.empty?
-    data = $game_map.map_id.to_s
+    entries = []
     movers.each do |e|
       forming = e.instance_variable_get(:@forming) ? 1 : 0 rescue 0
-      data << ";#{e.id},#{e.x},#{e.y},#{e.direction},#{e.bsmp_base_opacity},#{e.move_speed},#{e.transparent ? 1 : 0},#{forming}"
+      entries << BSMP::Mobs::Snapshot.encode_entry(e.id, e.x, e.y, e.direction,
+        e.bsmp_base_opacity, e.move_speed, e.transparent ? 1 : 0, forming)
       BSMP.debug_log { "bcast mob #{e.id} base_op=#{e.bsmp_base_opacity} op=#{e.opacity} tr=#{e.transparent}" } if e.bsmp_base_opacity != 255 or e.transparent
     end
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0, data))
+    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0,
+      BSMP::Mobs::Snapshot.encode($game_map.map_id, entries)))
   end
 
   # Rising-edge balloon detection. A mob's balloon_id (the "!" notice etc.) is set

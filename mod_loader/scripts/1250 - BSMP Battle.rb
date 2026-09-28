@@ -69,6 +69,74 @@ module BSMP
   # normal one) — it just streams its troop's state (BATTLE_SYNC) so the mute guests
   # mirror enemy HP/MP/ATB. Both end at BATTLE_END.
   module Battle
+    # Shared value syntax for live battle-state codecs. AP can be fractional in
+    # this game's ATB; preserve its existing integer conversion on application.
+    # TP is not used by the battle sync contract; action readiness is AP.
+    module StateFields
+      NUMBER = /\A-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\z/
+      STATES = /\A(?:\d+:-?\d+)(?:\.\d+:-?\d+)*\z/
+      BUFFS = /\A(?:[0-7]:-?\d+:-?\d+)(?:\.[0-7]:-?\d+:-?\d+)*\z/
+
+      def self.states?(value)
+        value.empty? || !!(value =~ STATES)
+      end
+
+      def self.buffs?(value)
+        value.empty? || !!(value =~ BUFFS)
+      end
+    end
+
+    module StateSync
+      def self.encode(troop)
+        # Leading segment: the battle screen tone (r.g.b.gray). Battle-start tints come
+        # from troop events, which guests don't run, so mirror the tone continuously —
+        # this also catches a guest that joined after the tint was applied.
+        t = troop.screen.tone
+        parts = ["#{t.red.to_i}.#{t.green.to_i}.#{t.blue.to_i}.#{t.gray.to_i}"]
+        troop.members.each_with_index do |e, i|
+          turns = e.instance_variable_get(:@state_turns) || {}
+          st = e.states.map { |s| "#{s.id}:#{turns[s.id] || 0}" }.join('.')
+          # Field 5 = live enemy_id, so a mid-battle Enemy Transform (troop command
+          # 336, phase-2 bosses) reaches the mute guest — it doesn't run troop events.
+          # st uses only '.'/':' so it never eats the comma before enemy_id.
+          # Field 6 = hidden? — a boss that spawns reinforcements mid-fight (Enemy Appear,
+          # command 335) only un-hides them on the host; mirror it so they show on guests.
+          parts << "#{i},#{e.hp},#{e.mp},#{e.ap},#{st},#{e.enemy_id},#{e.hidden? ? 1 : 0}"
+        end
+        parts.join(';')
+      end
+
+      # Four integer tone components, then seven fields per enemy. Empty states
+      # are valid; missing fields are not. Reject the whole snapshot before effects.
+      def self.decode(data)
+        entries = data.to_s.split(';', -1)
+        tone = entries.shift.to_s.split('.', -1)
+        unless tone.size == 4 && tone.all? { |value| value =~ /\A-?\d+\z/ }
+          return reject(data, "tone: expected four integers")
+        end
+        battlers = []
+        entries.each_with_index do |entry, index|
+          f = entry.split(',', -1)
+          return reject(data, "entry #{index}: expected seven fields") unless f.size == 7
+          unless f[0] =~ /\A\d+\z/ && f[5] =~ /\A\d+\z/ && f[5].to_i > 0
+            return reject(data, "entry #{index}: invalid enemy index/id")
+          end
+          unless f[1, 3].all? { |value| value =~ StateFields::NUMBER }
+            return reject(data, "entry #{index}: invalid HP/MP/AP")
+          end
+          return reject(data, "entry #{index}: invalid states") unless StateFields.states?(f[4])
+          return reject(data, "entry #{index}: hidden must be 0 or 1") unless ['0', '1'].include?(f[6])
+          battlers << [f[0].to_i, f[1].to_i, f[2].to_i, f[3].to_i, f[4], f[5].to_i, f[6] == '1']
+        end
+        [tone.map { |value| value.to_i }, battlers]
+      end
+
+      def self.reject(data, reason)
+        BSMP.log_invalid_packet('BATTLE_SYNC', reason, data)
+        nil
+      end
+    end
+
     @active      = false  # are we (a guest) currently a mute client in the host's battle?
     @pending     = nil    # a received BATTLE_START not yet entered (guest still on the map)
     @ending      = false  # BATTLE_END arrived; pop the battle scene on the next client tick
@@ -284,22 +352,7 @@ module BSMP
         return if $game_troop.nil?
         @sync_tick += 1
         return if @sync_tick % BSMP::Config::BATTLE_SYNC_INTERVAL != 0
-        # Leading segment: the battle screen tone (r.g.b.gray). Battle-start tints come
-        # from troop events, which guests don't run, so mirror the tone continuously —
-        # this also catches a guest that joined after the tint was applied.
-        t = $game_troop.screen.tone
-        parts = ["#{t.red.to_i}.#{t.green.to_i}.#{t.blue.to_i}.#{t.gray.to_i}"]
-        $game_troop.members.each_with_index do |e, i|
-          turns = e.instance_variable_get(:@state_turns) || {}
-          st = e.states.map { |s| "#{s.id}:#{turns[s.id] || 0}" }.join('.')
-          # Field 5 = live enemy_id, so a mid-battle Enemy Transform (troop command
-          # 336, phase-2 bosses) reaches the mute guest — it doesn't run troop events.
-          # st uses only '.'/':' so it never eats the comma before enemy_id.
-          # Field 6 = hidden? — a boss that spawns reinforcements mid-fight (Enemy Appear,
-          # command 335) only un-hides them on the host; mirror it so they show on guests.
-          parts << "#{i},#{e.hp},#{e.mp},#{e.ap},#{st},#{e.enemy_id},#{e.hidden? ? 1 : 0}"
-        end
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SYNC, 0, parts.join(';')))
+        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SYNC, 0, StateSync.encode($game_troop)))
       end
 
       # Host: re-announce the live battle so anyone on the map gets pulled back in — the
@@ -459,35 +512,34 @@ module BSMP
     def self.on_battle_sync(packet)
       return if BSMP::Battle.host_session?  # we're streaming this; ignore our own echo
       return if not BSMP::Battle.client_session?
-      BSMP::Battle.note_sync # heartbeat: the host is still streaming this battle
+      snapshot = BSMP::Battle::StateSync.decode(packet.data)
+      return unless snapshot
+      BSMP::Battle.note_sync # only a valid snapshot refreshes the heartbeat
       return if $game_troop.nil?
-      entries = packet.data.split(';')
+      tone, entries = snapshot
       # Leading segment = the host's battle screen tone; snap to it when it differs (so
       # a battle-start gray tint shows even though we never ran the troop tint event).
-      tone_seg = entries.shift
-      if tone_seg and $game_troop.screen
-        tr, tg, tb, tgr = tone_seg.split('.').map { |s| s.to_i }
+      if $game_troop.screen
+        tr, tg, tb, tgr = tone
         c = $game_troop.screen.tone
         if c.red.to_i != tr or c.green.to_i != tg or c.blue.to_i != tb or c.gray.to_i != tgr
           $game_troop.screen.start_tone_change(Tone.new(tr, tg, tb, tgr), 0)
         end
       end
-      entries.each do |entry|
-        f = entry.split(',')
-        next if f.size < 4
-        e = $game_troop.members[f[0].to_i]
+      entries.each do |index, hp, mp, ap, states, enemy_id, hidden|
+        e = $game_troop.members[index]
         next if e.nil?
         # Mid-battle Enemy Transform (phase-2 boss): the host's enemy_id changed but the
         # troop command that did it never ran here. Mirror it so the battler graphic
         # (Sprite_Battler#update_bitmap watches battler_name), name and mhp follow. Do it
         # BEFORE writing hp/states below, since transform's refresh re-derives them.
-        if f[5] and f[5].to_i > 0 and e.respond_to?(:transform) and e.enemy_id != f[5].to_i
-          e.transform(f[5].to_i)
+        if e.enemy_id != enemy_id
+          e.transform(enemy_id)
         end
         # Mirror appear/hide (Enemy Appear, command 335): boss reinforcements spawn only on
         # the host. Match it so the new enemy's sprite shows (or hides) on the guest too.
-        if f[6] and e.hidden? != (f[6].to_i != 0)
-          f[6].to_i != 0 ? e.hide : e.appear
+        if e.hidden? != hidden
+          hidden ? e.hide : e.appear
         end
         was_alive = e.alive?
         # States straight from the host (icons + dead?). Set the ivars directly: this is
@@ -497,7 +549,7 @@ module BSMP
         # turn lookups stay valid.
         ids = []
         turns = {}
-        (f[4] || "").split('.').each do |spec|
+        states.split('.').each do |spec|
           sid, t = spec.split(':')
           sid = sid.to_i
           ids << sid
@@ -505,9 +557,9 @@ module BSMP
         end
         e.instance_variable_set(:@state_turns, turns)
         e.instance_variable_set(:@states, ids)
-        e.instance_variable_set(:@hp, f[1].to_i)
-        e.mp = f[2].to_i
-        e.ap = f[3].to_i
+        e.instance_variable_set(:@hp, hp)
+        e.mp = mp
+        e.ap = ap
         # Mirror the death fade when the enemy crosses into dead (states alone don't fade
         # the sprite). Catches every death source, synced to when the guest sees it die.
         e.perform_collapse_effect if was_alive and e.dead?
@@ -1153,7 +1205,7 @@ class Game_Interpreter
     # the ally fights from turn one instead of hanging as a ghost nobody drives.
     roster = $game_party.battle_members.
       reject { |a| a.is_a?(Game_BSMPProxyActor) }.
-      map { |a| BSMP::BattleParty.snapshot(a) }
+      map { |a| BSMP::BattleParty::ActorSnapshot.encode(a) }
     # Header carries the trigger origin (map, event_id) after can_lose so the host can stamp
     # the won battle's cache key (double-battle dedup) into BATTLE_END for every peer.
     data = "#{troop_id};#{can_escape};#{can_lose};#{$game_map.map_id};#{@event_id}\n#{roster.join("\n")}"
