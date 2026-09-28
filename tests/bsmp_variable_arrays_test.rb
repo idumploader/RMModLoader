@@ -13,8 +13,8 @@ class Game_Variables
   def [](id); @data[id] || 0; end
   def []=(id, value); @data[id] = value; end
 end
-def bsmp_network_running?; $network; end
-def bsmp_send_packet(packet); $sent << Marshal.load(packet.data); end
+module BSMP::Runtime; def self.network_running?; $network; end; end
+module BSMP::Runtime; def self.send_packet(packet); $sent << Marshal.load(packet.data); end; end
 load File.expand_path('../mod_loader/bsmp/world_sync.rb', __dir__)
 module BSMP::WorldSync
     def self.encode_variable_fact(id, value)
@@ -26,7 +26,7 @@ end
 class VariableArrayTest < Minitest::Test
   def setup
     $network = true
-    $bsmp_applying_fact = false
+    BSMP::WorldSync.applying_fact = false
     $sent = []
     $encoded = 0
     @vars = Game_Variables.new
@@ -62,9 +62,9 @@ class VariableArrayTest < Minitest::Test
   end
 
   def test_received_value_does_not_echo_but_later_mutation_sends
-    $bsmp_applying_fact = true
+    BSMP::WorldSync.applying_fact = true
     @vars[1] = [1]
-    $bsmp_applying_fact = false
+    BSMP::WorldSync.applying_fact = false
     @vars.bsmp_poll_array_changes
     assert_equal 0, $encoded
     @vars[1] << 2

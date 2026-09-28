@@ -34,7 +34,7 @@ class BSMPBattleInputCodecTest < Minitest::Test
     proxy = Struct.new(:id).new(7)
     packets = []
     I.stub(:timeout_frames, 7200) do
-      $bsmp_server.stub(:send_packet_to, proc { |client, packet| packets << [client, packet.type, packet.data] }) do
+      BSMP::Runtime.server.stub(:send_packet_to, proc { |client, packet| packets << [client, packet.type, packet.data] }) do
         I.send_input_request(:peer, proxy)
       end
     end

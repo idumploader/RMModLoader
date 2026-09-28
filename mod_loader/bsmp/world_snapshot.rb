@@ -1,7 +1,5 @@
 # BSMP WorldSnapshot — binary world snapshots and extension callbacks.
 
-
-
 # Format (version-tagged, little bit-twiddling, all ints LEB128 varint):
 #   u8   FORMAT
 #   u8   MODE  (0 = :whitelist/shared-only, 1 = :blacklist/all-minus-personal) — stamped
@@ -17,7 +15,6 @@
 #   self-switches: varint COUNT, then COUNT * [varint map_id, varint event_id, u8 ch]
 #                   (always world state — same in both modes)
 #==============================================================================
-
 
 module BSMP
   module WorldSnapshot
@@ -37,7 +34,7 @@ module BSMP
     # once it's applied, WITHOUT WorldSnapshot knowing what the payload means. Each extra is
     # keyed and length-framed, so receivers dispatch by key (registration order is
     # irrelevant) and skip unknown keys cleanly; an older host that writes no extras
-    # is tolerated (the section is simply absent at EOF). First user: 1280 (BS2
+    # is tolerated (the section is simply absent at EOF). First user: bs2_bonfire_respawn.rb (BS2
     # bonfire respawn). KEEP game-specific knowledge OUT of here.
     def self.register_extra(key, dumper, loader)
       (@extras ||= {})[key.to_sym] = [dumper, loader]

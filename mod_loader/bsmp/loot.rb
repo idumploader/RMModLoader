@@ -18,10 +18,6 @@
 # any CE it calls) carries @bsmp_local_ce, and bsmp_broadcast_loot skips while set.
 #==============================================================================
 
-
-
-$bsmp_applying_loot = false
-
 #==============================================================================
 # ■ BSMP::Loot — host-side chest-claim arbiter (item-dupe guard)
 #==============================================================================
@@ -34,6 +30,11 @@ $bsmp_applying_loot = false
 # the loot contents — so hundreds of chests with identical loot stay independent.
 module BSMP
   module Loot
+    @applying_loot = false
+    class << self
+      attr_accessor :applying_loot
+    end
+
     # Grant our own copy of loot another player picked up (instanced loot). Runs the
     # real interpreter command on a throwaway interpreter so the game's own
     # command_* hooks fire (item-get popup, any other mod) exactly as if the event
@@ -45,13 +46,13 @@ module BSMP
     end
 
     # Grant one copy of a loot gain on THIS peer (type 0=item 1=weapon 2=armor 3=gold).
-    # Factored out of on_loot_gain so the host's loot-claim arbiter (1246) can apply a
+    # Factored out of on_loot_gain so the host's loot-claim arbiter (loot.rb) can apply a
     # winning claim locally with the same item-get popup / command hooks. Runs on a
     # throwaway interpreter (event_id 0, so it never re-enters the claim path);
-    # $bsmp_applying_loot suppresses the command's own re-broadcast.
+    # BSMP::Loot.applying_loot suppresses the command's own re-broadcast.
     def self.apply_loot_gain(type, id, amount)
       return if amount <= 0
-      $bsmp_applying_loot = true
+      BSMP::Loot.applying_loot = true
       begin
         interp = Game_Interpreter.new
         case type
@@ -61,7 +62,7 @@ module BSMP
         when 3 then interp.bsmp_run_gain(:command_125, [0, 0, amount])
         end
       ensure
-        $bsmp_applying_loot = false
+        BSMP::Loot.applying_loot = false
       end
     end
 
@@ -108,11 +109,11 @@ module BSMP
       # a single LOOT_GAIN so every peer (incl. the claimer) grants exactly one copy.
       def on_loot_claim(packet)
         return unless BSMP.host?
-        return unless bsmp_network_running?
+        return unless BSMP::Runtime.network_running?
         type, id, amount, map_id, event_id = packet.data.to_s.split(';').map { |s| s.to_i }
         return if amount.nil? or amount <= 0
         return unless host_claim(map_id, event_id, packet.from_id)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
         BSMP::Loot.apply_loot_gain(type, id, amount)
       end
     end
@@ -184,13 +185,13 @@ class Game_Interpreter
       # 1.9.2 and cannot leak across Fiber.yield to parallel events.
       child.instance_variable_set(:@bsmp_autorun_context, @bsmp_autorun_context)
       child.instance_variable_set(:@bsmp_local_ce, @bsmp_local_ce || BSMP::WorldPolicy.local_ce?(@params[0]))
-      # Co-op death/loss mirror (step 6.5): when the battle authority's real IfLose
+      # Co-op death/loss mirror: when the battle authority's real IfLose
       # calls a SHARED common event (death), tell every other peer to run the same
       # one. Gated on !@bsmp_local_ce so a peer REPLAYING a received mirror (its run
       # is loot-local) can't re-broadcast and loop. A non-shared loss broadcasts
       # nothing, so guests no longer wrongly die on scripted cutscene losses.
-      if BSMP::WorldPolicy.shared_ce?(@params[0]) and not @bsmp_local_ce and bsmp_network_running?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MIRROR_CE, 0, @params[0].to_s))
+      if BSMP::WorldPolicy.shared_ce?(@params[0]) and not @bsmp_local_ce and BSMP::Runtime.network_running?
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MIRROR_CE, 0, @params[0].to_s))
       end
       child.run
     end
@@ -201,8 +202,8 @@ class Game_Interpreter
   def bsmp_broadcast_loot(type, id, amount)
     return if amount <= 0
     return if @bsmp_local_ce  # inside a personal/death CE: items stay on this peer
-    return if $bsmp_applying_loot or not bsmp_network_running?
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
+    return if BSMP::Loot.applying_loot or not BSMP::Runtime.network_running?
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
   end
 
   # Claimable loot = a real chest/pickup we can arbitrate: networked, NOT mid-apply of a
@@ -210,8 +211,8 @@ class Game_Interpreter
   # rewards are already host-authoritative). Doors/NPCs carry no 12X grant command so they
   # never reach here — the personal-vs-world split falls out for free.
   def bsmp_claimable_loot?
-    return false unless bsmp_network_running?
-    return false if $bsmp_applying_loot or @bsmp_local_ce
+    return false unless BSMP::Runtime.network_running?
+    return false if BSMP::Loot.applying_loot or @bsmp_local_ce
     return false if @event_id.nil? or @event_id <= 0
     return false if $game_party and $game_party.in_battle
     true
@@ -229,7 +230,7 @@ class Game_Interpreter
       return false if BSMP::Loot.host_claim($game_map.map_id, @event_id, :host)  # won -> grant+broadcast
       true                                                                        # lost -> drop
     else
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_CLAIM, 0,
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_CLAIM, 0,
         "#{type};#{id};#{amount};#{$game_map.map_id};#{@event_id}"))
       true   # deferred: the host applies it and echoes one LOOT_GAIN back to us
     end
@@ -237,7 +238,7 @@ class Game_Interpreter
 
   # Apply a received loot gain by running the real command on this (throwaway)
   # interpreter, with @params shaped as a constant increase. Honors the game's own
-  # command_* hooks (popup etc.). The re-broadcast is suppressed by $bsmp_applying_loot.
+  # command_* hooks (popup etc.). The re-broadcast is suppressed by BSMP::Loot.applying_loot.
   def bsmp_run_gain(command_id, params)
     @params = params
     send(command_id)
@@ -261,8 +262,8 @@ class Game_Party
     alias bsmp_orig_add_spirit add_spirit
     def add_spirit(spirit_id)
       bsmp_orig_add_spirit(spirit_id)
-      if not $bsmp_applying_fact and bsmp_network_running?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::SPIRIT_GAIN, 0, spirit_id.to_s))
+      if not BSMP::WorldSync.applying_fact and BSMP::Runtime.network_running?
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::SPIRIT_GAIN, 0, spirit_id.to_s))
       end
     end
   end

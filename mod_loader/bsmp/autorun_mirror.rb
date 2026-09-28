@@ -14,7 +14,7 @@ module BSMP
     end
 
     def self.prepare
-      reset if @map != $game_map || @map_id != $game_map.map_id || !bsmp_network_running?
+      reset if @map != $game_map || @map_id != $game_map.map_id || !BSMP::Runtime.network_running?
     end
 
     def self.eligible?(event)
@@ -27,7 +27,7 @@ module BSMP
     end
 
     def self.announce(list, event_id)
-      return unless bsmp_network_running? && MapAuthority.map_owner_here?
+      return unless BSMP::Runtime.network_running? && MapAuthority.map_owner_here?
       event = $game_map.events[event_id]
       return unless eligible?(event)
       page = pages(event).index { |p| p.list.equal?(list) && p.trigger == 3 }
@@ -36,14 +36,14 @@ module BSMP
       @epoch ||= (Time.now.to_f * 1000000).to_i
       token = "#{@epoch}-#{@serial}"
       run = { :token => token, :map => $game_map.map_id, :mirror => false, :battle => 0 }
-      bsmp_send_packet(BasicNetworkPacket.new(Protocol::AUTORUN_START, 0,
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(Protocol::AUTORUN_START, 0,
         "#{run[:map]};#{event_id};#{page};#{token}"))
       BSMP.debug_log { "autorun send #{run[:map]}/#{event_id} page=#{page} run=#{token}" }
       run
     end
 
     def self.receive(packet)
-      return unless bsmp_network_running? && $game_map
+      return unless BSMP::Runtime.network_running? && $game_map
       prepare
       fields = packet.data.to_s.split(';')
       return unless fields.size == 4 && fields[0, 3].all? { |s| s =~ /\A\d+\z/ }
@@ -63,7 +63,7 @@ module BSMP
     end
 
     def self.receive_result(packet)
-      return unless bsmp_network_running? && $game_map
+      return unless BSMP::Runtime.network_running? && $game_map
       prepare
       map, token, ordinal, result = packet.data.to_s.split(';')
       return unless map && token && ordinal && result
@@ -75,7 +75,7 @@ module BSMP
     def self.next_run
       prepare
       @queue.reject! { |run| run[:cancelled] }
-      @queue.shift if bsmp_network_running?
+      @queue.shift if BSMP::Runtime.network_running?
     end
 
     def self.cancel_sender(id)
@@ -137,12 +137,12 @@ class Game_Interpreter
   alias bsmp_autorun_command_301 command_301
   def command_301
     run = @bsmp_autorun_context
-    return bsmp_autorun_command_301 unless run && bsmp_network_running?
+    return bsmp_autorun_command_301 unless run && BSMP::Runtime.network_running?
     run[:battle] += 1
     ordinal = run[:battle]
     if run[:mirror]
       until run[:results].key?(ordinal)
-        unless !run[:cancelled] && bsmp_network_running? && $game_map.map_id == run[:map]
+        unless !run[:cancelled] && BSMP::Runtime.network_running? && $game_map.map_id == run[:map]
           @index = @list.size
           return
         end
@@ -152,8 +152,8 @@ class Game_Interpreter
     else
       bsmp_autorun_command_301
       result = @branch[@indent]
-      if bsmp_network_running? && [0, 1, 2].include?(result)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::AUTORUN_BATTLE_RESULT, 0,
+      if BSMP::Runtime.network_running? && [0, 1, 2].include?(result)
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::AUTORUN_BATTLE_RESULT, 0,
           "#{run[:map]};#{run[:token]};#{ordinal};#{result}"))
       end
     end

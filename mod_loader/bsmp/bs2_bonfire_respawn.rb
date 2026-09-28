@@ -27,8 +27,6 @@
 # sends no extra, every handler below simply no-ops (defaults stay nil).
 #==============================================================================
 
-
-
 module BSMP
   module BonfireRespawn
     # BS2 respawn variables (see CE3 / CE12 above).
@@ -86,7 +84,7 @@ module BSMP
       def on_world_applied
         return unless BSMP.guest?
         return unless $game_player && $game_map
-        hid = ($bsmp_client.server_user_id rescue nil)
+        hid = BSMP::Runtime.client.server_user_id
         return if hid && @done_for == hid   # already handled this session
         @done_for = hid
         align_respawn_to_host        if JOIN_ALIGN_RESPAWN
@@ -139,5 +137,5 @@ BSMP.log("[BonfireRespawn] installed\n")
 # TODO (next slice): mid-session death clamp. CE12 respawns via vars 1-3; if a guest
 # rests far ahead and the host stays behind, a later death still separates them.
 # Hook the CE12 respawn transfer and, if the guest's respawn map isn't where the
-# host is, redirect to the host's live position (from $bsmp_players). Kept out of the
+# host is, redirect to the host's live position (from BSMP::Runtime.players). Kept out of the
 # join path on purpose — it needs an interpreter/CE hook, not the world-apply hook.

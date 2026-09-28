@@ -1,5 +1,5 @@
 #==============================================================================
-# BSMP Mobs — host-driven moving events (step 4). A "mob" is just a Game_Event
+# BSMP Mobs — host-driven moving events. A "mob" is just a Game_Event
 # whose active page moves on its own (random / approach / custom). The host keeps
 # simulating them normally and broadcasts their positions (MOB_SYNC, see Spriteset_Map below);
 # a guest standing on the host's map turns its own copies into puppets — it stops
@@ -14,12 +14,10 @@
 # Authority is per-map: each map has a single owner that simulates its mobs
 # (BSMP::MapAuthority.map_owner_here?); everyone else on that map puppets them to the
 # owner's MOB_SYNC. A peer alone on a map owns it and simulates locally — there's
-# no one to desync against. Triggers/battles are untouched here (step 6).
+# no one to desync against. Triggers/battles are untouched here.
 #
 # Loads after the game's Game_Event so the alias wraps the final version.
 #==============================================================================
-
-
 
 module BSMP
   module Mobs
@@ -209,9 +207,9 @@ class Game_Event < Game_Character
     bsmp_orig_erase
     BSMP.log("erase ev=#{@id} map=#{$game_map ? $game_map.map_id : '?'} owner=#{BSMP::MapAuthority.map_owner_here?}")
     return if not BSMP::MapAuthority.map_owner_here?
-    return if not bsmp_network_running?
+    return if not BSMP::Runtime.network_running?
     return if not $game_map
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_ERASE, 0, "#{$game_map.map_id};#{@id}"))
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_ERASE, 0, "#{$game_map.map_id};#{@id}"))
   end
 
   # --- Co-op-aware AI targeting (host computes; guests are puppets) --------------
@@ -226,8 +224,8 @@ class Game_Event < Game_Character
   def bsmp_target_player
     nearest = $game_player
     best = distance_x_from($game_player.x).abs + distance_y_from($game_player.y).abs
-    if $bsmp_players and $game_map
-      $bsmp_players.bsmp_players.each_value do |pl|
+    if BSMP::Runtime.players and $game_map
+      BSMP::Runtime.players.bsmp_players.each_value do |pl|
         next if pl.map_id != $game_map.map_id
         d = distance_x_from(pl.x).abs + distance_y_from(pl.y).abs
         next if d >= best
@@ -272,8 +270,8 @@ class Game_Event < Game_Character
     def near_the_screen?(dx = 12, dy = 8)
       return true if bsmp_orig_near_the_screen?(dx, dy)
       return false if not BSMP::MapAuthority.map_owner_here?
-      return false if not $bsmp_players
-      $bsmp_players.bsmp_players.each_value do |pl|
+      return false if not BSMP::Runtime.players
+      BSMP::Runtime.players.bsmp_players.each_value do |pl|
         next if pl.map_id != $game_map.map_id
         return true if distance_x_from(pl.x).abs <= dx && distance_y_from(pl.y).abs <= dy
       end
@@ -325,7 +323,7 @@ class Game_Player
   # guest stepping on a door / NPC tile doesn't trigger it on the owner.
   def bsmp_check_touch_event
     @bsmp_remote_touch = true
-    $bsmp_players.bsmp_players.each_value do |pl|
+    BSMP::Runtime.players.bsmp_players.each_value do |pl|
       next if pl.map_id != $game_map.map_id
       check_event_trigger_touch(pl.x, pl.y)
     end
@@ -374,7 +372,7 @@ class Spriteset_Map
         e.bsmp_base_opacity, e.move_speed, e.transparent ? 1 : 0, forming)
       BSMP.debug_log { "bcast mob #{e.id} base_op=#{e.bsmp_base_opacity} op=#{e.opacity} tr=#{e.transparent}" } if e.bsmp_base_opacity != 255 or e.transparent
     end
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0,
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0,
       BSMP::Mobs::Snapshot.encode($game_map.map_id, entries)))
   end
 
@@ -387,15 +385,15 @@ class Spriteset_Map
     @bsmp_balloons ||= {}
     current = event.balloon_id
     if current > 0 and @bsmp_balloons[event.id] != current
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_BALLOON, 0,
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_BALLOON, 0,
         "#{$game_map.map_id};#{event.id};#{current}"))
     end
     @bsmp_balloons[event.id] = current
   end
 
   def bsmp_guest_on_this_map?
-    return false if not $bsmp_players
-    $bsmp_players.bsmp_players.each_value do |pl|
+    return false if not BSMP::Runtime.players
+    BSMP::Runtime.players.bsmp_players.each_value do |pl|
       return true if pl.map_id == $game_map.map_id
     end
     false

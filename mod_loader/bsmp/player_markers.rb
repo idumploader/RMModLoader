@@ -9,8 +9,6 @@
 # Each map spriteset owns its markers and disposes them on a scene change.
 #==============================================================================
 
-
-
 module BSMP
   module PlayerMarkers
     Z      = 200
@@ -88,7 +86,7 @@ module BSMP
         h   = Graphics.height
         mid = $game_map.map_id
         seen = {}
-        $bsmp_players.bsmp_players.each_value do |pl|
+        BSMP::Runtime.players.bsmp_players.each_value do |pl|
           next unless pl.map_id == mid
           id = pl.player_id
           seen[id] = true
@@ -104,7 +102,7 @@ module BSMP
       end
 
       def active?
-        bsmp_network_running? and $game_map and $bsmp_players and $bsmp_players.size > 0 and
+        BSMP::Runtime.network_running? and $game_map and BSMP::Runtime.players and BSMP::Runtime.players.size > 0 and
           SceneManager.scene.is_a?(Scene_Map)
       end
 

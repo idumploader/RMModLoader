@@ -1,31 +1,20 @@
 #==============================================================================
-# BSMP Battle — co-op ATB battle (step 6). Host-authoritative, NOT lockstep: the
+# BSMP Battle — co-op ATB battle. Host-authoritative, NOT lockstep: the
 # host runs the REAL Scene_Battle (ticks the custom ATB, rolls all RNG, resolves
 # actions, decides win/lose) and broadcasts the facts. A guest is a MUTE CLIENT —
 # it enters the same battle scene to render the host's troop, but its scene drives
 # NOTHING: no ATB tick, no AI, no damage roll, no self win/lose. It only renders +
 # pumps the network and pops back to the map when the host says the battle ended.
 #
-# This file is step 6.1 — the battle SESSION LIFECYCLE only:
-#   * the host broadcasts BATTLE_START (its troop) when its battle scene starts and
-#     BATTLE_END(result) when BattleManager ends the battle;
-#   * a guest, on BATTLE_START, force-enters Scene_Battle (same troop_id, so the
-#     same enemies render) as a mute client, then returns to the map on BATTLE_END.
-#
-# Deferred to later sub-steps (6.2+): authoritative state streaming (ATB / HP /
-# states / animations) so the mute scene animates, the combined party (guest actors
-# actually in the fight), remote-turn input request/response, scaling, death/DC.
-#
-# v1 pull-in rule: ALL guests join a host-initiated battle ("fight together"),
-# regardless of where they are on the map — simplest, and refined later (6.6) along
-# with making guest-touched encounters host-authoritative (today a guest can still
-# trigger its own local encounter; that battle stays local and never broadcasts).
+# Owns battle entry/exit, enemy snapshots, visual replay, encounter forwarding
+# and scaling. BattleParty owns actor snapshots; BattleInput owns remote commands;
+# BattleMsg owns dialogue barriers; BattleRecovery owns Game Over suppression.
+# The lobby host resolves one shared battle; connected guests join its scene.
+# Guest encounters are forwarded to the host through BATTLE_REQUEST.
 #
 # Loads after the game's Scene_Battle / BattleManager (BS2 scripts 116 / 161 / 6)
 # so the aliases wrap the final versions, and after runtime.rb through Bootstrap.
 #==============================================================================
-
-
 
 module BSMP
 
@@ -42,13 +31,13 @@ module BSMP
     [event_id]
   end
 
-  # Number of players in a co-op battle (6.6). co-op battles are global, so this is the
+  # Number of players in a co-op battle. co-op battles are global, so this is the
   # lobby size; 1 when solo/offline (no scaling). Stable for the whole fight and equal
   # on every peer (synced roster), so enemy scaling agrees across host and guests.
   def self.battle_player_count
-    return 1 unless bsmp_network_running?
-    return 1 if $bsmp_players.nil?
-    1 + $bsmp_players.size
+    return 1 unless BSMP::Runtime.network_running?
+    return 1 if BSMP::Runtime.players.nil?
+    1 + BSMP::Runtime.players.size
   end
 
   # Enemy stat multiplier: +`rate` per EXTRA player. 1.0 when solo or rate <= 0.
@@ -57,7 +46,6 @@ module BSMP
     return 1.0 if n <= 1 or rate <= 0
     1.0 + (n - 1) * rate
   end
-
 
   # Co-op battle session state. A guest holds a CLIENT session from the moment it
   # joins the host's battle until BATTLE_END; while active its Scene_Battle is mute.
@@ -340,15 +328,14 @@ module BSMP
       end
 
       # Host: broadcast our troop's per-battler state so a guest's mute scene mirrors
-      # enemy HP/MP/ATB. Throttled to BATTLE_SYNC_INTERVAL frames. Enemy side only in
-      # 6.2 — the actor side is each guest's own party until the combined party (6.3).
-      # data = "idx,hp,mp,ap;...", idx = position in $game_troop.members.
+      # enemy HP/MP/AP. Throttled to BATTLE_SYNC_INTERVAL frames.
+      # StateSync defines the payload; BattleParty streams actor state separately.
       def host_broadcast_state
-        return if not bsmp_network_running?
+        return if not BSMP::Runtime.network_running?
         return if $game_troop.nil?
         @sync_tick += 1
         return if @sync_tick % BSMP::Config::BATTLE_SYNC_INTERVAL != 0
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SYNC, 0, StateSync.encode($game_troop)))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SYNC, 0, StateSync.encode($game_troop)))
       end
 
       # Host: re-announce the live battle so anyone on the map gets pulled back in — the
@@ -364,24 +351,24 @@ module BSMP
       def host_reannounce_battle
         return if not BSMP.host?
         return if not host_session?
-        return if not bsmp_network_running?
+        return if not BSMP::Runtime.network_running?
         return if $game_troop.nil? or $game_troop.troop.nil?
         @reannounce_tick = (@reannounce_tick || 0) + 1
         return if @reannounce_tick % BSMP::Config::BATTLE_REANNOUNCE_INTERVAL != 0
         data = "#{$game_map.map_id};#{$game_troop.troop.id};#{BattleManager.can_escape? ? 1 : 0}"
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_START, 0, data))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_START, 0, data))
       end
 
       # Host: an action is about to play an animation on its targets — push it so the
       # mute guest plays the same (setting battler.animation_id, like the map balloon).
-      # Enemy targets only (actor side is the guest's own party until 6.3). animation_id
+      # Enemy targets only; actor-target visuals are not sent here. animation_id
       # is already resolved here (weapon anim for normal attacks); <= 0 means no anim.
       # Owner id of a party battler for the wire: a proxy carries its owner, our own
       # actors carry the host's id. Lets a guest map ally targets back by identity
       # (battle_members order differs per peer, so a raw index would be wrong).
       def bsmp_owner_of(battler)
         return battler.bsmp_owner if battler.is_a?(Game_BSMPProxyActor)
-        $bsmp_server ? $bsmp_server.server_user_id : 0
+        BSMP::Runtime.server ? BSMP::Runtime.server.server_user_id : 0
       end
 
       # Host: push an action animation. Enemy targets ride a troop index; ALLY targets
@@ -390,12 +377,12 @@ module BSMP
       # (it plays on the target sprite, not Game_Screen). data =
       # "anim_id;mirror;enemy_idx,..;owner.aid,..".
       def host_broadcast_anim(targets, animation_id, mirror)
-        return if not bsmp_network_running?
+        return if not BSMP::Runtime.network_running?
         return if animation_id.nil? or animation_id <= 0
         enemies = targets.select { |t| t.enemy? }.map { |t| t.index }
         actors  = targets.select { |t| t.actor? }.map { |t| "#{bsmp_owner_of(t)}.#{t.id}" }
         return if enemies.empty? and actors.empty?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ANIM, 0,
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ANIM, 0,
           "#{animation_id};#{mirror ? 1 : 0};#{enemies.join(',')};#{actors.join(',')}"))
       end
 
@@ -404,7 +391,7 @@ module BSMP
       # battler.damage=). Enemy targets only. HP/MP/TP are the per-hit deltas (the
       # pop-up number); the absolute HP still arrives via BATTLE_SYNC.
       def host_broadcast_result(target)
-        return if not bsmp_network_running?
+        return if not BSMP::Runtime.network_running?
         if target.enemy?
           tgt = "e:#{target.index}"
         elsif target.actor?
@@ -414,7 +401,7 @@ module BSMP
         end
         r = target.result
         flags = (r.missed ? 1 : 0) | (r.evaded ? 2 : 0) | (r.critical ? 4 : 0)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_RESULT, 0,
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_RESULT, 0,
           "#{tgt};#{r.hp_damage};#{r.mp_damage};#{r.tp_damage};#{flags}"))
       end
 
@@ -424,7 +411,7 @@ module BSMP
         # victory/defeat messages while we were in the mute battle. Run the result for its
         # control flow only — suppress its $game_message lines so they don't appear a second
         # time now, after BATTLE_END. The flag is tight (just this call) and always reset.
-        BSMP::BattleMsg.suppress_local = true if defined?(BSMP::BattleMsg)
+        BSMP::BattleMsg.suppress_local = true
         begin
           # Call methods like game, when result is known
           if not @result.nil?
@@ -433,7 +420,7 @@ module BSMP
               return BattleManager.process_defeat  if @result == 2
           end
         ensure
-          BSMP::BattleMsg.suppress_local = false if defined?(BSMP::BattleMsg)
+          BSMP::BattleMsg.suppress_local = false
         end
         # Emergency abort the battle if result unset (host disconnected / watchdog abort)
         SceneManager.return
@@ -451,14 +438,14 @@ module BSMP
         return if not BSMP.host?
         return if host_session?  # Already initialized
         data = "#{$game_map.map_id};#{troop_id};#{can_escape ? 1 : 0}"
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_START, 0, data))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_START, 0, data))
         BSMP::Battle.begin_host_session # start streaming troop state to guests
       end
     end
   end
 
   module Events
-    # --- co-op battle lifecycle (step 6.1) ---
+    # --- co-op battle lifecycle ---
 
     # Map owner entered a battle: ALL non-battle-hosts join as mute clients, no
     # matter which map they're standing on — co-op battles are global ("fight
@@ -489,7 +476,7 @@ module BSMP
       BSMP::Battle.request_end(result) if BSMP::Battle.client_session?
     end
 
-    # Co-op death/loss mirror (step 6.5). The battle authority's real IfLose called a
+    # Co-op death/loss mirror. The battle authority's real IfLose called a
     # shared common event (death); run the SAME one here so the whole party shares the
     # outcome. Deferred to the map (bsmp_consume_mirror_ce) so we don't setup the map
     # interpreter mid scene-transition. The id is validated against the whitelist so a
@@ -504,7 +491,7 @@ module BSMP
     # mute scene's bars/gauges track the real fight. Same DB + troop_id, so indices
     # line up with our $game_troop.members. Setting hp= refreshes the battler (death
     # state etc.); the enemy sprites/HP bars read these each frame, so no explicit
-    # redraw is needed. Actor side is untouched here (combined party = 6.3).
+    # redraw is needed. Actor state is applied by BattleParty::StateSync.
     def self.on_battle_sync(packet)
       return if BSMP::Battle.host_session?  # we're streaming this; ignore our own echo
       return if not BSMP::Battle.client_session?
@@ -682,7 +669,7 @@ module BSMP
     # even while still in the mute battle scene). dir 0 = keep facing (stock semantics).
     # This isn't command_201, so it never re-broadcasts — no echo.
     def self.on_story_transfer(packet)
-      return unless bsmp_network_running?
+      return unless BSMP::Runtime.network_running?
       map_id, x, y, dir = packet.data.to_s.split(';').map { |s| s.to_i }
       return if map_id <= 0
       $game_player.reserve_transfer(map_id, x, y, dir)
@@ -708,7 +695,7 @@ module BSMP
     # owns the post-battle branches (IfWin / IfLose run there via @branch).
     def self.on_battle_request(packet)
       return unless BSMP.host?
-      return unless bsmp_network_running?
+      return unless BSMP::Runtime.network_running?
       return if $game_party.in_battle          # already in one
       return if BSMP::Battle.host_session?     # a co-op battle is already starting/live
       # (e.g. several gated peers fired command_301 at once — the host's own start wins,
@@ -749,10 +736,10 @@ class Scene_Battle
     # (which kicks them with no recovery). The co-op battle is already live on return.
     excursion = BSMP::Battle.equip_excursion?
     bsmp_battle_scene_start
-    if BSMP.host? and bsmp_network_running? and not excursion
+    if BSMP.host? and BSMP::Runtime.network_running? and not excursion
       BSMP::Battle.host_ensure_battle($game_troop.troop.id, BattleManager.can_escape?)
       # Build the requester's party proxies now — the session is live (host_ensure_battle
-      # set it) and the start-of-battle proxy clear (1251) has run, so these survive and
+      # set it) and the start-of-battle proxy clear (battle_party.rb) has run, so these survive and
       # are in the combined party from turn one. Covers temp allies (e.g. a story
       # companion ChangePartyMember'd in by the requester's event) the host can't learn
       # about from the troop_id alone. apply_snapshot is keyed by (owner, actor_id), so a
@@ -769,7 +756,7 @@ class Scene_Battle
   # Mute-client battle loop: render + pump the network, run NONE of the battle FSM
   # (no ATB tick, no action resolution, no win/lose check). `super` is
   # Scene_Base#update (BSMP-aliased) — it renders via update_basic and reads
-  # packets, so BATTLE_END arrives. The host's facts will animate this scene in 6.2+.
+  # packets, so BATTLE_END arrives. The host's state and visual packets animate this scene.
   alias bsmp_battle_scene_update update
   def update
     if BSMP::Battle.disconnect_pending?
@@ -786,7 +773,7 @@ class Scene_Battle
       # a guest owns the map and started the battle); "not guest?" would trip on the
       # host and yank it out of the battle on the first frame. Use the network running
       # flag instead — true even for the host-as-mute-client.
-      if BSMP::Battle.ending? or not bsmp_network_running?
+      if BSMP::Battle.ending? or not BSMP::Runtime.network_running?
         BSMP::Battle.end_client_session
         BSMP::Battle.client_battle_return
       # Heartbeat watchdog: the owner has gone silent (its battle ended and we missed
@@ -799,7 +786,7 @@ class Scene_Battle
       elsif BSMP::Battle.consume_status_dirty
         # Coalesced status redraw: at most once per frame no matter how many sync packets
         # (enemy + ally) arrived, instead of a full refresh per packet (the FPS sink).
-        refresh_status if respond_to?(:refresh_status)
+        refresh_status
         refresh_ap     if respond_to?(:refresh_ap)
       end
     else
@@ -822,14 +809,14 @@ class Scene_Battle
     # Read incoming packets here too: a blocking emerge/charge wait never reaches
     # Scene_Base#update, so without this the host ignores a joining guest's WORLD_REQUEST
     # for the whole "Появился …" message (the guest hangs until it's dismissed).
-    bsmp_net_pump
+    BSMP::Runtime.net_pump
     if BSMP::Battle.host_session?
       BSMP::Battle.host_broadcast_state
       BSMP::Battle.host_reannounce_battle # re-pull stragglers even during blocking waits
     end
   end
 
-  # Host action replay (step 6.2 slice 2). The host plays the real visuals locally and
+  # Host action replay. The host plays the real visuals locally and
   # broadcasts them so the mute guests play the same — animation and damage pop-up —
   # without re-rolling. Both fire only while we're hosting a co-op battle; a guest's
   # mute scene never calls these, and a non-co-op battle has no host session.
@@ -854,7 +841,7 @@ class Scene_Battle
   alias bsmp_battle_scene_execute_action execute_action
   def execute_action
     if BSMP::Battle.host_session? and @subject and @subject.enemy?
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_WHITEN, 0, @subject.index.to_s))
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_WHITEN, 0, @subject.index.to_s))
     end
     bsmp_battle_scene_execute_action
   end
@@ -882,10 +869,10 @@ class Scene_Battle
       # The battle status window (the combined-party HUD: rows + HP/MP/AP) is created
       # CLOSED (openness 0) and normally opened in start_party_command_selection — which
       # the mute client never reaches, so it stayed invisible. Open it here. refresh_status
-      # keeps redrawing it as the roster (proxies of the other players) streams in (6.3b).
+      # keeps redrawing it as the roster (proxies of the other players) streams in.
       if @status_window
         @status_window.open
-        refresh_status if respond_to?(:refresh_status)
+        refresh_status
       end
       # The mute client runs THIS battle_start, not BS2's (171) — which is what normally
       # clears $game_temp.battle_equip. battle_start runs in post_start (AFTER Scene#start),
@@ -908,9 +895,9 @@ class Scene_Battle
     # not equip_excursion?: leaving the battle scene to open the in-battle equip menu is
     # NOT the battle ending — without this the host BATTLE_ENDs every guest the instant it
     # opens equip (they're kicked to the map immediately, then re-pulled on return).
-    if BSMP.host? and BSMP::Battle.host_session? and bsmp_network_running? and not BSMP::Battle.equip_excursion?
+    if BSMP.host? and BSMP::Battle.host_session? and BSMP::Runtime.network_running? and not BSMP::Battle.equip_excursion?
       result = BSMP::Battle.result || -1
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_END, 0, result.to_s))
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_END, 0, result.to_s))
       BSMP::Battle.end_host_session
     end
     bsmp_battle_scene_terminate
@@ -928,14 +915,14 @@ module BattleManager
     # no win/lose), so this never double-fires across the wire.
     alias bsmp_battle_end battle_end
     def battle_end(result)
-      if BSMP.host? and bsmp_network_running?
+      if BSMP.host? and BSMP::Runtime.network_running?
         BSMP::Battle.result = result
         # Stamp the trigger origin so guests cache the win under the same (map,event) key
         # for the double-battle dedup; cache it locally too (the host may itself be the slow
         # reader whose cutscene re-reaches this 301). Only wins are cached.
         origin = BSMP::Battle.battle_origin
         data   = origin ? "#{result};#{origin[0]};#{origin[1]}" : result.to_s
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_END, 0, data))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_END, 0, data))
         BSMP::Battle.cache_battle_win(origin[0], origin[1]) if result == 0 and origin
         BSMP::Battle.battle_origin = nil
       end
@@ -953,15 +940,15 @@ module BattleManager
     # the BS2 item popup (script 134) for free.
     alias bsmp_battle_gain_gold gain_gold
     def gain_gold
-      return unless BSMP.host? or not bsmp_network_running?
+      return unless BSMP.host? or not BSMP::Runtime.network_running?
       amount = $game_troop.gold_total
       $game_party.gain_gold(amount)
       if amount > 0
         $game_message.add(sprintf(Vocab::ObtainGold, amount))
       end
-      return unless BSMP.host? and bsmp_network_running? and BSMP::Battle.host_session?
+      return unless BSMP.host? and BSMP::Runtime.network_running? and BSMP::Battle.host_session?
       return unless amount > 0
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "3;0;#{amount}"))
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "3;0;#{amount}"))
     end
 
     alias bsmp_battle_gain_drop_items gain_drop_items
@@ -970,17 +957,17 @@ module BattleManager
       # The host grants + shows the "obtained X" lines + broadcasts each item; guests get
       # them via LOOT_GAIN (which fires the BS2 item popup, script 134). Guest victory
       # screen shows the items as popups rather than message lines — content still arrives.
-      return unless BSMP.host? or not bsmp_network_running?
+      return unless BSMP.host? or not BSMP::Runtime.network_running?
       items = $game_troop.make_drop_items
       items.each do |item|
         $game_party.gain_item(item, 1)
         $game_message.add(sprintf(Vocab::ObtainItem, item.name))
       end
-      return unless BSMP.host? and bsmp_network_running? and BSMP::Battle.host_session?
+      return unless BSMP.host? and BSMP::Runtime.network_running? and BSMP::Battle.host_session?
       items.each do |item|
         type, id = bsmp_drop_item_type_id(item)
         next if type.nil?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};1"))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};1"))
       end
     end
 
@@ -995,12 +982,11 @@ module BattleManager
       end
     end
 
-
     # Catch battle early
     alias bsmp_battle_setup setup
     def setup(*args)
       bsmp_battle_setup(*args)
-      if BSMP.host? and bsmp_network_running?
+      if BSMP.host? and BSMP::Runtime.network_running?
         BSMP::Battle.host_ensure_battle($game_troop.troop.id, BattleManager.can_escape?)
       end
     end
@@ -1013,14 +999,14 @@ end
 # Only effects the host drives through Game_Screen on $game_troop.screen (e.g. a skill
 # that flashes/shakes the screen). The per-hit flash baked into an attack animation does
 # NOT come through here — it plays on the actor target's sprite, so it arrives naturally
-# in 6.3 when the guest's actor is in the fight. We never fabricate a preset; we mirror
+# when the corresponding target animation is replayed. We mirror
 # exactly or show nothing, matching the host (normal hits correctly do nothing).
 class Game_Screen
   alias bsmp_battle_start_flash start_flash
   def start_flash(color, duration)
     bsmp_battle_start_flash(color, duration)
     if BSMP::Battle.host_session? and $game_troop and equal?($game_troop.screen)
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_FLASH, 0,
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_FLASH, 0,
         "#{color.red.to_i};#{color.green.to_i};#{color.blue.to_i};#{color.alpha.to_i};#{duration}"))
     end
   end
@@ -1029,7 +1015,7 @@ class Game_Screen
   def start_shake(power, speed, duration)
     bsmp_battle_start_shake(power, speed, duration)
     if BSMP::Battle.host_session? and $game_troop and equal?($game_troop.screen)
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SHAKE, 0,
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_SHAKE, 0,
         "#{power};#{speed};#{duration}"))
     end
   end
@@ -1052,7 +1038,7 @@ class Scene_Map
   # Done from the map update (not the packet handler) so the map interpreter is set
   # up cleanly between frames, never mid scene-transition out of the mute battle.
   # Marked @bsmp_local_ce so the Estus refill / soul grant inside it stays per-peer
-  # (see 1246) instead of dup-instancing back to everyone.
+  # (see loot.rb) instead of dup-instancing back to everyone.
   def bsmp_consume_mirror_ce
     id = BSMP::Battle.pending_mirror_ce
     return if id.nil?
@@ -1123,7 +1109,6 @@ class Scene_Base
   end
 end
 
-
 #==============================================================================
 # ■ Game_Interpreter — non-host: request the host to run the battle, then resume
 # the page's IfWin / IfEscape / IfLose branches when the result comes back.
@@ -1136,7 +1121,7 @@ class Game_Interpreter
   # past command_301 until BATTLE_END has set @branch[@indent] = result.
   alias bsmp_battle_command_301 command_301
   def command_301
-    return bsmp_battle_command_301 if not bsmp_network_running?
+    return bsmp_battle_command_301 if not BSMP::Runtime.network_running?
     # Double-battle dedup: this scripted battle was already won by the group (cached under
     # its (map, event_id) at BATTLE_END, incl. sibling copies). Take the IfWin branch and
     # don't re-fight. We DON'T arm the post-battle transfer here: we're not the winner, our
@@ -1197,7 +1182,7 @@ class Game_Interpreter
     # persistent party. The host can't learn about them otherwise: it only gets the
     # troop_id, and our live BATTLE_ACTOR re-sends don't arrive until we've already
     # joined the running fight. Snapshots are \n-joined after the troop header (their
-    # own fields are ';'-joined). The host builds them at Scene_Battle#start (1250), so
+    # own fields are ';'-joined). The host builds them at Scene_Battle#start (battle.rb), so
     # the ally fights from turn one instead of hanging as a ghost nobody drives.
     roster = $game_party.battle_members.
       reject { |a| a.is_a?(Game_BSMPProxyActor) }.
@@ -1205,15 +1190,15 @@ class Game_Interpreter
     # Header carries the trigger origin (map, event_id) after can_lose so the host can stamp
     # the won battle's cache key (double-battle dedup) into BATTLE_END for every peer.
     data = "#{troop_id};#{can_escape};#{can_lose};#{$game_map.map_id};#{@event_id}\n#{roster.join("\n")}"
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_REQUEST, 0, data))
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_REQUEST, 0, data))
     # Wait for the host's BATTLE_START to arrive. The host may take a frame or two
     # (the packet is read on the next Scene_Base#update), so yield until pending.
     BSMP::Battle.pending = nil
     generation = BSMP::Session.generation
-    while BSMP::Battle.pending.nil? && bsmp_network_running? && generation == BSMP::Session.generation
+    while BSMP::Battle.pending.nil? && BSMP::Runtime.network_running? && generation == BSMP::Session.generation
       Fiber.yield
     end
-    return unless bsmp_network_running? && generation == BSMP::Session.generation
+    return unless BSMP::Runtime.network_running? && generation == BSMP::Session.generation
     start = BSMP::Battle.pending
     BSMP::Battle.pending = nil
     BSMP::Battle.begin_client_session
@@ -1229,7 +1214,7 @@ class Game_Interpreter
 end
 
 #==============================================================================
-# ■ Co-op battle scaling (step 6.6) — enemies scale with the player count so a
+# ■ Co-op battle scaling — enemies scale with the player count so a
 # bigger combined party doesn't trivialise the fight. All multipliers come from
 # BSMP.battle_scale (lobby-size based, identical on every peer), so host and guests
 # agree on enemy stats. Solo / offline => factor 1.0, untouched.
@@ -1260,8 +1245,8 @@ class Game_Map
   alias bsmp_battle_change_battleback change_battleback
   def change_battleback(battleback1_name, battleback2_name)
     bsmp_battle_change_battleback(battleback1_name, battleback2_name)
-    if BSMP::Battle.host_session? and bsmp_network_running?
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_BACK, 0,
+    if BSMP::Battle.host_session? and BSMP::Runtime.network_running?
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_BACK, 0,
         "#{battleback1_name}\n#{battleback2_name}"))
     end
   end
@@ -1279,13 +1264,13 @@ class Game_Interpreter
   alias bsmp_anim_command_337 command_337
   def command_337
     bsmp_anim_command_337
-    return unless BSMP::Battle.host_session? and bsmp_network_running?
+    return unless BSMP::Battle.host_session? and BSMP::Runtime.network_running?
     anim_id = @params[1].to_i
     return if anim_id <= 0
     idxs = []
     iterate_enemy_index(@params[0]) { |e| idxs << e.index if e.alive? }
     return if idxs.empty?
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ANIM, 0,
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ANIM, 0,
       "#{anim_id};0;#{idxs.join(',')};"))
   end
 end
@@ -1310,7 +1295,7 @@ class Game_Interpreter
   end
 
   def bsmp_arm_post_battle_xfer
-    return unless bsmp_network_running?
+    return unless BSMP::Runtime.network_running?
     @bsmp_post_battle_xfer  = true
     @bsmp_post_battle_event = @event_id
   end
@@ -1322,7 +1307,7 @@ class Game_Interpreter
   alias bsmp_xfer_command_201 command_201
   def command_201
     if @bsmp_post_battle_xfer and @event_id == @bsmp_post_battle_event and
-       bsmp_network_running?
+       BSMP::Runtime.network_running?
       @bsmp_post_battle_xfer = false
       if @params[0] == 0
         map_id, x, y = @params[1], @params[2], @params[3]
@@ -1333,7 +1318,7 @@ class Game_Interpreter
       end
       dir = @params[4].to_i
       if map_id.to_i > 0
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::STORY_TRANSFER, 0,
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::STORY_TRANSFER, 0,
           "#{map_id};#{x};#{y};#{dir}"))
       end
     end

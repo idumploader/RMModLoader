@@ -7,7 +7,7 @@ module BSMPWorldState
     end
     def [](id); @data.key?(id) ? @data[id] : @default; end
     def []=(id, value)
-      @writes << [id, value, $bsmp_applying_fact]
+      @writes << [id, value, BSMP::WorldSync.applying_fact]
       @data[id] = value
     end
   end

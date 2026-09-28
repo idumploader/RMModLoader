@@ -12,8 +12,6 @@
 # Loaded by BSMP Bootstrap after the SteamAPI availability check.
 #==============================================================================
 
-
-
 module BSMPTests
 
   H = BSMP::Handshake
@@ -221,9 +219,9 @@ module BSMPTests
 
     # Anti-echo guard: apply_fact must set the flag inside the block and clear it
     # after (even self-switch facts apply under it).
-    $bsmp_applying_fact = false
-    BSMP::WorldSync.apply_fact { expect("apply_fact sets guard", $bsmp_applying_fact == true) }
-    expect("apply_fact clears guard", $bsmp_applying_fact == false)
+    BSMP::WorldSync.applying_fact = false
+    BSMP::WorldSync.apply_fact { expect("apply_fact sets guard", BSMP::WorldSync.applying_fact == true) }
+    expect("apply_fact clears guard", BSMP::WorldSync.applying_fact == false)
   end
 
 end

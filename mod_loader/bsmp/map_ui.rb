@@ -1,7 +1,5 @@
 # BSMP Map UI — map status and roster hooks, after Players and Mobs.
 
-
-
 class Spriteset_Map
   alias bsmp_map_ui_update update
   alias bsmp_orig_dispose dispose
@@ -19,7 +17,7 @@ class Spriteset_Map
   # Show the status panel while networking runs; create it lazily (so toggling the
   # server on/off mid-map works) and drop everything the moment networking stops.
   def update_bsmp_status
-    if bsmp_network_running?
+    if BSMP::Runtime.network_running?
       # The plate is opt-out (BSMP.settings.show_status_plate); toggling it off mid-session
       # disposes it live, on recreates it. The roster overlay is independent of the toggle.
       if BSMP.settings.show_status_plate
@@ -41,12 +39,12 @@ class Spriteset_Map
   def update_bsmp_roster
     key = BSMP.settings.roster_key
     if BSMP.settings.roster_mode == :toggle
-      if ModLoader.respond_to?(:input_trigger?) and ModLoader.input_trigger?(key)
+      if ModLoader.input_trigger?(key)
         BSMP.roster_shown = !BSMP.roster_shown?
       end
       show = BSMP.roster_shown?
     else
-      show = ModLoader.respond_to?(:input_press?) && ModLoader.input_press?(key)
+      show = ModLoader.input_press?(key)
     end
 
     if show

@@ -1,19 +1,12 @@
 #==============================================================================
 # BSMP World Events — guest-side suppression of host-owned world cutscenes.
 #
-# A guest does NOT run an autorun (trigger 3) or parallel (trigger 4) event page
-# whose activating condition references a SHARED flag (a shared switch/variable,
-# or any self-switch — all self-switches are shared). Those "world cutscenes" run
-# only on the host; their outcome flags arrive as live facts (see the setter hooks
-# in 1209 WorldSync) and refresh the guest's events into the post-cutscene state. See spec
-# sections 5.3 / 6.
-#
-# Untouched: the host, single-player, and a guest's unconditional or local-switch
-# autorun/parallel (genuinely local logic). Loads after the game's own Game_Event
-# (and mods that reopen it), so the aliases wrap the final versions.
+# Only the current map owner runs shared autorun/parallel pages normally.
+# Other peers suppress them; AutorunMirror replays announced autorun runs and pins
+# the announced page while replicated flags advance local event state.
+# Explicit shared cutscenes remain peer-local, including their self-switch latch.
+# WorldPolicy classifies pages; MapAuthority selects the owner; WorldSync carries facts.
 #==============================================================================
-
-
 
 class Game_Event < Game_Character
 
@@ -33,7 +26,7 @@ class Game_Event < Game_Character
   # ticks down its 600-frame timer and reapplies the world fact when it elapses,
   # instead of getting stuck "dead forever" until the host drops by.
   def bsmp_suppress_world_event?
-    return false unless bsmp_network_running?
+    return false unless BSMP::Runtime.network_running?
     # Autoruns now have a single source even when the lobby host is visiting a
     # guest-owned map. Parallel ownership keeps its existing behaviour.
     return false if not BSMP.guest? and @trigger != 3

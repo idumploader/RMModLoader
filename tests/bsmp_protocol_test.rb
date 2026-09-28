@@ -23,7 +23,7 @@ end
 class BSMPProtocolTest < Minitest::Test
   P = BSMP::Protocol
   def setup
-    $bsmp_applying_fact = $bsmp_applying_loot = false
+    BSMP::WorldSync.applying_fact = BSMP::Loot.applying_loot = false
     $game_map = nil
     $game_party = Game_Party.new
     $gains, $spirits = [], []
@@ -32,6 +32,14 @@ class BSMPProtocolTest < Minitest::Test
 
   def dispatch(type, data, from = 42)
     BSMP::Events.on_packet(BasicNetworkPacket.new(type, from, data))
+  end
+
+  def test_runtime_state_does_not_leak_into_kernel_or_globals
+    assert_empty global_variables.grep(/^\$bsmp_/)
+    helpers = [:bsmp_send_packet, :bsmp_network_running?, :bsmp_net_pump,
+               :bsmp_read_packets, :bsmp_update_ping]
+    assert_empty Object.private_instance_methods & helpers
+    refute BSMP.const_defined?(:Packet, false)
   end
 
   def test_packet_ids_match_the_existing_wire_protocol
@@ -111,36 +119,36 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal true, $game_self_switches[[80, 123, 'A']]
     assert_equal [1, 'два'], $game_variables[77]
     assert_raises(RuntimeError) { BSMP::WorldSync.apply_fact { raise 'failure' } }
-    assert_equal false, $bsmp_applying_fact
+    assert_equal false, BSMP::WorldSync.applying_fact
   end
 
   def test_loot_and_spirit_use_real_command_hooks_without_echo
     dispatch(19, '0;7;2')
     assert_equal [[126, [7, 0, 0, 2], true]], $gains
-    assert_equal false, $bsmp_applying_loot
+    assert_equal false, BSMP::Loot.applying_loot
     dispatch(19, '0;7;0')
     assert_equal 1, $gains.size
     dispatch(52, '9')
     assert_equal [[9, true]], $spirits
-    assert_equal false, $bsmp_applying_fact
+    assert_equal false, BSMP::WorldSync.applying_fact
   end
 
   def test_player_data_dispatch_and_departure_decorator
-    $bsmp_players = BSMP::Players.new
+    BSMP::Runtime.players = BSMP::Players.new
     BSMP::AutorunMirror.reset
     BSMP::ReadyGate.reset
     dispatch(1, 'Игрок')
     dispatch(6, 'Actor;2;Новое имя')
     dispatch(7, '80;Локация')
     dispatch(18, '24')
-    player = $bsmp_players[42]
+    player = BSMP::Runtime.players[42]
     assert_equal ['Actor', 2, 'Новое имя', 80, 'Локация', 24],
                  [player.character_name, player.character_index, player.nickname, player.map_id, player.location_name, player.ping]
     run = {:source => 42}
     BSMP::AutorunMirror.instance_variable_set(:@runs, {'pending' => run})
     dispatch(9, '')
     assert run[:cancelled]
-    assert_nil $bsmp_players[42]
+    assert_nil BSMP::Runtime.players[42]
   end
 
   def test_mob_packets_require_complete_state_and_keep_map_filter
@@ -230,13 +238,13 @@ class BSMPProtocolTest < Minitest::Test
 
   def test_network_pump_reads_server_then_client_and_announces
     trace = []
-    server, client = $bsmp_server, $bsmp_client
+    server, client = BSMP::Runtime.server, BSMP::Runtime.client
     server.stub(:running?, true) do
       client.stub(:connected?, true) do
         SteamAPI.stub(:run_callbacks, proc { trace << :callbacks }) do
           server.stub(:read_packets, proc { trace << :server }) do
             client.stub(:read_packets, proc { trace << :client }) do
-              BSMP::Session.stub(:update, proc { trace << :announce }) { bsmp_net_pump }
+              BSMP::Session.stub(:update, proc { trace << :announce }) { BSMP::Runtime.net_pump }
             end
           end
         end
@@ -249,7 +257,7 @@ class BSMPProtocolTest < Minitest::Test
     [true, false].each do |result|
       trace = []
       DataManager.stub(:bsmp_orig_load_game, proc { |index| trace << [:load, index]; result }) do
-        $bsmp_client.stub(:connected?, true) do
+        BSMP::Runtime.client.stub(:connected?, true) do
           BSMP::Session.stub(:sync_world_blocking, proc { trace << :sync }) do
             BSMP::ReadyGate.stub(:reset_map, proc { trace << :gate_reset }) do
               assert_equal result, DataManager.load_game(3)
@@ -261,7 +269,7 @@ class BSMPProtocolTest < Minitest::Test
     end
     trace = []
     DataManager.stub(:bsmp_orig_setup_new_game, proc { trace << :new_game }) do
-      $bsmp_client.stub(:connected?, true) do
+      BSMP::Runtime.client.stub(:connected?, true) do
         BSMP::Session.stub(:sync_world_blocking, proc { trace << :sync }) do
           BSMP::ReadyGate.stub(:reset_map, proc { trace << :gate_reset }) { DataManager.setup_new_game }
         end

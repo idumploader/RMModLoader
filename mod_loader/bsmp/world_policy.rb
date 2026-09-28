@@ -1,12 +1,10 @@
 # BSMP WorldPolicy — shared/personal state and event policy.
 
-
-
 module BSMP
   module WorldPolicy
     # A common event whose body runs "local-only": its item/gold gains must not be
     # instanced to other peers (Souls Estus refill on bonfire rest / death). True for
-    # both the personal and shared/mirrored sets. See [[bsmp Loot]] (1246).
+    # both the personal and shared/mirrored sets. See [[bsmp Loot]] (loot.rb).
     def self.local_ce?(id)
       Config::PERSONAL_COMMON_EVENT_IDS.include?(id) or
         Config::SHARED_COMMON_EVENT_IDS.include?(id)
@@ -50,7 +48,7 @@ module BSMP
     # last applied snapshot (set in load); the host (never loads one) uses its own setting.
     # Any unrecognised setting value falls back to :whitelist.
     def self.own_sync_mode
-      (BSMP.settings.world_sync_mode rescue :whitelist) == :blacklist ? :blacklist : :whitelist
+      BSMP.settings.world_sync_mode == :blacklist ? :blacklist : :whitelist
     end
 
     def self.sync_mode
@@ -109,7 +107,7 @@ module BSMP
 
     # A story cutscene that EVERY peer should watch despite being gated on a synced
     # flag (Config::SHARED_CUTSCENE_EVENTS). Drives two exceptions: guests run its
-    # autorun (1245) and its self-switch latch stays per-peer / unsynced (1209).
+    # autorun (world_events.rb) and its self-switch latch stays per-peer / unsynced (world_sync.rb).
     def self.shared_cutscene_event?(map_id, event_id)
       list = Config::SHARED_CUTSCENE_EVENTS[map_id]
       list ? list.include?(event_id) : false

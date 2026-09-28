@@ -1,9 +1,8 @@
-# BSMP Settings — persistent runtime preferences and in-memory fallback.
-
+# BSMP Settings — persistent runtime preferences.
 
 module BSMP
   # Runtime, user-changeable preferences — as opposed to Protocol and Config, which hold fixed
-  # protocol / wire / Steam-enum values and game configuration. A future in-game settings menu flips these
+  # protocol / wire / Steam-enum values and game configuration. The in-game settings menu changes these
   # live (host lobby visibility, the strict content-hash gate, the roster key, ...);
   # they default to the previous constants so behaviour is unchanged. Access the
   # singleton via BSMP.settings.
@@ -33,7 +32,7 @@ module BSMP
       # the thread running) doesn't wrongly kick the guest.
       :battle_watchdog_frames => Config::BATTLE_STARVE_FRAMES,
       # How long (frames) the host waits for a guest's battle command before auto-acting
-      # for it; also the length of the guest's on-screen turn timer (6.4).
+      # for it; also the length of the guest's on-screen turn timer.
       :battle_input_timeout_frames => Config::BATTLE_INPUT_TIMEOUT,
       # The top-corner "BSMP HOST/CLIENT - N online" status plate. Toggle it off, or slide
       # it anywhere with the relative position (% across the free width / down the free
@@ -86,14 +85,9 @@ module BSMP
       end
     end
 
-    # NVRAM section (persisted, defaults fill missing keys) when the store exists,
-    # else a same-interface in-memory stand-in so a build without it still runs.
+    # Persistent store provided by ModLoaderNVRAM (script 9).
     def open_backing
-      if defined?(ModLoader) and ModLoader.respond_to?(:nvram)
-        ModLoader.nvram.section(:bsmp, DEFAULTS)
-      else
-        VolatileSection.new(DEFAULTS)
-      end
+      ModLoader.nvram.section(:bsmp, DEFAULTS)
     end
 
     # Persist current values (settings-menu "Apply" / after a console tweak). No-op
@@ -126,16 +120,6 @@ module BSMP
       self
     end
 
-    # Minimal in-memory stand-in for ModLoaderNVRAM's Section, used on builds that
-    # don't ship the store — same surface we rely on, persistence is a no-op.
-    class VolatileSection
-      def initialize(defaults); @h = defaults.dup; end
-      def [](key);        @h[key];        end
-      def []=(key, value); @h[key] = value; end
-      def to_h;  @h.dup; end
-      def commit; self;  end
-      def reload; self;  end
-    end
   end
 
   def self.settings

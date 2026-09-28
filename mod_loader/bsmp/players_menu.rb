@@ -44,7 +44,7 @@ module BSMP
         end
       end
 
-      # Roster rows: the local player first (synthesized — self is never in $bsmp_players),
+      # Roster rows: the local player first (synthesized — self is never in BSMP::Runtime.players),
       # then every connected peer. { :id, :name, :location, :map, :x, :y, :is_self }.
       def rows
         list = []
@@ -52,8 +52,8 @@ module BSMP
                   :map => ($game_map ? $game_map.map_id : 0),
                   :x   => ($game_player ? $game_player.x : 0),
                   :y   => ($game_player ? $game_player.y : 0), :is_self => true }
-        if $bsmp_players
-          $bsmp_players.bsmp_players.each do |uid, pl|
+        if BSMP::Runtime.players
+          BSMP::Runtime.players.bsmp_players.each do |uid, pl|
             list << peer_row(uid, pl)
           end
         end
@@ -61,10 +61,10 @@ module BSMP
       end
 
       def self_id
-        if $bsmp_server and $bsmp_server.respond_to?(:server_user_id) and $bsmp_server.server_user_id
-          $bsmp_server.server_user_id
-        elsif $bsmp_client and $bsmp_client.respond_to?(:user_id)
-          $bsmp_client.user_id
+        if BSMP::Runtime.server and BSMP::Runtime.server.server_user_id
+          BSMP::Runtime.server.server_user_id
+        elsif BSMP::Runtime.client
+          BSMP::Runtime.client.user_id
         else
           0
         end
@@ -76,7 +76,7 @@ module BSMP
       end
 
       def self_location
-        BSMP.respond_to?(:current_location_name) ? BSMP.current_location_name.to_s : ""
+        BSMP.current_location_name.to_s
       end
 
       def peer_row(id, player)
@@ -86,8 +86,8 @@ module BSMP
       end
 
       def current_peer(id)
-        return nil unless bsmp_network_running? && $bsmp_players
-        player = $bsmp_players.bsmp_players[id]
+        return nil unless BSMP::Runtime.network_running? && BSMP::Runtime.players
+        player = BSMP::Runtime.players.bsmp_players[id]
         player ? peer_row(id, player) : nil
       end
 
@@ -105,17 +105,16 @@ module BSMP
         true
       end
 
-      # Host kick (Stage 2). Hands off to the server, which bans the id for the session
+      # Host kick. Hands off to the server, which bans the id for the session
       # (ignores its packets + REJECTs a rejoin), drops it, and sends a courtesy KICK.
       def kick(id)
         row = current_peer(id)
         return false unless row
-        return false unless BSMP.respond_to?(:host?) and BSMP.host?
-        return false unless $bsmp_server and $bsmp_server.respond_to?(:kick_player)
-        $bsmp_server.kick_player(row[:id])
+        return false unless BSMP.host?
+        return false unless BSMP::Runtime.server
+        BSMP::Runtime.server.kick_player(row[:id])
         true
       end
     end
   end
 end
-

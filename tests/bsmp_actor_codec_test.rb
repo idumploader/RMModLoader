@@ -12,7 +12,7 @@ class BSMPActorCodecTest < Minitest::Test
   end
 
   def setup
-    $bsmp_battle_proxies = []
+    BSMP::BattleParty.proxies = []
     $data_states = {}
   end
 
@@ -56,7 +56,7 @@ class BSMPActorCodecTest < Minitest::Test
       def on_battle_start; @starts = (@starts || 0) + 1; end
     end
     Game_BSMPProxyActor.stub(:new, proxy) { BSMP::BattleParty.apply_snapshot(99, GOLDEN) }
-    assert_equal [proxy], $bsmp_battle_proxies
+    assert_equal [proxy], BSMP::BattleParty.proxies
     assert_equal 99, proxy.bsmp_owner
     assert proxy.auto_battle?
     assert_equal ['Actor', 2, 'Face', 1], proxy.graphics
@@ -77,6 +77,6 @@ class BSMPActorCodecTest < Minitest::Test
     updated[1] = 'Ignored'
     BSMP::BattleParty.apply_snapshot(99, updated[0, 19].join(';'))
     assert_equal 'Новое имя', proxy.instance_variable_get(:@name)
-    assert_equal 1, $bsmp_battle_proxies.size
+    assert_equal 1, BSMP::BattleParty.proxies.size
   end
 end

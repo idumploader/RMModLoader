@@ -1,6 +1,6 @@
 #==============================================================================
 # BSMP ReadyGate — consensus gate for "all players must confirm to continue" map
-# events (step 6.7). A boss fog, an NG+ stone, a point-of-no-return door — any map
+# events. A boss fog, an NG+ stone, a point-of-no-return door — any map
 # event whose page runs the Script call:
 #
 #     bsmp_ready_gate            # gate id defaults to this map+event
@@ -21,8 +21,6 @@
 # synchronized dialogue VOTE (choosing between options) — that's a separate feature.
 #==============================================================================
 
-
-
 module BSMP
   # After a gate opens, EVERY peer resumes its copy of the event — but a battle payoff
   # must fire on only ONE peer. co-op battles are host-authoritative (the host runs the
@@ -31,7 +29,7 @@ module BSMP
   # manually as a Conditional Branch condition around a hand-placed Battle Processing.
   # Solo / offline -> true (you run it).
   def self.gate_leader?
-    return true unless bsmp_network_running?
+    return true unless BSMP::Runtime.network_running?
     BSMP.host?
   end
 
@@ -86,18 +84,18 @@ module BSMP
       # guest we tell the host, which stamps our id (we don't know our own) and tallies.
       def signal(gate_id)
         if BSMP.host?
-          host_add(gate_id, $bsmp_server.server_user_id)
+          host_add(gate_id, BSMP::Runtime.server.server_user_id)
         else
-          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE, 0, gate_id.to_s))
+          BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE, 0, gate_id.to_s))
         end
       end
 
       # Back out of a gate we were waiting on.
       def cancel(gate_id)
         if BSMP.host?
-          host_remove(gate_id, $bsmp_server.server_user_id)
+          host_remove(gate_id, BSMP::Runtime.server.server_user_id)
         else
-          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE_CANCEL, 0, gate_id.to_s))
+          BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE_CANCEL, 0, gate_id.to_s))
         end
       end
 
@@ -153,7 +151,7 @@ module BSMP
         set  = @host_sets[gate_id] || []
         need = 1 + Session.peer_count
         done = set.size >= need
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE_SYNC, 0,
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE_SYNC, 0,
           "#{gate_id};#{set.size};#{need};#{done ? 1 : 0}"))
         apply_sync(gate_id, set.size, need, done)  # host applies to its own view too
         @host_sets.delete(gate_id) if done
@@ -200,7 +198,7 @@ class Game_Player
   # approach side; accepting performs that step before the cutscene, preserving
   # the coordinates expected by its move routes. Solid events already stop entry.
   def bsmp_touch_gate_at(x, y)
-    return nil unless bsmp_network_running?
+    return nil unless BSMP::Runtime.network_running?
     return nil if @move_route_forcing || $disable_player_move
     return nil if $game_map.interpreter.running?
     $game_map.events_xy(x, y).find do |event|
@@ -270,14 +268,14 @@ class Game_Interpreter
   # gate to wait on (solo / lost session); false if the player cancelled. By default
   # abort the event; choice gates pass false to return to their menu instead.
   def bsmp_ready_gate(gate_id = nil, abort_on_cancel = true)
-    return true unless bsmp_network_running?  # solo: no gate, run the rest of the page
+    return true unless BSMP::Runtime.network_running?  # solo: no gate, run the rest of the page
     generation = BSMP::Session.generation
     gate_id = (gate_id || "#{@map_id}:#{@event_id}").to_s
     BSMP::ReadyGate.clear(gate_id)
     BSMP::ReadyGate.signal(gate_id)
     win = BSMP::Progress_Window.new
     loop do
-      unless bsmp_network_running? && generation == BSMP::Session.generation
+      unless BSMP::Runtime.network_running? && generation == BSMP::Session.generation
         # This wait belongs to the old session, even if we already reconnected.
         win.dispose
         return true
@@ -377,7 +375,7 @@ class Game_Interpreter
   def command_402
     # @branch[@indent] == @params[0] => this is the SELECTED When-branch (stock's own
     # test); @params[1] is its choice text. Only the picked option can open the gate.
-    if not @bsmp_kill_gated and bsmp_network_running? and @branch[@indent] == @params[0]
+    if not @bsmp_kill_gated and BSMP::Runtime.network_running? and @branch[@indent] == @params[0]
       key = bsmp_gate_choice_key(@params[1])
       if key
         choice_index = (@bsmp_gate_choices || {})[@indent]

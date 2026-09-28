@@ -41,8 +41,8 @@ class BSMPBattleStateCodecTest < Minitest::Test
     @screen = Screen.new(Tone.new(-10, 20, 30, 40))
     $game_troop = Struct.new(:members, :screen).new([@enemy], @screen)
     $data_states = {3 => State.new(3, 9)}
-    $bsmp_players = BSMP::Players.new
-    $bsmp_battle_proxies = []
+    BSMP::Runtime.players = BSMP::Players.new
+    BSMP::BattleParty.proxies = []
     BSMP::Battle.begin_client_session
   end
 
@@ -127,13 +127,13 @@ class BSMPBattleStateCodecTest < Minitest::Test
 
   def test_bad_party_entry_cannot_update_or_prune_other_actors
     first, second = proxy(7, 99), proxy(8, 99)
-    $bsmp_battle_proxies = [first, second]
+    BSMP::BattleParty.proxies = [first, second]
     logs = []
     BSMP.stub(:log_invalid_packet, proc { |*args| logs << args }) do
       BSMP::BattleParty.apply_party_state('99.7,10,20,30,,;99.8,10')
     end
     assert_equal 90, first.instance_variable_get(:@hp)
-    assert_equal [first, second], $bsmp_battle_proxies
+    assert_equal [first, second], BSMP::BattleParty.proxies
     assert_equal 1, logs.size
   end
 
@@ -142,9 +142,9 @@ class BSMPBattleStateCodecTest < Minitest::Test
     first.instance_variable_set(:@states, [3])
     first.instance_variable_set(:@buffs, [1] * 8)
     first.instance_variable_set(:@tp, 42)
-    $bsmp_battle_proxies = [first, removed, other]
+    BSMP::BattleParty.proxies = [first, removed, other]
     BSMP::BattleParty.apply_party_state('99.7,10,20,30,,')
-    assert_equal [first, other], $bsmp_battle_proxies
+    assert_equal [first, other], BSMP::BattleParty.proxies
     assert_equal [], first.instance_variable_get(:@states)
     assert_equal [0] * 8, first.instance_variable_get(:@buffs)
     assert_equal 42, first.instance_variable_get(:@tp) # TP is outside live sync

@@ -5,12 +5,11 @@
 # Protocol constants and runtime preferences live in Protocol and Settings.
 #==============================================================================
 
-
 module BSMP
   module Config
     DEBUG = false
 
-    # --- Host-driven mobs (step 4) ---
+    # --- Host-driven mobs ---
     # The host re-broadcasts the positions of all moving events on its current map
     # every this many frames; guests on that map glide their copies to match. Small
     # = smoother but chattier (zlib + "only movers" keep it cheap).
@@ -19,13 +18,13 @@ module BSMP
     # (teleport, map seam, first sync). Mirrors the remote-player SNAP_DISTANCE.
     MOB_SNAP_DISTANCE = 3
 
-    # --- co-op battle (step 6) ---
+    # --- co-op battle ---
     # The host re-broadcasts its troop's battler state (HP/MP/ATB) every this many
     # frames so a guest's mute battle scene mirrors it. Enemy HP barely changes
     # between hits, so this is mostly about how smoothly the ATB gauges step.
     BATTLE_SYNC_INTERVAL = 4
 
-    # Combined party (step 6.3b). Every this many frames each player re-broadcasts its
+    # Combined party. Every this many frames each player re-broadcasts its
     # OWN battle actors (BATTLE_ACTOR) so every peer can build/refresh a render proxy of
     # everyone else — periodic so a player who joins mid-battle catches up within this
     # window. Lower frequency than BATTLE_SYNC: identity/params barely change, the live
@@ -50,7 +49,7 @@ module BSMP
     # brief host window-defocus (RGSS pauses unfocused) doesn't wrongly kick the guest.
     BATTLE_STARVE_FRAMES = 300
 
-    # Remote-turn input (6.4): frames the host waits for a guest's command before
+    # Remote-turn input: frames the host waits for a guest's command before
     # auto-resolving its turn (a plain attack), so an AFK/silent guest never hangs the
     # fight. A true disconnect is caught at once (no owner), independent of this. Doubles
     # as the guest's on-screen turn-timer length. ~2 min @ 60fps; overridable in settings.
@@ -295,9 +294,9 @@ module BSMP
     PERSONAL_VARIABLE_IDS    = [
       14,                 # current character (party leader actor id)
       1, 2, 3,            # respawn point X / Y / MapID — CE3 writes on bonfire rest, CE12
-                          #  reads on death. Per-peer; script 1280 owns the join-time align
+                          #  reads on death. Per-peer; bs2_bonfire_respawn.rb owns the join-time align
                           #  (host's point via a snapshot extra). Blacklist must NOT copy the
-                          #  host's onto the guest or 1280's personal respawn is defeated.
+                          #  host's onto the guest or BonfireRespawn's personal respawn is defeated.
     ]
     PERSONAL_VARIABLE_RANGES = []
     PERSONAL_SWITCH_IDS      = [
@@ -310,9 +309,9 @@ module BSMP
     ]
     PERSONAL_SWITCH_RANGES   = []
 
-    # --- Co-op "local" common events (step 6.5) ---
+    # --- Co-op "local" common events ---
     # Common events whose item/gold gains must NOT be instanced to other peers via
-    # the Loot broadcast (1246) — they're personal Souls-style operations (Estus
+    # the Loot broadcast (loot.rb) — they're personal Souls-style operations (Estus
     # refill on rest/death). Both sets run "local" (ChangeItems stays on the running
     # peer); the difference is who runs them:
     #   PERSONAL = only the acting peer runs it (CE 2 = bonfire rest).
@@ -334,7 +333,7 @@ module BSMP
                           # +1 grants would loot-broadcast and pile up on the OTHER peers
                           # (who never run the matching cleanup), making the normally
                           # invisible service items appear in their bags. Local CE88
-                          # inherits the flag (1246 command_117), so both ends stay
+                          # inherits the flag (loot.rb command_117), so both ends stay
                           # per-peer. Pure transient bookkeeping -> never a shared grant.
     ]
     SHARED_COMMON_EVENT_IDS   = [
@@ -343,7 +342,7 @@ module BSMP
 
     # --- Co-op shared story cutscenes (watched by EVERY peer, not only the owner) ---
     # By default a guest does NOT run an autorun/parallel page gated on a synced flag:
-    # the map owner runs it once and the result flags sync (see 1245). That is right
+    # the map owner runs it once and the result flags sync (see world_events.rb). That is right
     # for world-progression logic (spawns, counters, battles) but wrong for a STORY
     # cutscene everyone present should watch. Listing an event here (a) lets guests run
     # its autorun too and (b) keeps that event's self-switch latch LOCAL (per-peer), so
@@ -394,7 +393,7 @@ module BSMP
       # 54 => [[10, 43, 51]],  # Map54: three adjacent scarecrow-fight copies (troop 716)
     }
 
-    # --- Co-op battle scaling (step 6.6) ---
+    # --- Co-op battle scaling ---
     # Enemies scale with the number of PLAYERS in the fight (1 = no scaling). co-op
     # battles are global, so "players" = lobby size; the value is stable for the whole
     # fight and identical on every peer (synced roster), so enemy stats agree.
@@ -405,7 +404,7 @@ module BSMP
     BATTLE_SCALE_SPEED_PER_PLAYER = 0.5  # +50% enemy ATB charge per extra player
     BATTLE_SCALE_HP_PER_PLAYER    = 0.25 # +25% enemy max HP per extra player
 
-    # --- Co-op consensus gates (step 6.7) ---
+    # --- Co-op consensus gates ---
     # Map events everyone must reach & confirm before they fire (boss fog, NG+ stone),
     # auto-wrapped WITHOUT editing the map. { map_id => [entry, ...] } where an entry is
     # a bare event_id, OR an ARRAY of event_ids that share ONE gate (e.g. several tiles

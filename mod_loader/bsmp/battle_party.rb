@@ -1,15 +1,15 @@
 #==============================================================================
-# BSMP Battle Party — combined co-op battle party (step 6.3). Every player's actor
+# BSMP Battle Party — combined co-op battle party. Every player's actor
 # joins ONE host-authoritative battle. A remote player's actor is rebuilt locally as a
 # Game_BSMPProxyActor (same DB base + that player's live params/hp/states) and appended
 # to the battle roster via member-accessor overrides — no $game_actors registration
 # (caches by actor_id and would collide host vs guest on the same save), no persistent
 # add_actor (would survive the battle).
 #
-# 6.3a: HOST side — the host builds proxies of the guests' actors and they AUTO-FIGHT
-# (auto_battle?), so a guest's character really acts in the host's authoritative battle.
+# The host resolves guest actors through proxies. Player-controlled proxies request
+# commands from their owner; AI allies retain their snapshot's auto_battle flag.
 #
-# 6.3b (this revision): EVERY peer renders the COMBINED party. Identity over the wire is
+# Every peer renders the combined party. Identity over the wire is
 # (owner_user_id, actor_id) — robust even when two players run the SAME save (same
 # actor_id). Two flows make it work WITHOUT a peer needing to know its own steam id
 # (Steam doesn't expose it to Ruby):
@@ -22,20 +22,26 @@
 #    (BATTLE_PARTY_SYNC) keyed by (owner, actor_id). A guest applies each entry to its
 #    matching proxy; an entry that matches NO proxy must be the guest's OWN actor (it
 #    never built a self-proxy) — distinguished from an other-player whose proxy is merely
-#    lagging by $bsmp_players (which holds only OTHER players, never self).
+#    lagging by BSMP::Runtime.players (which holds only OTHER players, never self).
 #
 # On the host the proxies are the authoritative battlers (they fight); on a guest they're
-# render-only (the mute scene runs no FSM). Same class, one code path. Real remote-turn
-# input replacing auto_battle? is 6.4; rewards routing / orphan cleanup is 6.5.
+# render-only (the mute scene runs no FSM). BattleInput handles remote commands;
+# peer-left and disconnected subscriptions remove proxies.
 #
 # Loads after the game's Game_Actor / Game_Party (BS2), runtime.rb and battle.rb.
 #==============================================================================
 
-
-
 # Proxies currently injected into the local battle party — on the host the guests'
 # actors, on a guest everyone else's. Only ever non-empty during a co-op battle.
-$bsmp_battle_proxies = []
+module BSMP
+  module BattleParty
+    class << self
+      attr_accessor :proxies
+    end
+  end
+end
+
+BSMP::BattleParty.proxies = []
 
 #==============================================================================
 # ■ Game_BSMPProxyActor — a remote player's actor, driven on the authority
@@ -53,8 +59,8 @@ class Game_BSMPProxyActor < Game_Actor
 
   attr_accessor :bsmp_auto_battle  # owner's real auto_battle? (AI ally vs player actor)
 
-  # 6.4: a PLAYER's proxy is inputable on the host so the ATB enters its command phase
-  # and the host requests the command from the owning guest (see 1252). But an AI ally
+  # A PLAYER's proxy is inputable on the host so the ATB enters its command phase
+  # and the host requests the command from the owning guest (see battle_input.rb). But an AI ally
   # (auto_battle in the original game — a story companion the player never commands)
   # must keep auto-battling: mirror the owner's real flag (from the snapshot) so the
   # host auto-resolves its action via the AI instead of asking a player who never
@@ -63,7 +69,7 @@ class Game_BSMPProxyActor < Game_Actor
     @bsmp_auto_battle ? true : false
   end
 
-  # Rewards belong to the owning guest (routed back in 6.5), not this throwaway proxy —
+  # Rewards belong to the owning guest (applied to real actors), not this throwaway proxy —
   # so it never levels up / spams level-up messages on the host.
   def gain_exp(exp)
   end
@@ -91,9 +97,9 @@ class Game_Party
   # Proxies count only while a co-op battle session is live, so a stale list never
   # pollutes the map/menu party even if cleanup is missed (e.g. an F12 unwind).
   def bsmp_proxies
-    return [] unless defined?(BSMP::Battle)
+
     return [] unless BSMP::Battle.host_session? or BSMP::Battle.client_session?
-    $bsmp_battle_proxies || []
+    BSMP::BattleParty.proxies || []
   end
 
   alias bsmp_party_all_members all_members
@@ -158,12 +164,12 @@ module BSMP
       snapshot = ActorSnapshot.decode(data)
       return unless snapshot
       actor_id, name, graphics, params, entry_state, auto_battle = snapshot
-      proxy = $bsmp_battle_proxies.find { |a| a.bsmp_owner == owner_id and a.id == actor_id }
+      proxy = BSMP::BattleParty.proxies.find { |a| a.bsmp_owner == owner_id and a.id == actor_id }
       fresh = proxy.nil?
       proxy ||= begin
         a = Game_BSMPProxyActor.new(actor_id)
         a.bsmp_owner = owner_id
-        $bsmp_battle_proxies.push(a)
+        BSMP::BattleParty.proxies.push(a)
         a
       end
       proxy.instance_variable_set(:@name, name)
@@ -236,7 +242,7 @@ module BSMP
     # battle entry for an immediate appearance. The host relays a guest's packet to the
     # other guests; the host's own send reaches all guests.
     def self.broadcast_own(force = false)
-      return if not bsmp_network_running?
+      return if not BSMP::Runtime.network_running?
       return if $game_party.nil?
       unless force
         @roster_tick = (@roster_tick || 0) + 1
@@ -244,7 +250,7 @@ module BSMP
       end
       $game_party.battle_members.each do |actor|
         next if actor.is_a?(Game_BSMPProxyActor)
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ACTOR, 0, ActorSnapshot.encode(actor)))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_ACTOR, 0, ActorSnapshot.encode(actor)))
       end
     end
 
@@ -256,14 +262,14 @@ module BSMP
     # by (owner, actor_id). Throttled to the enemy-sync cadence. Entry:
     # "owner.actor_id,hp,mp,ap,id:turns.id:turns".
     def self.host_broadcast_party
-      return if not bsmp_network_running?
-      return if $game_party.nil? or $bsmp_server.nil?
+      return if not BSMP::Runtime.network_running?
+      return if $game_party.nil? or BSMP::Runtime.server.nil?
       @party_tick = (@party_tick || 0) + 1
       return if @party_tick % BSMP::Config::BATTLE_SYNC_INTERVAL != 0
-      host_id = $bsmp_server.server_user_id
+      host_id = BSMP::Runtime.server.server_user_id
       data = StateSync.encode($game_party.battle_members, host_id)
       return if data.empty?
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_PARTY_SYNC, 0, data))
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_PARTY_SYNC, 0, data))
     end
 
     module StateSync
@@ -328,9 +334,9 @@ module BSMP
       entries.each do |owner, actor_id, hp, mp, ap, st, bf|
         seen_owners[owner]               = true
         seen_keys["#{owner}.#{actor_id}"] = true
-        target = $bsmp_battle_proxies.find { |a| a.bsmp_owner == owner and a.id == actor_id }
+        target = BSMP::BattleParty.proxies.find { |a| a.bsmp_owner == owner and a.id == actor_id }
         if target.nil?
-          next if $bsmp_players and $bsmp_players[owner] # other player, proxy pending
+          next if BSMP::Runtime.players and BSMP::Runtime.players[owner] # other player, proxy pending
           target = $game_party.battle_members.find do |a|
             not a.is_a?(Game_BSMPProxyActor) and a.id == actor_id
           end
@@ -346,7 +352,7 @@ module BSMP
       # heard from this sync (owner present, this actor_id absent), so a momentarily
       # lagging/empty owner isn't wrongly cleared. Spriteset_Battle#update_actors drops
       # the now-orphaned sprite on the next frame.
-      $bsmp_battle_proxies.reject! do |p|
+      BSMP::BattleParty.proxies.reject! do |p|
         seen_owners[p.bsmp_owner] and not seen_keys["#{p.bsmp_owner}.#{p.id}"]
       end unless seen_owners.empty?
     end
@@ -360,14 +366,14 @@ module BSMP
       return nil if dot.nil?
       owner    = spec[0...dot].to_i
       actor_id = spec[dot + 1..-1].to_i
-      proxy = $bsmp_battle_proxies.find { |a| a.bsmp_owner == owner and a.id == actor_id }
+      proxy = BSMP::BattleParty.proxies.find { |a| a.bsmp_owner == owner and a.id == actor_id }
       return proxy if proxy
-      return nil if $bsmp_players and $bsmp_players[owner] # other player, proxy pending
+      return nil if BSMP::Runtime.players and BSMP::Runtime.players[owner] # other player, proxy pending
       $game_party.battle_members.find { |a| (not a.is_a?(Game_BSMPProxyActor)) and a.id == actor_id }
     end
 
     def self.clear
-      $bsmp_battle_proxies = []
+      BSMP::BattleParty.proxies = []
     end
 
   end
@@ -378,7 +384,7 @@ module BSMP
     # render-only. We only ever receive OTHERS' actors (the host's relay excludes the
     # sender), so this never builds a proxy of ourselves.
     def self.on_battle_actor(packet)
-      return unless defined?(BSMP::Battle)
+
       return unless BSMP::Battle.host_session? or BSMP::Battle.client_session?
       BSMP::BattleParty.apply_snapshot(packet.from_id, packet.data)
     end
@@ -417,7 +423,7 @@ class Scene_Battle
   alias bsmp_party_battle_start battle_start
   def battle_start
     bsmp_party_battle_start
-    if bsmp_network_running? and (BSMP::Battle.host_session? or BSMP::Battle.client_session?)
+    if BSMP::Runtime.network_running? and (BSMP::Battle.host_session? or BSMP::Battle.client_session?)
       BSMP::BattleParty.broadcast_own(true)
     end
   end
@@ -427,7 +433,7 @@ class Scene_Battle
   # owns state). Runs from both update and update_for_wait (the host spends long stretches
   # in waits — emerge / ATB charge / action resolution — where update doesn't run).
   def bsmp_party_pump
-    return if not bsmp_network_running?
+    return if not BSMP::Runtime.network_running?
     if BSMP::Battle.host_session?
       BSMP::BattleParty.broadcast_own
       BSMP::BattleParty.host_broadcast_party

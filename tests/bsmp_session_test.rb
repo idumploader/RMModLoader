@@ -36,13 +36,13 @@ class BSMPSessionTest < Minitest::Test
     $native, $sent, $incoming, $painted = [], [], [], 0
     $native_callback = nil
     $game_map = $game_party = $game_troop = $game_temp = $game_message = nil
-    $bsmp_client, $bsmp_server, $bsmp_players = BSMP::Client.new, BSMP::Server.new, BSMP::Players.new
+    BSMP::Runtime.client, BSMP::Runtime.server, BSMP::Runtime.players = BSMP::Client.new, BSMP::Server.new, BSMP::Players.new
     S.disconnect(:test_cleanup)
     S.flush_deferred
     BSMP.settings.reset
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     $announce_available, $announcements = true, 0
-    $bsmp_client.define_singleton_method(:update_player_data) do
+    BSMP::Runtime.client.define_singleton_method(:update_player_data) do
       $announcements += 1
       $announce_available
     end
@@ -57,18 +57,18 @@ class BSMPSessionTest < Minitest::Test
   end
 
   def guest(accepted = true)
-    $bsmp_client.join_lobby(77)
-    $bsmp_client.send(:on_lobby_enter, 1, 77, false)
+    BSMP::Runtime.client.join_lobby(77)
+    BSMP::Runtime.client.send(:on_lobby_enter, 1, 77, false)
     receive(P::HANDSHAKE_WELCOME) if accepted
   end
 
   def host
-    $bsmp_server.create_lobby(1, 4)
-    $bsmp_server.send(:on_lobby_created, 1, 800, false)
+    BSMP::Runtime.server.create_lobby(1, 4)
+    BSMP::Runtime.server.send(:on_lobby_created, 1, 800, false)
   end
 
   def receive(type, data = '', sender = 99, from = 99)
-    $bsmp_client.send(:on_packet_read, sender, BasicNetworkPacket.new(type, from, BSMP::Wire.pack(data)))
+    BSMP::Runtime.client.send(:on_packet_read, sender, BasicNetworkPacket.new(type, from, BSMP::Wire.pack(data)))
   end
 
   def sent_types; $sent.map { |args| args[2].type }; end
@@ -129,7 +129,7 @@ class BSMPSessionTest < Minitest::Test
     assert_equal 0, $announcements
     assert_equal [[:leave, 77]], $native.select { |entry| entry[0] == :leave }
     refute S.disconnect
-    refute $bsmp_client.connected?
+    refute BSMP::Runtime.client.connected?
   end
 
   def test_reject_kick_and_host_loss_use_same_cleanup
@@ -140,13 +140,13 @@ class BSMPSessionTest < Minitest::Test
       case reason
       when :rejected then receive(P::HANDSHAKE_REJECT, 'different game')
       when :kicked then receive(P::KICK)
-      else $bsmp_client.send(:on_lobby_chat_update, 77, 2, 99, false)
+      else BSMP::Runtime.client.send(:on_lobby_chat_update, 77, 2, 99, false)
       end
       assert_equal :disconnected, S.state
       assert_equal reason, S.reason
       assert_nil S.role
       assert_equal 0, S.peer_count
-      assert_equal 0, $bsmp_players.size
+      assert_equal 0, BSMP::Runtime.players.size
       assert_empty BSMP::MapAuthority.server_map_mob_cache
       refute S.syncing?
       S.flush_deferred
@@ -154,29 +154,29 @@ class BSMPSessionTest < Minitest::Test
   end
 
   def test_callbacks_for_cancelled_lobbies_cannot_revive_session
-    $bsmp_client.join_lobby(77)
+    BSMP::Runtime.client.join_lobby(77)
     S.disconnect
-    $bsmp_client.send(:on_lobby_enter, 1, 77, false)
+    BSMP::Runtime.client.send(:on_lobby_enter, 1, 77, false)
     assert_equal :disconnected, S.state
-    refute $bsmp_client.connected?
+    refute BSMP::Runtime.client.connected?
     assert_includes $native, [:leave, 77]
-    $bsmp_server.create_lobby(1, 4)
+    BSMP::Runtime.server.create_lobby(1, 4)
     S.disconnect
-    $bsmp_server.send(:on_lobby_created, 1, 800, false)
-    refute $bsmp_server.running?
+    BSMP::Runtime.server.send(:on_lobby_created, 1, 800, false)
+    refute BSMP::Runtime.server.running?
     assert_equal :disconnected, S.state
   end
 
   def test_failure_callbacks_and_old_lobby_departure
-    $bsmp_client.join_lobby(77)
-    $bsmp_client.send(:on_lobby_enter, 2, 77, false)
+    BSMP::Runtime.client.join_lobby(77)
+    BSMP::Runtime.client.send(:on_lobby_enter, 2, 77, false)
     assert_equal :join_failed, S.reason
-    $bsmp_server.create_lobby(1, 4)
-    $bsmp_server.send(:on_lobby_created, 2, 800, false)
+    BSMP::Runtime.server.create_lobby(1, 4)
+    BSMP::Runtime.server.send(:on_lobby_created, 2, 800, false)
     assert_equal :create_failed, S.reason
     guest
-    $bsmp_client.send(:on_lobby_chat_update, 55, 2, 99, false)
-    assert $bsmp_client.connected?
+    BSMP::Runtime.client.send(:on_lobby_chat_update, 55, 2, 99, false)
+    assert BSMP::Runtime.client.connected?
   end
 
   def test_host_lifecycle_claims_map_and_sends_final_messages_before_close
@@ -187,9 +187,9 @@ class BSMPSessionTest < Minitest::Test
     assert_equal :ready, S.state
     assert_equal 1, BSMP::MapAuthority.server_map_owners[80]
     state = []
-    S.on(:leaving) { |reason| state << [$bsmp_server.running?, S.role] }
-    S.on(:disconnected) { |reason| state << [$bsmp_server.running?, S.role] }
-    $bsmp_server.leave_lobby
+    S.on(:leaving) { |reason| state << [BSMP::Runtime.server.running?, S.role] }
+    S.on(:disconnected) { |reason| state << [BSMP::Runtime.server.running?, S.role] }
+    BSMP::Runtime.server.leave_lobby
     assert_equal [[true, :host], [false, nil]], state
     assert_empty BSMP::MapAuthority.server_map_owners
     assert_nil BSMP::MapAuthority.owned_map_id
@@ -218,7 +218,7 @@ class BSMPSessionTest < Minitest::Test
     BSMP.stub(:log, proc { |line| logs << line }) do
       SteamAPI.stub(:leave_lobby, proc { |id| raise 'native close failed' }) { S.disconnect }
     end
-    refute $bsmp_client.connected?
+    refute BSMP::Runtime.client.connected?
     assert_equal :disconnected, S.state
     assert_equal 1, logs.size
   end
@@ -227,16 +227,16 @@ class BSMPSessionTest < Minitest::Test
     host
     S.peer_joined(10, 'A')
     S.peer_joined(20, 'B')
-    $bsmp_players[10].map_id = $bsmp_players[20].map_id = 80
-    $bsmp_server.clients = [BSMP::ServerClient.new(10, 0), BSMP::ServerClient.new(20, 0)]
+    BSMP::Runtime.players[10].map_id = BSMP::Runtime.players[20].map_id = 80
+    BSMP::Runtime.server.clients = [BSMP::ServerClient.new(10, 0), BSMP::ServerClient.new(20, 0)]
     BSMP::MapAuthority.server_map_owners[80] = 10
     BSMP::ReadyGate.host_add('gate', 1)
     BSMP::ReadyGate.host_add('gate', 20)
     run = {:source => 10}
     BSMP::AutorunMirror.instance_variable_set(:@runs, {:run => run})
     S.instance_variable_get(:@listeners)[:peer_left].reverse!
-    $bsmp_server.delete_client($bsmp_server.find_client(10))
-    assert_nil $bsmp_players[10]
+    BSMP::Runtime.server.delete_client(BSMP::Runtime.server.find_client(10))
+    assert_nil BSMP::Runtime.players[10]
     assert_equal 20, BSMP::MapAuthority.server_map_owners[80]
     assert BSMP::ReadyGate.done?('gate')
     assert run[:cancelled]
@@ -316,7 +316,7 @@ class BSMPSessionTest < Minitest::Test
     guest
     frames = []
     S.on(:sync_frame) { frames << S.state }
-    $native_callback = proc { $bsmp_client.send(:on_lobby_chat_update, 77, 2, 99, false) }
+    $native_callback = proc { BSMP::Runtime.client.send(:on_lobby_chat_update, 77, 2, 99, false) }
     BSMP::UI.stub(:update_sync_overlay, nil) { S.sync_world_blocking }
     assert_equal :disconnected, S.state
     assert_equal 1, $painted
@@ -353,12 +353,12 @@ class BSMPSessionTest < Minitest::Test
     host
     BSMP::WorldSnapshot.stub(:ready?, true) do
       BSMP::WorldSnapshot.stub(:dump, 'world') do
-        2.times { $bsmp_server.send(:on_packet_read, 20, BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 0, BSMP::Wire.pack(BSMP::Handshake.hello))) }
+        2.times { BSMP::Runtime.server.send(:on_packet_read, 20, BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 0, BSMP::Wire.pack(BSMP::Handshake.hello))) }
       end
     end
     assert_equal 1, S.peer_count
-    assert_equal 1, $bsmp_players.size
-    assert_equal 1, $bsmp_server.clients.size
+    assert_equal 1, BSMP::Runtime.players.size
+    assert_equal 1, BSMP::Runtime.server.clients.size
     assert_equal 1, sent_types.count(P::WORLD_SNAPSHOT)
     assert_equal 2, sent_types.count(P::HANDSHAKE_WELCOME)
   end
@@ -399,12 +399,12 @@ class BSMPSessionTest < Minitest::Test
     ExecutorEnvironment.make_test_client
     assert_equal :host, S.role
     assert_equal :ready, S.state
-    assert $bsmp_server.running?
-    assert $bsmp_client.connected?
-    assert_equal 1, $bsmp_client.read_channel_id
+    assert BSMP::Runtime.server.running?
+    assert BSMP::Runtime.client.connected?
+    assert_equal 1, BSMP::Runtime.client.read_channel_id
     refute_includes $native, [:leave, 800]
     S.disconnect
-    assert_equal 0, $bsmp_client.read_channel_id
+    assert_equal 0, BSMP::Runtime.client.read_channel_id
     assert_equal [[:leave, 800]], $native.select { |entry| entry[0] == :leave }
   end
 

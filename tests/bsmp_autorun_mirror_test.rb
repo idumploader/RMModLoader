@@ -1,3 +1,11 @@
+module BSMP
+  module Runtime
+    class << self
+      attr_accessor :client, :server, :players, :my_ping, :ping_timer
+    end
+  end
+end
+
 # Standalone regression harness; no RGSS/Steam required.
 require 'minitest/autorun'
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
@@ -61,8 +69,8 @@ class Player
   attr_accessor :transferring
   def transfer?; @transferring; end
 end
-def bsmp_network_running?; $network; end
-def bsmp_send_packet(packet); $sent << packet; end
+module BSMP::Runtime; def self.network_running?; $network; end; end
+module BSMP::Runtime; def self.send_packet(packet); $sent << packet; end; end
 load File.expand_path('../mod_loader/bsmp/world_events.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/autorun_mirror.rb', __dir__)
 

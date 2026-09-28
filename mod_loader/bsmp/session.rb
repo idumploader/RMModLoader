@@ -1,7 +1,7 @@
 # BSMP Session — connection stages, lifecycle events and world synchronization.
 module BSMP
   def self.host?; Session.role == :host && Session.state != :connecting; end
-  def self.guest?; Session.role == :guest && $bsmp_client.connected?; end
+  def self.guest?; Session.role == :guest && BSMP::Runtime.client.connected?; end
 
   # Handshake payloads + validation. The HELLO is a small ';'-delimited string the
   # guest sends right after entering the lobby; the host validates it (mutual
@@ -199,7 +199,7 @@ module BSMP
       def join(lobby_id)
         prepare(:guest)
         @requested_lobby = lobby_id
-        $bsmp_client.open_lobby(lobby_id)
+        BSMP::Runtime.client.open_lobby(lobby_id)
       rescue StandardError
         disconnect(:join_failed)
         raise
@@ -207,7 +207,7 @@ module BSMP
 
       def host(lobby_type, max_players)
         prepare(:host)
-        $bsmp_server.open_lobby(lobby_type, max_players)
+        BSMP::Runtime.server.open_lobby(lobby_type, max_players)
       rescue StandardError
         disconnect(:create_failed)
         raise
@@ -229,7 +229,7 @@ module BSMP
       end
 
       def send_hello
-        $bsmp_client.send_packet(BasicNetworkPacket.new(Protocol::HANDSHAKE_HELLO, 0, Handshake.hello))
+        BSMP::Runtime.client.send_packet(BasicNetworkPacket.new(Protocol::HANDSHAKE_HELLO, 0, Handshake.hello))
       end
 
       def accepted
@@ -242,7 +242,7 @@ module BSMP
 
       def announce
         return unless @accepted
-        @announced = $bsmp_client.update_player_data unless @announced
+        @announced = BSMP::Runtime.client.update_player_data unless @announced
       end
 
       def disconnect(reason = :left, detail = nil)
@@ -251,7 +251,7 @@ module BSMP
         @reason, @detail = reason, detail
         # Subscribers can send final messages while the transport is still open.
         emit(:leaving, reason)
-        [$bsmp_client, $bsmp_server].each do |transport|
+        [BSMP::Runtime.client, BSMP::Runtime.server].each do |transport|
           begin
             transport.close_lobby
           rescue StandardError => error
@@ -272,7 +272,7 @@ module BSMP
       end
 
       def update
-        return unless @role == :guest && $bsmp_client.connected?
+        return unless @role == :guest && BSMP::Runtime.client.connected?
         unless @accepted
           @handshake_frames += 1
           return disconnect(:handshake_timeout) if @handshake_frames >= HANDSHAKE_GIVEUP
@@ -289,12 +289,12 @@ module BSMP
       end
 
       def request_world
-        return unless @role == :guest && $bsmp_client.connected?
+        return unless @role == :guest && BSMP::Runtime.client.connected?
         @world_synced = false
         @awaiting_world = true
         @await_frames = AWAIT_TIMEOUT
         transition(:synchronizing) if @accepted
-        $bsmp_client.send_packet(BasicNetworkPacket.new(Protocol::WORLD_REQUEST, 0, ""))
+        BSMP::Runtime.client.send_packet(BasicNetworkPacket.new(Protocol::WORLD_REQUEST, 0, ""))
       end
 
       def receive_world(data)
@@ -329,7 +329,7 @@ module BSMP
       # Validate a guest's HELLO and either onboard it (WELCOME + world snapshot +
       # normal join) or reject it with a reason. Never relayed to other clients.
       def handle_hello(user_id, packet)
-        server = $bsmp_server
+        server = BSMP::Runtime.server
         if server.banned?(user_id)
           BSMP.debug_log { "Rejecting kicked #{user_id}" }
           server.send_control(user_id, Protocol::HANDSHAKE_REJECT, "kicked")
@@ -360,17 +360,16 @@ module BSMP
         end
       end
 
-
       def send_world(user_id)
         return unless WorldSnapshot.ready?
         blob = WorldSnapshot.dump
-        $bsmp_server.send_control(user_id, Protocol::WORLD_SNAPSHOT, blob)
+        BSMP::Runtime.server.send_control(user_id, Protocol::WORLD_SNAPSHOT, blob)
         BSMP.debug_log { "Sent world snapshot to #{user_id} (#{blob.bytesize} B raw)" }
       end
 
       # DataManager calls this before the newly loaded map can be displayed.
       def sync_world_blocking
-        return unless @role == :guest && $bsmp_client.connected?
+        return unless @role == :guest && BSMP::Runtime.client.connected?
         @pending_world = nil # a snapshot from before this load must not win the race
         request_world
         guard = 0

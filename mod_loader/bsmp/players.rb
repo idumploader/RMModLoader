@@ -4,8 +4,6 @@
 # event handlers and spriteset hooks operate on). See 1200 - BSMP Bootstrap.rb.
 #==============================================================================
 
-
-
 module BSMP
   # --- map / location naming ------------------------------------------------
   # BSMP.* location helpers shared by player announcements, UI and diagnostics.
@@ -23,7 +21,7 @@ module BSMP
 
   # PLAYER_CHANGED_MAP payload: "map_id;location_name".
   def self.current_map_payload
-    "#{$game_map.map_id};#{current_location_name}"
+    Players::MapLocation.encode($game_map.map_id, current_location_name)
   end
 
   # Local fallback name for an arbitrary map id (editor tree name); used when a
@@ -32,7 +30,6 @@ module BSMP
     info = $data_mapinfos ? $data_mapinfos[map_id] : nil
     (info and info.name and not info.name.empty?) ? info.name : "?"
   end
-
 
   class Player_Character < Game_Character
 
@@ -142,6 +139,55 @@ module BSMP
   end
 
   class Players
+    # Presence payloads are shared by initial announcement and live updates.
+    module Character
+      def self.encode(name, index, nickname)
+        [name, index, nickname].join(';')
+      end
+
+      def self.decode(data)
+        fields = data.split(';', -1)
+        return nil unless fields.size == 3 && !fields[1].empty?
+        [fields[0], fields[1].to_i, fields[2]]
+      end
+    end
+
+    module Position
+      def self.encode(x, y); "#{x};#{y}"; end
+      def self.decode(data)
+        fields = data.split(';', -1)
+        return nil unless fields.size == 2 && fields.none? { |v| v.empty? }
+        fields.map { |v| v.to_i }
+      end
+    end
+
+    module MapLocation
+      def self.encode(id, name); "#{id};#{name}"; end
+      def self.decode(data)
+        fields = data.split(';', 2)
+        return nil unless fields.size == 2 && !fields[0].empty?
+        [fields[0].to_i, fields[1]]
+      end
+    end
+
+    # Both transports announce the same four facts; the host additionally sends
+    # PLAYER_JOINED to the newcomer. Build separate packets so callers can retain them.
+    # A title-screen join has no player/actor yet; Session retries the guest announce.
+    def self.announce(from_id, include_join = false)
+      player = $game_player
+      return false unless player && player.actor && $game_map
+      if include_join
+        yield BasicNetworkPacket.new(Protocol::PLAYER_JOINED, from_id, player.actor.name)
+      end
+      [
+        [Protocol::PLAYER_CHANGED_CHARACTER, Character.encode(player.character_name, player.character_index, player.actor.name)],
+        [Protocol::PLAYER_CHANGED_POS, Position.encode(player.x, player.y)],
+        [Protocol::PLAYER_CHANGED_MAP, BSMP.current_map_payload],
+        [Protocol::PLAYER_CHANGED_SPEED, player.move_speed.to_s]
+      ].each { |type, data| yield BasicNetworkPacket.new(type, from_id, data) }
+      true
+    end
+
 
     attr_accessor :bsmp_players
 
@@ -252,7 +298,7 @@ module BSMP
     # when we follow it over. With either side still map-less (title/load, map_id 0)
     # we apply, so a joiner's initial position isn't dropped.
     def self.peer_elsewhere?(from_id)
-      pl = $bsmp_players[from_id]
+      pl = BSMP::Runtime.players[from_id]
       return false if pl.nil? or $game_map.nil? or $game_map.map_id == 0 or pl.map_id == 0
       pl.map_id != $game_map.map_id
     end
@@ -261,7 +307,7 @@ module BSMP
       return if not SceneManager.scene_is?(Scene_Map) # needs a loaded map (round_x_with_direction)
       return if peer_elsewhere?(packet.from_id)
       dir = packet.data.to_i
-      $bsmp_players.move_player_straight(packet.from_id, dir)
+      BSMP::Runtime.players.move_player_straight(packet.from_id, dir)
     end
 
     def self.on_player_changed_pos(packet)
@@ -269,26 +315,29 @@ module BSMP
       # case), so a joiner's initial position isn't dropped off-map. But skip a peer
       # on a DIFFERENT map — moveto would wrap its coords to our width and misplace it.
       return if peer_elsewhere?(packet.from_id)
-      pos = packet.data.split(';')
-      $bsmp_players.player_moveto(packet.from_id, pos[0].to_i, pos[1].to_i)
+      pos = Position.decode(packet.data)
+      return unless pos
+      BSMP::Runtime.players.player_moveto(packet.from_id, *pos)
     end
 
     def self.on_player_changed_speed(packet)
       speed = packet.data.to_i
 
       # p "Player #{packet.from_id} changed move speed to #{speed}"
-      $bsmp_players.set_player_speed(packet.from_id, speed)
+      BSMP::Runtime.players.set_player_speed(packet.from_id, speed)
     end
 
     def self.on_player_changed_character(packet)
       # No scene guard: this is plain data (graphic/nick); the sprite picks it up
       # when it exists. Dropping it off-map loses a joiner's graphic until it changes.
-      character_name, character_index, nickname = packet.data.force_encoding("UTF-8").split(';')
+      fields = Character.decode(packet.data)
+      return unless fields
+      character_name, character_index, nickname = fields
 
       # Debug-only: this can arrive in bursts (e.g. a flurry of Game_Player#refresh on a
       # battle/map transition), and console writes are slow enough to visibly stutter.
       BSMP.debug_log { "Player #{packet.from_id} changed sprite to #{character_name}/#{character_index}, nick to #{nickname}" }
-      $bsmp_players.set_player_character(packet.from_id, character_name, character_index.to_i, nickname)
+      BSMP::Runtime.players.set_player_character(packet.from_id, character_name, character_index.to_i, nickname)
     end
 
     def self.on_player_changed_map(packet)
@@ -297,12 +346,13 @@ module BSMP
       # it, and the peer stayed invisible (map_id 0) until they next changed maps. The
       # sprite add is handled by the spriteset reconcile once we're on the map; the
       # sprite update inside set_player_map is itself scene-guarded.
-      map_s, loc = packet.data.force_encoding("UTF-8").split(';', 2)
-      map = map_s.to_i
+      fields = MapLocation.decode(packet.data)
+      return unless fields
+      map, loc = fields
 
       BSMP.debug_log { "Player #{packet.from_id} moved to map #{map} (#{loc})" }
-      $bsmp_players.set_player_map(packet.from_id, map)
-      $bsmp_players.set_player_location(packet.from_id, loc.to_s)
+      BSMP::Runtime.players.set_player_map(packet.from_id, map)
+      BSMP::Runtime.players.set_player_location(packet.from_id, loc.to_s)
       # A peer just arrived on OUR map — re-announce our position so it places us at
       # once, even while we stand still (else we're invisible / offset to it until our
       # next move sends a fresh anchor).
@@ -314,11 +364,11 @@ module BSMP
       return if peer_elsewhere?(packet.from_id)
       horz, vert = packet.data.split(';')
 
-      $bsmp_players.move_player_diagonal(packet.from_id, horz.to_i, vert.to_i)
+      BSMP::Runtime.players.move_player_diagonal(packet.from_id, horz.to_i, vert.to_i)
     end
 
     def self.on_player_ping(packet)
-      $bsmp_players.set_player_ping(packet.from_id, packet.data.to_i)
+      BSMP::Runtime.players.set_player_ping(packet.from_id, packet.data.to_i)
     end
 
     Events.register(Protocol::PLAYER_JOINED, method(:on_player_joined))
@@ -345,7 +395,7 @@ class Spriteset_Map
   def create_characters
     bsmp_orig_create_characters
     @bsmp_players = {}
-    $bsmp_players.bsmp_players.each_value do |player|
+    BSMP::Runtime.players.bsmp_players.each_value do |player|
       next if player.map_id != $game_map.map_id
       add_player(player)
     end
@@ -362,13 +412,13 @@ class Spriteset_Map
   # appeared after a map change (create_characters). Reconciling every frame fixes
   # that; add_player and the dispose below are idempotent/cheap.
   def bsmp_reconcile_players
-    $bsmp_players.bsmp_players.each_value do |character|
+    BSMP::Runtime.players.bsmp_players.each_value do |character|
       next if character.map_id != $game_map.map_id
       add_player(character)
       character.update
     end
     @bsmp_players.keys.each do |player_id|
-      player = $bsmp_players[player_id]
+      player = BSMP::Runtime.players[player_id]
       next if player and player.map_id == $game_map.map_id
       sprite = @bsmp_players.delete(player_id)
       next if sprite.nil?
@@ -452,7 +502,7 @@ class Sprite_Character
     update_nickname if nickname_changed?
     # Only show the floating nickname while in a co-op session — hide it in single-player
     # (the local player still carries a nickname, so the sprite would otherwise show solo).
-    @nickname_sprite.visible = bsmp_network_running? if @nickname_sprite
+    @nickname_sprite.visible = BSMP::Runtime.network_running? if @nickname_sprite
   end
 
   def update_nickname
@@ -504,7 +554,7 @@ class Game_Player
     # Just arrived on a new map: announce our (now settled) position so peers already
     # here see us at once, even if we never take a step. Game_Map#setup runs BEFORE
     # the transfer's moveto, so its coords are stale — do it here, post-transfer.
-    if bsmp_network_running? and $game_map and @bsmp_last_map != $game_map.map_id
+    if BSMP::Runtime.network_running? and $game_map and @bsmp_last_map != $game_map.map_id
       @bsmp_last_map = $game_map.map_id
       send_pos_packet
     end
@@ -520,43 +570,43 @@ class Game_Player
   end
 
   def bsmp_send_character
-    return if not bsmp_network_running?
+    return if not BSMP::Runtime.network_running?
     # Game_Player#refresh fires in bursts (party/leader changes, transfers, battle entry),
     # almost always with the SAME graphic/nick — broadcasting each one floods peers (and
     # their console logging) and visibly stutters on a battle transition. Send only when
     # it actually changed.
-    sig = "#{@character_name};#{@character_index};#{self.actor ? self.actor.name : ''}"
+    sig = BSMP::Players::Character.encode(@character_name, @character_index, self.actor ? self.actor.name : '')
     return if sig == @bsmp_last_char_sig
     @bsmp_last_char_sig = sig
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_CHARACTER, 0, sig))
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_CHARACTER, 0, sig))
   end
 
   def move_straight(d, turn_ok = true)
     bsmp_orig_move_straight(d, turn_ok) if not $disable_player_move
 
-    return if not bsmp_network_running?
+    return if not BSMP::Runtime.network_running?
     packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_MOVED, 0, d.to_s)
-    bsmp_send_packet(packet)
+    BSMP::Runtime.send_packet(packet)
   end
 
   def move_diagonal(horz, vert)
     bsmp_orig_move_diagonal(horz, vert)
 
-    return if not bsmp_network_running?
+    return if not BSMP::Runtime.network_running?
     packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_MOVED_DIAG, 0, "#{horz};#{vert}")
-    bsmp_send_packet(packet)
+    BSMP::Runtime.send_packet(packet)
   end
 
   def send_pos_packet
-    return if not bsmp_network_running?
-    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_POS, 0, "#{self.x};#{self.y}")
-    bsmp_send_packet(packet)
+    return if not BSMP::Runtime.network_running?
+    packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_POS, 0, BSMP::Players::Position.encode(self.x, self.y))
+    BSMP::Runtime.send_packet(packet)
   end
 
   def send_speed_packet
-    return if not bsmp_network_running?
+    return if not BSMP::Runtime.network_running?
     packet = BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_SPEED, 0, self.real_move_speed.to_s)
-    bsmp_send_packet(packet)
+    BSMP::Runtime.send_packet(packet)
   end
 
   def bsmp_enable_nickname
@@ -587,13 +637,12 @@ class Game_Map
     # (one level up), not here. Some BS2 mods redefine Game_Map#setup without
     # preserving aliases, which would blow this hook away; the polling fallback is
     # independent and idempotent on the same map_id, so it covers every case.
-    return if not bsmp_network_running?
-    bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_MAP, 0, BSMP.current_map_payload))
+    return if not BSMP::Runtime.network_running?
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_CHANGED_MAP, 0, BSMP.current_map_payload))
   end
 
 end
 
-
-BSMP::Session.on(:peer_joined) { |id, nickname| $bsmp_players.add(id, nickname) }
-BSMP::Session.on(:peer_left) { |id| $bsmp_players.delete(id) }
-BSMP::Session.on(:disconnected) { |reason| $bsmp_players.clear }
+BSMP::Session.on(:peer_joined) { |id, nickname| BSMP::Runtime.players.add(id, nickname) }
+BSMP::Session.on(:peer_left) { |id| BSMP::Runtime.players.delete(id) }
+BSMP::Session.on(:disconnected) { |reason| BSMP::Runtime.players.clear }

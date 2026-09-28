@@ -1,6 +1,5 @@
 # BSMP Wire — UTF-8 packet reads and binary framing/compression.
 
-
 # from the C++ byte buffer on every call, and #data= doesn't preserve a string's encoding
 # tag. So tagging a packet's data UTF-8 anywhere never sticks — the next getter hands back
 # ASCII-8BIT again, and a multibyte name/face later blows up (Encoding::UndefinedConversion

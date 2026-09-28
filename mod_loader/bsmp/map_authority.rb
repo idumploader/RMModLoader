@@ -1,7 +1,5 @@
 # BSMP MapAuthority — map ownership registrar and mob handoff cache.
 
-
-
 module BSMP
   module MapAuthority
     # --- map ownership (per-map authority) ------------------------------------
@@ -46,7 +44,7 @@ module BSMP
       if BSMP.host?
         @map_owner_here = host_claim_map(map_id)
       elsif BSMP.guest?
-        bsmp_send_packet(BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REQUEST, 0, map_id.to_s))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REQUEST, 0, map_id.to_s))
       else
         @map_owner_here = true  # single-player / offline: always owner
       end
@@ -55,9 +53,9 @@ module BSMP
     def self.release_owned_map
       return if @owned_map_id.nil?
       if BSMP.host?
-        handle_ownership_release($bsmp_server.server_user_id, @owned_map_id)
+        handle_ownership_release(BSMP::Runtime.server.server_user_id, @owned_map_id)
       elsif BSMP.guest?
-        bsmp_send_packet(BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_RELEASE, 0, @owned_map_id.to_s))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_RELEASE, 0, @owned_map_id.to_s))
       end
       @map_owner_here = false
     end
@@ -152,8 +150,8 @@ module BSMP
 
     # Host's local claim shortcut (used by on_map_setup on the host).
     def self.host_claim_map(map_id)
-      return false unless registrar? and $bsmp_server
-      claim_map(map_id, $bsmp_server.server_user_id)
+      return false unless registrar? and BSMP::Runtime.server
+      claim_map(map_id, BSMP::Runtime.server.server_user_id)
     end
 
     # Free a map (owner left or disconnected) and reassign to any other peer still on
@@ -166,10 +164,10 @@ module BSMP
       return if @server_map_owners.key?(map_id)
       candidates = []
       # The lobby host is a candidate when it's standing on this map (it's not tracked
-      # in $bsmp_players — that holds REMOTE peers — so we add it explicitly).
-      candidates << $bsmp_server.server_user_id if $game_map and $game_map.map_id == map_id
-      if $bsmp_players
-        $bsmp_players.bsmp_players.each do |uid, pl|
+      # in BSMP::Runtime.players — that holds REMOTE peers — so we add it explicitly).
+      candidates << BSMP::Runtime.server.server_user_id if $game_map and $game_map.map_id == map_id
+      if BSMP::Runtime.players
+        BSMP::Runtime.players.bsmp_players.each do |uid, pl|
           candidates << uid if pl.map_id == map_id && uid != departed_id
         end
       end
@@ -183,18 +181,18 @@ module BSMP
     # "map_id;1|0[;id,x,y,dir,op,speed,trans,forming;...]". The snapshot segment is
     # appended only on a grant and only if the host has cached state for this map.
     def self.send_ownership_reply(target_user_id, map_id, granted)
-      return unless registrar? and $bsmp_server
+      return unless registrar? and BSMP::Runtime.server
       snap = granted ? (@server_map_mob_cache[map_id] || {}) : {}
       snap_str = snap.map { |id, s| Mobs::Snapshot.encode_entry(id, s[:x], s[:y], s[:dir], s[:op], s[:speed], s[:trans], s[:forming] ? 1 : 0) }.join(';')
       data = "#{map_id};#{granted ? 1 : 0}"
       data << ";#{snap_str}" unless snap_str.empty?
-      packet = BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REPLY, $bsmp_server.server_user_id, data)
-      if target_user_id == $bsmp_server.server_user_id
+      packet = BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REPLY, BSMP::Runtime.server.server_user_id, data)
+      if target_user_id == BSMP::Runtime.server.server_user_id
         # We're granting to ourselves (the host); deliver locally, no network hop.
         on_map_ownership_reply(packet)
       else
-        client = $bsmp_server.find_client(target_user_id)
-        $bsmp_server.send_packet_to(client, packet) if client
+        client = BSMP::Runtime.server.find_client(target_user_id)
+        BSMP::Runtime.server.send_packet_to(client, packet) if client
       end
     end
 
@@ -213,7 +211,6 @@ module BSMP
         Mobs.apply_snapshot_entry(ev, f)
       end
     end
-
 
     # Host-side routing hooks: Net supplies a decoded packet after its ban check.
     # Ownership control is point-to-point and must never enter the relay path.

@@ -8,8 +8,6 @@
 # ModMenu (script 10) is a required dependency, loaded before BSMP Bootstrap.
 #==============================================================================
 
-
-
 module BSMP
   module MenuBinding
     M   = ModLoader::ModMenu
@@ -36,8 +34,8 @@ module BSMP
     # first, like the make_server console command). create_lobby is async — the
     # status plate flips to HOST once Steam confirms the lobby.
     def self.host!
-      return unless $bsmp_server
-      $bsmp_server.create_lobby(BSMP.settings.lobby_type, BSMP.settings.max_players)
+      return unless BSMP::Runtime.server
+      BSMP::Runtime.server.create_lobby(BSMP.settings.lobby_type, BSMP.settings.max_players)
     end
 
     # Leave the session: a host stops its server (the only way out for the host),
@@ -54,8 +52,8 @@ module BSMP
         menu.action("Leave session", :close_after => true) { leave! }
         # The roster builder is loaded by Bootstrap before the menu is opened.
         menu.submenu("Players",
-                  :enabled => proc { bsmp_network_running? },
-                  :valid => proc { bsmp_network_running? },
+                  :enabled => proc { BSMP::Runtime.network_running? },
+                  :valid => proc { BSMP::Runtime.network_running? },
                   :refresh => proc { BSMP::PlayersMenu.roster_key },
                   :back => "bsmp.menu_close") do |players|
           BSMP::PlayersMenu.build(players)
@@ -129,7 +127,7 @@ module BSMP
                  :min => 0, :max => 100, :step => 5,
                  :gauge => [14, 6], :format => proc { |v| "#{v}%" }))
         menu.action("Show co-op status") do
-          if BSMP.respond_to?(:host?) and ($bsmp_server or $bsmp_client)
+          if (BSMP::Runtime.server or BSMP::Runtime.client)
             role = BSMP.host? ? "Host" : "Client"
             msgbox("BSMP #{role}\nPlayers online: #{BSMP.battle_player_count}")
           else
@@ -142,4 +140,3 @@ module BSMP
 
   MenuBinding.install
 end
-

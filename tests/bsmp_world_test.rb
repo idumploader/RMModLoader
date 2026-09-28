@@ -17,8 +17,8 @@ class BSMPWorldTest < Minitest::Test
     W.instance_variable_set(:@extras, EXTRAS.dup)
     W.instance_variable_set(:@after_apply, AFTER_APPLY.dup)
     BSMP::BonfireRespawn.reset_session
-    $bsmp_applying_fact = false
-    $bsmp_players = BSMP::Players.new
+    BSMP::WorldSync.applying_fact = false
+    BSMP::Runtime.players = BSMP::Players.new
     A.server_map_owners.clear
     A.server_map_mob_cache.clear
     A.map_owner_here, A.owned_map_id = false, nil
@@ -38,7 +38,7 @@ class BSMPWorldTest < Minitest::Test
       assert_equal mode, P.sync_mode
       assert $game_map.need_refresh
       assert $game_variables.writes.all? { |write| write[2] }
-      assert_equal false, $bsmp_applying_fact
+      assert_equal false, BSMP::WorldSync.applying_fact
     end
   end
 
@@ -69,7 +69,7 @@ class BSMPWorldTest < Minitest::Test
     $game_variables[1], $game_variables[2], $game_variables[3] = 1, 2, 99
     $game_variables.writes.clear
     BSMP.stub(:guest?, true) do
-      $bsmp_client.stub(:server_user_id, 77) do
+      BSMP::Runtime.client.stub(:server_user_id, 77) do
         assert W.load(golden(:whitelist))
         assert_equal [12, 13, 80], [1, 2, 3].map { |id| $game_variables[id] }
         assert_equal [[80, 10, 11, 6]], $game_player.transfers
@@ -86,12 +86,12 @@ class BSMPWorldTest < Minitest::Test
 
   def test_extra_callbacks_unknown_keys_and_missing_legacy_section
     trace = []
-    W.register_extra(:known, proc { "\x00\xff".b }, proc { |bytes| trace << [bytes, $bsmp_applying_fact] })
+    W.register_extra(:known, proc { "\x00\xff".b }, proc { |bytes| trace << [bytes, BSMP::WorldSync.applying_fact] })
     W.register_extra(:unknown, proc { 'future' }, proc { raise 'must be skipped' })
     blob = W.dump
     W.instance_variable_get(:@extras).delete(:unknown)
     W.after_apply { raise 'ignored callback failure' }
-    W.after_apply { trace << $bsmp_applying_fact }
+    W.after_apply { trace << BSMP::WorldSync.applying_fact }
     assert W.load(blob)
     assert_equal [["\x00\xff".b, true], false], trace
     W.instance_variable_set(:@extras, {})
@@ -105,7 +105,7 @@ class BSMPWorldTest < Minitest::Test
     W.stub(:load_variables, proc { |*| raise 'load failure' }) do
       assert_raises(RuntimeError) { W.load(golden(:whitelist)) }
     end
-    assert_equal false, $bsmp_applying_fact
+    assert_equal false, BSMP::WorldSync.applying_fact
     assert_equal false, fired
   end
 
@@ -118,12 +118,12 @@ class BSMPWorldTest < Minitest::Test
   def test_ownership_release_reassigns_lowest_peer_with_cached_mobs
     $game_map.map_id = 99
     peer = Struct.new(:map_id)
-    $bsmp_players = Struct.new(:bsmp_players).new({30 => peer.new(80), 20 => peer.new(80)})
+    BSMP::Runtime.players = Struct.new(:bsmp_players).new({30 => peer.new(80), 20 => peer.new(80)})
     delivered = []
     BSMP.stub(:host?, true) do
-      $bsmp_server.stub(:server_user_id, 1) do
-        $bsmp_server.stub(:find_client, proc { |id| id }) do
-          $bsmp_server.stub(:send_packet_to, proc { |id, packet| delivered << [id, packet.type, packet.data] }) do
+      BSMP::Runtime.server.stub(:server_user_id, 1) do
+        BSMP::Runtime.server.stub(:find_client, proc { |id| id }) do
+          BSMP::Runtime.server.stub(:send_packet_to, proc { |id, packet| delivered << [id, packet.type, packet.data] }) do
             assert A.claim_map(80, 10)
             refute A.claim_map(80, 20)
             assert A.claim_map(80, 10)
@@ -141,11 +141,11 @@ class BSMPWorldTest < Minitest::Test
 
   def test_autorun_relay_requires_registered_owner_but_other_packets_keep_policy
     A.server_map_owners[80] = 42
-    $bsmp_server.stub(:find_client, proc { |id| id == 42 }) do
-      assert A.relay_allowed?(BasicNetworkPacket.new(57, 42, '80;7;0;run'), $bsmp_server)
-      refute A.relay_allowed?(BasicNetworkPacket.new(58, 99, '80;run;1;0'), $bsmp_server)
-      refute A.relay_allowed?(BasicNetworkPacket.new(57, 42, '81;7;0;run'), $bsmp_server)
-      assert A.relay_allowed?(BasicNetworkPacket.new(21, 99, '80;7,1,2,6'), $bsmp_server)
+    BSMP::Runtime.server.stub(:find_client, proc { |id| id == 42 }) do
+      assert A.relay_allowed?(BasicNetworkPacket.new(57, 42, '80;7;0;run'), BSMP::Runtime.server)
+      refute A.relay_allowed?(BasicNetworkPacket.new(58, 99, '80;run;1;0'), BSMP::Runtime.server)
+      refute A.relay_allowed?(BasicNetworkPacket.new(57, 42, '81;7;0;run'), BSMP::Runtime.server)
+      assert A.relay_allowed?(BasicNetworkPacket.new(21, 99, '80;7,1,2,6'), BSMP::Runtime.server)
     end
   end
 
@@ -153,11 +153,11 @@ class BSMPWorldTest < Minitest::Test
     trace = []
     BSMP.stub(:host?, true) do
       A.stub(:handle_ownership_request, proc { |id, map| trace << [:claim, id, map] }) do
-        $bsmp_server.stub(:send_packet_to_all, proc { |packet| trace << [:relay, packet.type, A.server_map_mob_cache.key?(80)] }) do
-          $bsmp_server.send(:on_packet_read, 42, BasicNetworkPacket.new(40, 0, BSMP::Wire.pack('80')))
+        BSMP::Runtime.server.stub(:send_packet_to_all, proc { |packet| trace << [:relay, packet.type, A.server_map_mob_cache.key?(80)] }) do
+          BSMP::Runtime.server.send(:on_packet_read, 42, BasicNetworkPacket.new(40, 0, BSMP::Wire.pack('80')))
           assert_equal [[:claim, 42, 80]], trace
           BSMP::Events.stub(:on_packet, proc { |packet| trace << [:dispatch, packet.type] }) do
-            $bsmp_server.send(:on_packet_read, 42, BasicNetworkPacket.new(21, 0, BSMP::Wire.pack('80;7,1,2,6,128,4,0,1')))
+            BSMP::Runtime.server.send(:on_packet_read, 42, BasicNetworkPacket.new(21, 0, BSMP::Wire.pack('80;7,1,2,6,128,4,0,1')))
           end
           assert_equal [[:claim, 42, 80], [:relay, 21, true], [:dispatch, 21]], trace
         end

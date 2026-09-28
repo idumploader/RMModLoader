@@ -1,3 +1,11 @@
+module BSMP
+  module Runtime
+    class << self
+      attr_accessor :client, :server, :players, :my_ping, :ping_timer
+    end
+  end
+end
+
 # Explicit engine surface for loading the whole BSMP script set in host Ruby.
 # Rendering and battle simulation are not exercised by this fixture.
 require 'zlib'
@@ -14,6 +22,20 @@ class SteamCCallback
 end
 BasicNetworkPacket = Struct.new(:type, :from_id, :data)
 module ModLoader
+  module I18n
+    def self.define(key, value); (@strings ||= {})[key] = value; end
+    def self.[](key); (@strings || {})[key] || key; end
+  end
+  class TestSection < Hash
+    def commit; self; end
+    def reload; self; end
+  end
+  class TestStore
+    def section(key, defaults); TestSection[defaults]; end
+  end
+  def self.nvram; @nvram ||= TestStore.new; end
+  def self.input_trigger?(*); false; end
+  def self.input_press?(*); false; end
   # Menu registration surface; real navigation is covered by bsmp_players_menu_test.
   module ModMenu
     class Builder
@@ -82,7 +104,7 @@ class Game_Interpreter
   def run; end
   def setup_choices(*); end
   [101, 121, 125, 126, 127, 128, 201, 301, 337, 402].each do |id|
-    define_method("command_#{id}") { ($gains ||= []) << [id, @params, $bsmp_applying_loot] }
+    define_method("command_#{id}") { ($gains ||= []) << [id, @params, BSMP::Loot.applying_loot] }
   end
 end
 class Game_Battler; end
@@ -93,7 +115,7 @@ end
 class Game_Party
   def all_members; []; end
   def battle_members; []; end
-  def add_spirit(id); ($spirits ||= []) << [id, $bsmp_applying_fact]; end
+  def add_spirit(id); ($spirits ||= []) << [id, BSMP::WorldSync.applying_fact]; end
 end
 class Game_Message
   def clear; end

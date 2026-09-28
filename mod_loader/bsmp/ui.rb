@@ -1,10 +1,8 @@
 #==============================================================================
-# BSMP UI — part 4/5: on-screen widgets. Window (top-right backdrop base),
+# BSMP UI — on-screen widgets. Window (top-right backdrop base),
 # Timed_Window (auto-fading) and Progress_Window (caption + progress bar, used
 # by the save-transfer UI). See 1200 - BSMP Bootstrap.rb.
 #==============================================================================
-
-
 
 module BSMP
 
@@ -13,7 +11,6 @@ module BSMP
   # ignores it; reset when networking stops (dispose_bsmp_windows).
   def self.roster_shown?;        @roster_shown ||= false; end
   def self.roster_shown=(value); @roster_shown = value;   end
-
 
   class Window < Window_Base
     Z          = 188
@@ -161,7 +158,7 @@ module BSMP
     # This game runs a larger-than-default font, so the engine's line_height (24)
     # is too short and clips. Size the single row to the actual font instead.
     def row_height
-      size = Font.respond_to?(:default_size) ? Font.default_size : 24
+      size = Font.default_size
       [line_height, size + 8].max
     end
 
@@ -172,11 +169,11 @@ module BSMP
     end
 
     def host?
-      $bsmp_server and $bsmp_server.running?
+      BSMP::Runtime.server and BSMP::Runtime.server.running?
     end
 
     def online_count
-      ($bsmp_players ? $bsmp_players.bsmp_players.size : 0) + 1
+      (BSMP::Runtime.players ? BSMP::Runtime.players.bsmp_players.size : 0) + 1
     end
 
     def signature
@@ -227,7 +224,7 @@ module BSMP
     end
 
     def row_height
-      size = Font.respond_to?(:default_size) ? Font.default_size : 24
+      size = Font.default_size
       [line_height, size + 8].max
     end
 
@@ -244,7 +241,7 @@ module BSMP
 
     # Ping-to-host: the host is the anchor (none); a guest reports its own.
     def self_ping
-      host? ? -1 : ($bsmp_my_ping || -1)
+      host? ? -1 : (BSMP::Runtime.my_ping || -1)
     end
 
     def ping_text(ms)
@@ -252,11 +249,11 @@ module BSMP
     end
 
     def remotes
-      $bsmp_players ? $bsmp_players.bsmp_players.values : []
+      BSMP::Runtime.players ? BSMP::Runtime.players.bsmp_players.values : []
     end
 
     def host?
-      $bsmp_server and $bsmp_server.running?
+      BSMP::Runtime.server and BSMP::Runtime.server.running?
     end
 
     def self_name
@@ -282,7 +279,7 @@ module BSMP
 
     # On a client, the remote whose id is the lobby owner is the host.
     def host_remote?(pl)
-      $bsmp_client && $bsmp_client.connected? && pl.player_id == $bsmp_client.server_user_id
+      BSMP::Runtime.client && BSMP::Runtime.client.connected? && pl.player_id == BSMP::Runtime.client.server_user_id
     end
 
     def signature
@@ -360,7 +357,7 @@ module BSMP
     end
 
     def row_height
-      size = Font.respond_to?(:default_size) ? Font.default_size : 24
+      size = Font.default_size
       [line_height, size + 8].max
     end
 

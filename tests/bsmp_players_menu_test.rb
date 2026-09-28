@@ -1,3 +1,11 @@
+module BSMP
+  module Runtime
+    class << self
+      attr_accessor :client, :server, :players, :my_ping, :ping_timer
+    end
+  end
+end
+
 require_relative 'support/modmenu_rgss'
 
 module BSMP
@@ -8,7 +16,7 @@ module BSMP
     def current_location_name; 'Here'; end
   end
 end
-def bsmp_network_running?; BSMP.running; end
+module BSMP::Runtime; def self.network_running?; BSMP.running; end; end
 
 # Exercise the real BSMP translation helper with an in-memory language store.
 module ModLoader::I18n
@@ -49,12 +57,12 @@ class BSMPPlayersMenuTest < Minitest::Test
     def $game_player.reserve_transfer(*args); @transfer = args; end
     def $game_player.transfer; @transfer; end
     $game_map = OpenStruct.new(:map_id => 1)
-    $bsmp_client = nil
-    $bsmp_server = OpenStruct.new(:server_user_id => 1)
-    def $bsmp_server.kick_player(id); (@kicks ||= []) << id; end
-    def $bsmp_server.kicks; @kicks || []; end
+    BSMP::Runtime.client = nil
+    BSMP::Runtime.server = OpenStruct.new(:server_user_id => 1)
+    def (BSMP::Runtime.server).kick_player(id); (@kicks ||= []) << id; end
+    def (BSMP::Runtime.server).kicks; @kicks || []; end
     @peer = OpenStruct.new(:nickname => 'Peer', :location_name => 'Forest', :map_id => 2, :x => 4, :y => 5)
-    $bsmp_players = OpenStruct.new(:bsmp_players => { 2 => @peer })
+    BSMP::Runtime.players = OpenStruct.new(:bsmp_players => { 2 => @peer })
     source = File.read(File.expand_path('../mod_loader/bsmp/mod_menu.rb', __dir__))
     registration = source.split('# The roster builder', 2).last.split('#--- Lobby', 2).first
     registration = registration[registration.index('menu.submenu')..-1]
@@ -182,12 +190,12 @@ class BSMPPlayersMenuTest < Minitest::Test
     assert_equal 2, roster.current_ext.identifier
     tick(K::RETURN)
     action = roster.child_window
-    $bsmp_players.bsmp_players.clear
+    BSMP::Runtime.players.bsmp_players.clear
     tick
     assert action.disposed?
     15.times { tick }
     assert_equal 'bsmp.menu_close', roster.current_ext.identifier
-    assert_empty $bsmp_server.kicks
+    assert_empty BSMP::Runtime.server.kicks
   end
   def test_teleport_resolves_latest_coordinates_and_closes_root
     roster = open_roster
@@ -213,9 +221,9 @@ class BSMPPlayersMenuTest < Minitest::Test
     select_item(action, :kick)
     BSMP.host = false
     action.process_ok
-    assert_empty $bsmp_server.kicks
+    assert_empty BSMP::Runtime.server.kicks
     BSMP.host = true
-    $bsmp_players.bsmp_players.clear
+    BSMP::Runtime.players.bsmp_players.clear
     refute BSMP::PlayersMenu.teleport_to(2)
     refute BSMP::PlayersMenu.kick(2)
     refute BSMP::PlayersMenu.teleport_to(1)
@@ -230,7 +238,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     refute BSMP::PlayersMenu.teleport_ok?(2)
     select_item(action, :kick)
     tick(K::RETURN)
-    assert_equal [2], $bsmp_server.kicks
+    assert_equal [2], BSMP::Runtime.server.kicks
     assert action.disposed?
     assert_same roster, root.child_window
     assert roster.active
@@ -263,7 +271,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     refute Input.press?(:C)
   end
   def test_peer_builders_keep_distinct_ids_and_names_are_not_translation_keys
-    $bsmp_players.bsmp_players[3] = OpenStruct.new(
+    BSMP::Runtime.players.bsmp_players[3] = OpenStruct.new(
       :nickname => 'Other peer', :location_name => 'Town', :map_id => 7, :x => 8, :y => 9)
     roster = open_roster
     assert_equal 2, roster.current_ext.identifier

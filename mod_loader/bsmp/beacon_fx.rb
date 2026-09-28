@@ -10,10 +10,10 @@
 # hence its own file, isolated from the generic sync layer.
 #
 # Trigger: switch 20 ("时间重叠开启") is in SHARED_SWITCH_IDS, so a toggle on one peer is
-# applied on the others through on_switch_changed -> apply_fact (sets $bsmp_applying_fact).
-# We alias Game_Switches#[]= (after 1209's broadcast alias): when switch 20 is applied
+# applied on the others through on_switch_changed -> apply_fact (sets BSMP::WorldSync.applying_fact).
+# We alias Game_Switches#[]= (after WorldSync's broadcast alias): when switch 20 is applied
 # FROM THE NETWORK and the value actually flips, we play the matching FX. A LOCAL toggle
-# (the peer that used the device, running CE55) has $bsmp_applying_fact = false there — it
+# (the peer that used the device, running CE55) has BSMP::WorldSync.applying_fact = false there — it
 # already saw CE55's own FX — so it never double-plays.
 #
 # Two paths (per the "interpreter busy" question):
@@ -32,10 +32,8 @@
 # it flips (or one that joins with switch 20 already on) won't get the persistent fog/tone
 # until a fresh toggle — that's the separate "apply persistent map state on entry" problem.
 #
-# Loads after 1209 WorldSync (broadcast alias / $bsmp_applying_fact).
+# Loads after world_sync.rb (broadcast alias / BSMP::WorldSync.applying_fact).
 #==============================================================================
-
-
 
 module BSMP
   module BeaconFX
@@ -46,7 +44,7 @@ module BSMP
       # Switch 20 was just applied from the network (a remote peer toggled the device).
       # Mirror the animation. on = the new switch value (true = activating).
       def on_remote_toggle(on)
-        return unless bsmp_network_running?
+        return unless BSMP::Runtime.network_running?
         return unless SceneManager.scene.is_a?(Scene_Map)
         # The time-overlap device can be used on ANY map and its tone/fog applies to
         # wherever the player stands, so mirror on whatever map the receiver is on.
@@ -65,7 +63,7 @@ module BSMP
       # gated on switch 20, which is SUPPRESSED on a non-owner; and on join the snapshot sets
       # switch 20 before we're on Scene_Map, so on_remote_toggle never fired. Idempotent.
       def apply_persistent
-        return unless bsmp_network_running?
+        return unless BSMP::Runtime.network_running?
         return unless SceneManager.scene.is_a?(Scene_Map)
         return if $game_map.nil?
         if $game_switches[SWITCH]
@@ -162,14 +160,14 @@ end
 #==============================================================================
 # ■ Game_Switches — play the beacon FX when switch 20 arrives from the network
 #==============================================================================
-# Wraps 1209's broadcast alias. A local toggle has $bsmp_applying_fact = false here (and
+# Wraps WorldSync's broadcast alias. A local toggle has BSMP::WorldSync.applying_fact = false here (and
 # already played CE55's FX), so it's skipped; only a network-applied flip mirrors the anim.
 class Game_Switches
   alias bsmp_beaconfx_set []=
   def []=(switch_id, value)
     old = self[switch_id]
     bsmp_beaconfx_set(switch_id, value)
-    if switch_id == BSMP::BeaconFX::SWITCH and $bsmp_applying_fact and
+    if switch_id == BSMP::BeaconFX::SWITCH and BSMP::WorldSync.applying_fact and
        ((old ? true : false) != (value ? true : false))
       BSMP::BeaconFX.on_remote_toggle(value ? true : false)
     end

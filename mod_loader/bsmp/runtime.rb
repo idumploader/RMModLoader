@@ -1,9 +1,11 @@
 # BSMP Runtime — object creation, frame updates and blocking-wait network pump.
 
-
-
 module BSMP
   module Runtime
+    class << self
+      attr_accessor :client, :server, :players, :my_ping, :ping_timer
+    end
+
     def self.update
       net_pump
       $game_variables.bsmp_poll_array_changes if $game_variables and Graphics.frame_count % 30 == 0
@@ -27,24 +29,24 @@ module BSMP
       # "Bug here" marker: drop a context-stamped line into the log on the hotkey
       # (raw VK, so it works even while the game's own Input is frozen by a menu).
       mk = BSMP.settings.log_mark_key
-      if mk and ModLoader.respond_to?(:input_trigger?) and ModLoader.input_trigger?(mk)
+      if mk and ModLoader.input_trigger?(mk)
         BSMP.mark_log
       end
     end
 
     def self.send_packet(packet)
-      $bsmp_client.send_packet(packet) if $bsmp_client.connected?
-      $bsmp_server.send_packet(packet) if $bsmp_server.running?
+      @client.send_packet(packet) if @client.connected?
+      @server.send_packet(packet) if @server.running?
     end
 
     def self.network_running?
-      $bsmp_server.running? or $bsmp_client.connected?
+      @server.running? or @client.connected?
     end
 
     def self.read_packets
-      $bsmp_server.read_packets if $bsmp_server.running?
-      if $bsmp_client.connected?
-        $bsmp_client.read_packets
+      @server.read_packets if @server.running?
+      if @client.connected?
+        @client.read_packets
       end
       Session.update
     end
@@ -68,27 +70,21 @@ module BSMP
     def self.update_ping
       return if not BSMP.guest?
       return if not SteamAPI.respond_to?(:get_session_ping)
-      $bsmp_ping_timer = ($bsmp_ping_timer || 0) + 1
-      return if $bsmp_ping_timer < PING_INTERVAL
-      $bsmp_ping_timer = 0
-      return if not $bsmp_client.server_user_id
-      $bsmp_my_ping = SteamAPI.get_session_ping($bsmp_client.server_user_id)
-      send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_PING, 0, $bsmp_my_ping.to_s))
+      @ping_timer = (@ping_timer || 0) + 1
+      return if @ping_timer < PING_INTERVAL
+      @ping_timer = 0
+      return if not @client.server_user_id
+      @my_ping = SteamAPI.get_session_ping(@client.server_user_id)
+      send_packet(BasicNetworkPacket.new(BSMP::Protocol::PLAYER_PING, 0, @my_ping.to_s))
     end
   end
 end
 
-$bsmp_players = BSMP::Players.new
-$bsmp_client = BSMP::Client.new
-$bsmp_server = BSMP::Server.new
-$bsmp_my_ping = -1
+BSMP::Runtime.players = BSMP::Players.new
+BSMP::Runtime.client = BSMP::Client.new
+BSMP::Runtime.server = BSMP::Server.new
+BSMP::Runtime.my_ping = -1
 
-# Public helpers used by feature scripts and engine hooks.
-def bsmp_send_packet(packet); BSMP::Runtime.send_packet(packet); end
-def bsmp_network_running?; BSMP::Runtime.network_running?; end
-def bsmp_read_packets; BSMP::Runtime.read_packets; end
-def bsmp_net_pump; BSMP::Runtime.net_pump; end
-def bsmp_update_ping; BSMP::Runtime.update_ping; end
 
 class Scene_Base
   alias bsmp_orig_update update

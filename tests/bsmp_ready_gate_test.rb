@@ -11,7 +11,7 @@ module BSMP
     def dispose; end
   end
   def self.host?; true; end
-  def self.battle_player_count; 1 + ($bsmp_players || [2]).size; end
+  def self.battle_player_count; 1 + (BSMP::Runtime.players || [2]).size; end
   def self.debug_log; end
   module MapAuthority
     def self.handle_player_leaved(id); end
@@ -22,8 +22,8 @@ load File.expand_path('../mod_loader/bsmp/config.rb', __dir__)
 module Input
   def self.trigger?(*); $cancel; end
 end
-def bsmp_network_running?; $network; end
-def bsmp_send_packet(packet); ($sent_packets ||= []) << packet; end
+module BSMP::Runtime; def self.network_running?; $network; end; end
+module BSMP::Runtime; def self.send_packet(packet); ($sent_packets ||= []) << packet; end; end
 class Game_Interpreter
   attr_reader :body_position
   def initialize; @depth = 0; end
@@ -75,10 +75,10 @@ end
 
 class ChoiceGateTest < Minitest::Test
   def setup
-    $bsmp_players = [2]
+    BSMP::Runtime.players = [2]
     BSMP::Session.instance_variable_set(:@peers, {2 => true})
     $network, $cancel = true, false
-    $bsmp_server = Struct.new(:server_user_id).new(1)
+    BSMP::Runtime.server = Struct.new(:server_user_id).new(1)
     $game_map, $game_player = Game_Map.new, Game_Player.new
     BSMP::ReadyGate.reset
     c = ChoiceGateInterpreter::Command
@@ -180,15 +180,15 @@ load File.expand_path('../mod_loader/bsmp/ready_gate.rb', __dir__)
 class ReadyGateDepartureTest < Minitest::Test
   def setup
     $network, $cancel = true, false
-    $bsmp_players = [2]
+    BSMP::Runtime.players = [2]
     BSMP::Session.instance_variable_set(:@peers, {2 => true})
     $sent_packets = []
-    $bsmp_server = Struct.new(:server_user_id).new(1)
+    BSMP::Runtime.server = Struct.new(:server_user_id).new(1)
     BSMP::ReadyGate.reset
   end
 
   def teardown
-    $bsmp_players = nil
+    BSMP::Runtime.players = nil
     $sent_packets = []
   end
 
@@ -208,7 +208,7 @@ class ReadyGateDepartureTest < Minitest::Test
   end
 
   def test_departed_confirmation_is_removed_and_all_gates_are_recounted
-    $bsmp_players = [2, 3]
+    BSMP::Runtime.players = [2, 3]
     BSMP::Session.instance_variable_set(:@peers, {2 => true, 3 => true})
     BSMP::ReadyGate.host_add('a', 1)
     BSMP::ReadyGate.host_add('a', 2)
@@ -231,10 +231,10 @@ end
 
 class ReadyGateTest < Minitest::Test
   def setup
-    $bsmp_players = [2]
+    BSMP::Runtime.players = [2]
     BSMP::Session.instance_variable_set(:@peers, {2 => true})
     $network, $cancel, $disable_player_move = true, false, false
-    $bsmp_server = Struct.new(:server_user_id).new(1)
+    BSMP::Runtime.server = Struct.new(:server_user_id).new(1)
     $game_map, $game_player = Game_Map.new, Game_Player.new
     $game_map.events[123] = GateEvent.new
     BSMP::ReadyGate.reset

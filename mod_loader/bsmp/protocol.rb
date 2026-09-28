@@ -1,6 +1,5 @@
 # BSMP Protocol — fixed wire IDs, transport constants, packet dispatch and Packet.
 
-
 module BSMP
   module Protocol
     MAJOR_VERSION = 1
@@ -90,7 +89,7 @@ module BSMP
     # Item-dupe guard: a non-host opening a chest sends this INSTEAD of granting locally;
     # the host arbitrates by (map,event) and replies with one LOOT_GAIN, so two players
     # hitting the same chest within one RTT window (before its self-switch propagates) don't
-    # both pay out (see 1246). data = "type;id;amount;map_id;event_id".
+    # both pay out (see loot.rb). data = "type;id;amount;map_id;event_id".
     LOOT_CLAIM          = 55
 
     # Host -> one guest: "you've been kicked." Point-to-point (NOT relayed, NOT in
@@ -116,9 +115,8 @@ module BSMP
     # other peer reserves the SAME one so the party moves together. data = "map;x;y;dir".
     STORY_TRANSFER      = 54
 
-    # Host-driven mobs: the host's periodic position broadcast for every moving
-    # event on its current map. data = "map_id;id,x,y,dir;id,x,y,dir;...". Guests on
-    # that same map glide their event copies to match (see mobs.rb).
+    # Map-owner broadcast: "map_id;id,x,y,dir,opacity,speed,transparent,forming;...".
+    # Mobs::Snapshot defines the eight-field record used for updates and handoff.
     MOB_SYNC            = 21
 
     # Host-driven balloon icon (e.g. the enemy "!" notice): the host showed a balloon
@@ -129,26 +127,22 @@ module BSMP
     # local (not a self-switch), so mirror it. data = "map_id;event_id".
     MOB_ERASE           = 23
 
-    # --- co-op battle (step 6) ---
-    # Battle lifecycle. The map owner announces its battle so non-owners on the SAME
-    # map join as mute clients (BATTLE_START = "map_id;troop_id;escape") and the
-    # authoritative end so they leave (BATTLE_END = "result"). The leading map_id in
-    # BATTLE_START lets peers on OTHER maps (e.g. the lobby host on its own map) ignore
-    # a battle they aren't part of. Handlers live in battle.rb (registered
-    # into HANDLERS there). 26-39 reserved for the rest of the battle epic (snapshot,
-    # ATB / HP / state facts, input request/response).
+    # --- co-op battle ---
+    # Lobby-host battle lifecycle: all guests join the shared fight.
+    # BATTLE_START = "map_id;troop_id;escape"; map_id records origin, not a join filter.
+    # BATTLE_END = "result". Handlers live in battle.rb; IDs 36-39 stay reserved.
     BATTLE_START        = 24
     BATTLE_END          = 25 # Format: "result"
 
     # Host's periodic battler-state broadcast during a co-op battle, so a guest's mute
     # scene mirrors the screen tone + enemy HP/MP/ATB/states. data =
-    # "r.g.b.gray;idx,hp,mp,ap,id:turns.id:turns;...": a leading screen-tone segment then
+    # "r.g.b.gray;idx,hp,mp,ap,id:turns.id:turns,enemy_id,hidden;...": a leading screen-tone segment then
     # one entry per enemy (states as id:remaining-turns, dot-joined, empty = none).
     BATTLE_SYNC         = 26
 
-    # Action replay (step 6.2 slice 2): host pushes the VISUALS of a resolved action
+    # Action replay: host pushes the VISUALS of a resolved action
     # so the mute guest plays them without re-rolling. Enemy targets only for now
-    # (the actor side is each guest's own party until the combined party, 6.3).
+    # Actor-target visual packets are not implemented.
     # BATTLE_ANIM   = play an animation on enemy targets. data = "anim_id;mirror;idx,idx,...".
     # BATTLE_RESULT = per-enemy action result -> damage pop-up. data = "idx;hp;mp;tp;flags"
     #                 (flags bit0 missed, bit1 evaded, bit2 critical).
@@ -159,7 +153,7 @@ module BSMP
     # $game_troop.screen) -> mirror it EXACTLY (variable per attack; never a fixed
     # preset). data: BATTLE_FLASH "r;g;b;a;duration", BATTLE_SHAKE "power;speed;duration".
     # The attack-animation's own flash/shake live in the animation shown on the actor
-    # (not a Game_Screen call), so they arrive for free in 6.3 when it replays there.
+    # (not a Game_Screen call); only replayed target animations reproduce them.
     BATTLE_FLASH        = 29
     BATTLE_SHAKE        = 31
 
@@ -167,27 +161,24 @@ module BSMP
     # sprite_effect_type :whiten) -> play it on our copy. data = "idx".
     BATTLE_WHITEN       = 30
 
-    # Combined party (step 6.3): a player sends a snapshot of one of its battle actors
+    # Combined party: a player sends a snapshot of one of its battle actors
     # so the host can build a proxy Game_Actor and put it in the fight. One packet per
     # actor; from_id = the owning player. data (see battle_party.rb):
-    # "actor_id;name;char_name;char_idx;face_name;face_idx;mhp;mmp;atk;def;mat;mdf;agi;luk;hp;mp;tp;ap;states".
+    # "actor_id;name;char_name;char_idx;face_name;face_idx;mhp;mmp;atk;def;mat;mdf;agi;luk;hp;mp;tp;ap;states;auto_battle" (20 required fields).
     BATTLE_ACTOR        = 32
 
-    # Combined party state (step 6.3b): the host streams the authoritative HP/MP/ATB/
+    # Combined party state: the host streams the authoritative HP/MP/ATB/
     # states of EVERY battler in the party (its own actors + every guest's proxy) so each
     # mute guest's combined party tracks the real fight — both the proxies it renders of
     # the others AND its own actor (whose damage is rolled on the host's proxy of it).
     # Keyed by (owner, actor_id), not index, so it's order-independent across peers.
-    # data = "owner.actor_id,hp,mp,ap,id:turns.id:turns;...": one entry per party battler.
+    # data = "owner.actor_id,hp,mp,ap,id:turns.id:turns,param:level:turns;...": one entry per party battler.
     BATTLE_PARTY_SYNC   = 33
 
-    # Remote-turn input (step 6.4). When a guest's proxy reaches its ATB turn on the
+    # Remote-turn input. When a guest's proxy reaches its ATB turn on the
     # host, the host asks the owning guest for its command instead of auto-resolving.
-    # BATTLE_INPUT_REQUEST host->owner (point-to-point): data = "actor_id" (which of the
-    # guest's actors). BATTLE_INPUT owner->host (reply): data = "actor_id;kind;obj_id;
-    # target_index" — kind a=attack g=guard s=skill i=item, obj_id = skill/item id (0 for
-    # attack/guard), target_index = index into $game_troop.members (opponent) or
-    # $game_party.battle_members (friend), resolved by the action's scope on the host.
+    # Request: "actor_id;timeout_frames"; Reply: "actor_id;kind;obj_id;target".
+    # BattleInput::Request/Reply own the codecs; target resolution stays in BattleInput.
     BATTLE_INPUT_REQUEST = 34
     BATTLE_INPUT         = 35
 
@@ -221,16 +212,16 @@ module BSMP
     # the host isn't standing on.
     BATTLE_REQUEST        = 43
 
-    # Co-op death / scripted-loss mirror (step 6.5). The battle authority runs the
+    # Co-op death / scripted-loss mirror. The battle authority runs the
     # real event IfLose branch; when that branch calls a "shared" common event
     # (Config::SHARED_COMMON_EVENT_IDS — e.g. CE 12 = death), it broadcasts MIRROR_CE
     # so every other peer runs the SAME common event locally (everyone dies / sees
     # the same outcome). data = "common_event_id". A non-shared loss (a scripted
     # cutscene driven by switches, not a death CE) broadcasts nothing, so a guest no
-    # longer wrongly dies on it. The mirrored run is loot-local (see 1246).
+    # longer wrongly dies on it. The mirrored run is loot-local (see loot.rb).
     MIRROR_CE             = 44
 
-    # Consensus gate (step 6.7). A map event (boss fog, NG+ stone, ...) calls
+    # Consensus gate. A map event (boss fog, NG+ stone, ...) calls
     # bsmp_ready_gate: the acting player parks until EVERY player has reached and
     # confirmed the same gate. READY_GATE peer->host = "I'm ready for gate <id>";
     # READY_GATE_CANCEL peer->host = "I backed out"; READY_GATE_SYNC host->all =
@@ -239,7 +230,7 @@ module BSMP
     READY_GATE_CANCEL     = 46
     READY_GATE_SYNC       = 47
 
-    # In-battle dialogue sync + all-confirm barrier (step 6.8). Troop-event ShowText
+    # In-battle dialogue sync + all-confirm barrier. Troop-event ShowText
     # runs only on the host (guests are mute, no troop events), so the host mirrors
     # each battle dialogue: BATTLE_MSG_SHOW host->all = "seq<US>face<US>idx<US>bg<US>
     # pos<US>line<US>line..." populates the guest's $game_message. The barrier lives in
@@ -251,7 +242,7 @@ module BSMP
     BATTLE_MSG_ACK        = 49
     BATTLE_MSG_CLOSE      = 50
 
-    # Battle-log line mirror (step 6.8). The host's Window_BattleLog ("X strikes!",
+    # Battle-log line mirror. The host's Window_BattleLog ("X strikes!",
     # "Y takes 120 damage", ...) is built by actions that only run on the host; the mute
     # guest's log stayed empty. The host mirrors each log mutation: BATTLE_LOG host->all =
     # "op<US>arg" where op is a=add_text r=replace_text c=clear b=back_to 1=back_one.
@@ -284,41 +275,5 @@ module BSMP
 
     register(Protocol::SAVE_CONTENTS_PART, method(:on_save_contents_part))
   end
-
-  class Packet
-
-    # Serialized values delimiter, transferred in BasicNetworkPacket.data.
-    # Needed to transfer multiple values in one packet.
-    DATA_DELIMITER = ';'
-
-    # this method should return unique packet identifier
-    def self.type
-      return Protocol::INVALID_PACKET
-    end
-
-    # this method should return array of values to be transferred
-    def serialize
-      raise NotImplementedError
-    end
-
-    # this method should return BasicNetworkPacket from its contents
-    def serialize_raw
-      data = serialize.join(DATA_DELIMITER)
-      return BasicNetworkPacket.new(self.type, 0, data)
-    end
-
-    # this method should parse BasicNetworkPacket and return self
-    def self.parse_raw(packet)
-      args = packet.data.split(DATA_DELIMITER)
-      return self.parse(packet, args)
-    end
-
-    # this method should parse args and return self instance
-    def self.parse(packet, args)
-      raise NotImplementedError
-    end
-
-  end
-
 
 end # module BSMP

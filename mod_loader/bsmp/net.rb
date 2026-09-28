@@ -3,8 +3,6 @@
 # Session owns connection stages, handshake retries and world synchronization.
 #==============================================================================
 
-
-
 module BSMP
 
   class Callback
@@ -91,22 +89,7 @@ module BSMP
     # actually in-game — a guest that joined from the title has no actor / no loaded
     # map yet. Session retries until this goes through.
     def update_player_data
-      return false if not $game_player.actor
-      char_packet = BasicNetworkPacket.new(Protocol::PLAYER_CHANGED_CHARACTER, 0, "#{$game_player.character_name};#{$game_player.character_index};#{$game_player.actor.name}")
-      send_packet(char_packet)
-
-      char_packet.type = Protocol::PLAYER_CHANGED_POS
-      char_packet.data = "#{$game_player.x};#{$game_player.y}"
-      send_packet(char_packet)
-
-      char_packet.type = Protocol::PLAYER_CHANGED_MAP
-      char_packet.data = BSMP.current_map_payload
-      send_packet(char_packet)
-
-      char_packet.type = Protocol::PLAYER_CHANGED_SPEED
-      char_packet.data = "#{$game_player.move_speed}"
-      send_packet(char_packet)
-      true
+      Players.announce(0) { |packet| send_packet(packet) }
     end
 
     private
@@ -286,27 +269,7 @@ module BSMP
     end
 
     def send_joined_data_to_client(client)
-      # Host not in-game yet (still loading / at the title): skip — there's no
-      # actor/position to announce. The guest's HELLO retry re-asks until we can.
-      return if not ($game_player and $game_player.actor)
-      char_packet = BasicNetworkPacket.new(Protocol::PLAYER_JOINED, @server_user_id, $game_player.actor.name)
-      send_packet_to(client, char_packet)
-
-      char_packet.type = Protocol::PLAYER_CHANGED_CHARACTER
-      char_packet.data = "#{$game_player.character_name};#{$game_player.character_index};#{$game_player.actor.name}"
-      send_packet_to(client, char_packet)
-
-      char_packet.type = Protocol::PLAYER_CHANGED_POS
-      char_packet.data = "#{$game_player.x};#{$game_player.y}"
-      send_packet_to(client, char_packet)
-
-      char_packet.type = Protocol::PLAYER_CHANGED_MAP
-      char_packet.data = BSMP.current_map_payload
-      send_packet_to(client, char_packet)
-
-      char_packet.type = Protocol::PLAYER_CHANGED_SPEED
-      char_packet.data = "#{$game_player.move_speed}"
-      send_packet_to(client, char_packet)
+      Players.announce(@server_user_id, true) { |packet| send_packet_to(client, packet) }
     end
 
     def delete_client(client)

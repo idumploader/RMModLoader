@@ -16,8 +16,6 @@
 # Loaded by BSMP Bootstrap after the SteamAPI availability check.
 #==============================================================================
 
-
-
 module BSMPTestGhost
 
   # Fake remote sender id. from_id accepts fixnum/bignum; a small value is fine.

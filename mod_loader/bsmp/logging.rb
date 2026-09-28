@@ -1,6 +1,5 @@
 # BSMP Logging — diagnostic messages, rotating file sink and context markers.
 
-
 module BSMP
   # Runtime diagnostic log, off by default. Flip BSMP.settings.debug = true (e.g. on
   # both machines) to trace behaviour over the wire and read the console; flip
@@ -87,8 +86,8 @@ module BSMP
     bits << "map=#{$game_map.map_id}(#{current_location_name})" if $game_map
     bits << "pos=#{$game_player.x},#{$game_player.y}" if $game_player
     bits << "role=#{host? ? 'host' : (guest? ? 'guest' : 'solo')}"
-    bits << "online=#{($bsmp_players ? $bsmp_players.size : 0) + 1}"
-    bits << "owner_here=#{BSMP::MapAuthority.map_owner_here?}" if defined?(BSMP::MapAuthority)
+    bits << "online=#{(BSMP::Runtime.players ? BSMP::Runtime.players.size : 0) + 1}"
+    bits << "owner_here=#{BSMP::MapAuthority.map_owner_here?}"
     bits << "in_battle=#{$game_party ? $game_party.in_battle : '?'}"
     line = "=== #{bits.join(' ')} ==="
     p "[BSMP] #{line}"

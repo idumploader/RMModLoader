@@ -1,13 +1,13 @@
 #==============================================================================
-# BSMP Battle Input — remote-turn input (step 6.4). A guest's actor fights on the host
+# BSMP Battle Input — remote-turn input. A guest's actor fights on the host
 # as a Game_BSMPProxyActor; now that the proxy is inputable (auto_battle? = false, see
-# 1251), the host's ATB enters its command phase when its bar fills. Instead of opening a
+# battle_party.rb), the host's ATB enters its command phase when its bar fills. Instead of opening a
 # local command window (which would make the HOST control the guest's actor), the host
 # asks the OWNING guest for its command and parks the battle on that battler until the
 # reply lands (or a timeout auto-resolves it, so an AFK/disconnected guest never hangs the
 # fight). The guest decides and replies; the host injects the action into the proxy and
 # resumes — the chosen action then resolves through the normal engine, streaming visuals
-# to everyone via 6.2.
+# to everyone through Battle visual packets.
 #
 # Engine seams (BS2 "71's ATB", decompile 161/116/6):
 #  * Turn-ready funnels through Scene_Battle#start_actor_command_selection (116:329),
@@ -16,19 +16,17 @@
 #    set_guard / set_item(id) + input.target_index = idx (116). All command+target paths
 #    funnel through Scene_Battle#next_command (116:280).
 #
-# 6.4.0: host request/park/inject/resume/timeout plumbing.
-# 6.4.1: the guest drives the REAL command UI. On a request it opens its own actor-command
+# The host requests input, waits, injects the reply and resumes; timeout uses AI.
+# The guest drives the REAL command UI. On a request it opens its own actor-command
 #   window (reusing the game's attack/skill/guard/item + target windows) on its real actor;
 #   the single next_command funnel is intercepted to serialize the chosen action onto the
 #   wire instead of advancing a (non-running) local turn.
-# 6.4.2 (this revision): the guest sees an on-screen turn timer (reusing BSMP::Progress_
+# The guest sees an on-screen turn timer (reusing BSMP::Progress_
 #   Window) counting down the host's input budget (timeout_frames). On expiry the host has
 #   already auto-resolved, so the guest just closes its command UI.
 #
-# Loads after BSMP battle (1250) and battle party (1251).
+# Loads after BSMP battle (battle.rb) and battle party (battle_party.rb).
 #==============================================================================
-
-
 
 module BSMP
   module BattleInput
@@ -63,7 +61,7 @@ module BSMP
       # Frames the host waits for a guest's command before auto-resolving its turn
       # (settings-driven, BSMP::Config::BATTLE_INPUT_TIMEOUT default). Generous so a
       # thinking player is never cut off; a true disconnect is caught at once (no owner).
-      # Also the length of the guest's on-screen turn timer (6.4.2).
+      # Also the length of the guest's on-screen turn timer.
       def timeout_frames
         t = BSMP.settings.battle_input_timeout_frames.to_i
         t > 0 ? t : BSMP::Config::BATTLE_INPUT_TIMEOUT
@@ -88,7 +86,7 @@ module BSMP
         @advance          = false # host: a reply/fallback is ready; resume on the next tick
         @escape_requested = false # host: the reply was "flee" -> run command_escape, not an action
         @guest_actor      = nil   # guest: the real actor we're picking a command for
-        @guest_elapsed    = 0     # guest: frames since our turn timer started (6.4.2)
+        @guest_elapsed    = 0     # guest: frames since our turn timer started
         @host_timeout     = nil   # guest: host's authoritative budget from the last request
         @guest_timeout    = nil   # guest: that budget snapshotted for the current turn
         dispose_guest_timer       # guest: drop any leftover timer window
@@ -129,8 +127,8 @@ module BSMP
         @awaiting = proxy
         @wait     = 0
         @advance  = false
-        return if $bsmp_server.nil?
-        client = $bsmp_server.find_client(proxy.bsmp_owner)
+        return if BSMP::Runtime.server.nil?
+        client = BSMP::Runtime.server.find_client(proxy.bsmp_owner)
         if client
           send_input_request(client, proxy)
         else
@@ -143,7 +141,7 @@ module BSMP
       # input budget so the guest's turn timer counts down the same value we auto-resolve
       # on — re-sent each request, so a mid-fight change propagates.
       def send_input_request(client, proxy)
-        $bsmp_server.send_packet_to(client,
+        BSMP::Runtime.server.send_packet_to(client,
           BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT_REQUEST, 0, Request.encode(proxy.id, timeout_frames)))
       end
 
@@ -154,8 +152,8 @@ module BSMP
       # so an in-progress command/targeting selection is never wiped. Owner gone right now =>
       # skip silently; the timeout still backstops it.
       def host_resend_request(proxy)
-        return if $bsmp_server.nil?
-        client = $bsmp_server.find_client(proxy.bsmp_owner)
+        return if BSMP::Runtime.server.nil?
+        client = BSMP::Runtime.server.find_client(proxy.bsmp_owner)
         send_input_request(client, proxy) if client
       end
 
@@ -251,7 +249,7 @@ module BSMP
 
       def host_friend_index(owner_s, actor_id, requester_id)
         owner   = (owner_s == 'self') ? requester_id : owner_s.to_i
-        host_id = $bsmp_server ? $bsmp_server.server_user_id : nil
+        host_id = BSMP::Runtime.server ? BSMP::Runtime.server.server_user_id : nil
         $game_party.battle_members.each_with_index do |a, i|
           if a.is_a?(Game_BSMPProxyActor)
             return i if a.bsmp_owner == owner and a.id == actor_id
@@ -287,7 +285,7 @@ module BSMP
         nil
       end
 
-      # --- guest side (6.4.1) -------------------------------------------------
+      # --- guest side -------------------------------------------------
 
       attr_reader :guest_actor
 
@@ -306,7 +304,7 @@ module BSMP
         dispose_guest_timer
       end
 
-      # On-screen turn timer (6.4.2). Advanced once per frame from the mute
+      # On-screen turn timer. Advanced once per frame from the mute
       # Scene_Battle#update while we're answering a request; the bar shows how much
       # of the host's input budget (timeout_frames) is left. When it runs out the
       # host has ALREADY auto-resolved our turn (its own timeout fired first, ours
@@ -375,7 +373,7 @@ module BSMP
           end
           tgt = encode_target(act)
         end
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0,
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0,
           Reply.encode(actor.id, kind, obj, tgt)))
       end
 
@@ -404,7 +402,7 @@ module BSMP
 
   module Events
     # Non-owner: the battle owner wants this actor's command. Open the real command UI
-    # on our actor (6.4.1). Point-to-point, so receiving it means it's for one of our
+    # on our actor. Point-to-point, so receiving it means it's for one of our
     # actors. Ignore a request that arrives while we're already choosing (single
     # command at a time).
     def self.on_battle_input_request(packet)
@@ -491,7 +489,7 @@ class Scene_Battle
     if BSMP::Battle.host_session?
       BSMP::BattleInput.host_tick(self)
     elsif BSMP::BattleInput.guest_active?
-      BSMP::BattleInput.guest_tick(self)  # advance the guest's on-screen turn timer (6.4.2)
+      BSMP::BattleInput.guest_tick(self)  # advance the guest's on-screen turn timer
     end
   end
 
@@ -503,7 +501,7 @@ class Scene_Battle
     bsmp_input_scene_terminate
   end
 
-  # --- guest remote-input (6.4.1) -----------------------------------------
+  # --- guest remote-input -----------------------------------------
 
   # Guest: the host asked for this actor's command. Reuse the game's own command flow —
   # point BattleManager at our actor and open the actor command window. The stock handlers
@@ -558,7 +556,7 @@ class Scene_Battle
   def command_escape
     if BSMP::BattleInput.guest_active?
       actor = BSMP::BattleInput.guest_actor
-      bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0,
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_INPUT, 0,
         BSMP::BattleInput::Reply.encode(actor.id, 'e', 0, '0')))
       BSMP::BattleInput.guest_end
       bsmp_guest_finish_input

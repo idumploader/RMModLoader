@@ -1,12 +1,10 @@
 # BSMP Battle Recovery — suppress premature Game Over while shared recovery arrives.
 
-
-
 module BSMP
   module BattleRecovery
     # Applies off the battle screen too, while authoritative recovery is pending.
     def self.suppress_gameover?
-      bsmp_network_running? and not MapAuthority.map_owner_here?
+      BSMP::Runtime.network_running? and not MapAuthority.map_owner_here?
     end
   end
 end

@@ -1,6 +1,5 @@
 #==============================================================================
-# BSMP Battle Messages — sync in-battle troop dialogue + an all-confirm barrier
-# (step 6.8).
+# BSMP Battle Messages — sync in-battle dialogue and its all-confirm barrier.
 #
 # Troop-event ShowText runs ONLY on the battle host: guests are mute clients that
 # never execute troop events, so boss banter / story lines mid-fight never appeared
@@ -19,17 +18,12 @@
 # no fragile per-page counter to drift. A timeout un-pauses anyway if a peer never acks
 # (disconnect / a message a peer didn't reproduce), so the battle can't deadlock.
 #
-# Loads after BSMP core/battle/UI. No-op when not networked or outside a co-op battle.
+# Loads after battle.rb and ui.rb. No-op when not networked or outside a co-op battle.
 #==============================================================================
-
-
-
-# Unit separator: a byte that never appears in display text, so it safely delimits the
-# wire payload (face name, the message lines, ...).
-BSMP_MSG_US = "\x1f" unless defined?(BSMP_MSG_US)
 
 module BSMP
   module BattleMsg
+    FIELD_SEPARATOR = "\x1f"
     # How long (frames) a peer waits at a dismissed dialogue for the all-confirm before
     # giving up and proceeding alone. Guards against a peer that never acks (it left, or
     # never reproduced this exact message). ~12 s at 60 fps.
@@ -60,13 +54,13 @@ module BSMP
       # True while we should be syncing/gating battle messages: networked and inside a
       # co-op battle session (host streaming, or a mute guest joined to one).
       def gated?
-        return false unless bsmp_network_running?
+        return false unless BSMP::Runtime.network_running?
         BSMP::Battle.host_session? or BSMP::Battle.client_session?
       end
 
       # Host, actively streaming a co-op battle — the only peer that mirrors dialogue.
       def host_broadcasting?
-        bsmp_network_running? and BSMP.host? and BSMP::Battle.host_session?
+        BSMP::Runtime.network_running? and BSMP.host? and BSMP::Battle.host_session?
       end
 
       # --- host: capture a starting dialogue and push it to the guests ----------
@@ -81,8 +75,8 @@ module BSMP
         m = $game_message
         fields = [seq, m.face_name.to_s, m.face_index.to_i.to_s,
                   m.background.to_i.to_s, m.position.to_i.to_s] + m.texts.map { |t| t.to_s }
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_SHOW, 0,
-          fields.join(BSMP_MSG_US)))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_SHOW, 0,
+          fields.join(BSMP::BattleMsg::FIELD_SEPARATOR)))
       end
 
       # --- guest: receive a dialogue and show it --------------------------------
@@ -106,7 +100,7 @@ module BSMP
       def apply(data)
         # data is already UTF-8 (BasicNetworkPacket#data re-tags every payload), so a multibyte
         # face/name reaches $game_message intact instead of crashing Cache later.
-        f = data.to_s.split(BSMP_MSG_US, -1)
+        f = data.to_s.split(BSMP::BattleMsg::FIELD_SEPARATOR, -1)
         return if f.size < 5
         $game_message.clear
         $game_message.face_name  = f[1]
@@ -152,9 +146,9 @@ module BSMP
       # tells the host (which stamps the sender id — a guest doesn't know its own).
       def signal(seq)
         if BSMP.host?
-          host_add(seq, ($bsmp_server ? $bsmp_server.server_user_id : 0))
+          host_add(seq, (BSMP::Runtime.server ? BSMP::Runtime.server.server_user_id : 0))
         else
-          bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_ACK, 0, seq.to_s))
+          BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_ACK, 0, seq.to_s))
         end
       end
 
@@ -178,7 +172,7 @@ module BSMP
 
       def broadcast_close(seq)
         seq = seq.to_s
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_CLOSE, 0, seq))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_MSG_CLOSE, 0, seq))
         mark_closed(seq)
         @acks.delete(seq)
       end
@@ -206,15 +200,15 @@ module BSMP
 
       def broadcast_log(op, arg = "")
         return unless host_broadcasting?
-        bsmp_send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_LOG, 0,
-          "#{op}#{BSMP_MSG_US}#{arg}"))
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::BATTLE_LOG, 0,
+          "#{op}#{BSMP::BattleMsg::FIELD_SEPARATOR}#{arg}"))
       end
 
       def apply_log(data)
         return unless BSMP::Battle.client_session?
         w = @log_window
         return if w.nil? or w.disposed?
-        op, arg = data.to_s.split(BSMP_MSG_US, 2)
+        op, arg = data.to_s.split(BSMP::BattleMsg::FIELD_SEPARATOR, 2)
         case op
         when "a" then w.add_text(arg.to_s)
         when "r" then w.replace_text(arg.to_s)
