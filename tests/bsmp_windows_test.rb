@@ -130,6 +130,8 @@ class BSMPWindowsTest < Minitest::Test
 
   def test_chat_keeps_plain_text_and_disposes_contents_when_changing_mode
     BSMP::Chat.append('Peer', '\\C[2]' + 'x' * 180)
+    input = BSMP::Chat.input
+    input.replace('я😀' * 100)
     expanded = true
     BSMP::Chat.stub(:visible?, true) do
       BSMP::Chat.stub(:active?, proc { expanded }) do
@@ -137,7 +139,7 @@ class BSMPWindowsTest < Minitest::Test
         panel = keep(BSMP::UI.instance_variable_get(:@chat_window))
         skin = panel.windowskin
         assert panel.contents.draws.any? { |draw| draw[-1].include?('\\C[2]') }
-        assert_equal 2, panel.contents.fills.size
+        assert_equal 3, panel.contents.fills.size # two separators and the caret
         header, history, footer = panel.header_rect, panel.history_rect, panel.footer_rect
         assert_operator history.y, :>, header.y + header.height
         assert_operator history.y + history.height, :<, footer.y
@@ -149,6 +151,13 @@ class BSMPWindowsTest < Minitest::Test
         clears = contents.clears
         BSMP::UI.update_chat
         assert_equal clears, contents.clears
+        input.seek(0)
+        BSMP::UI.update_chat
+        assert_equal clears + 1, contents.clears, 'caret-only changes must redraw'
+        assert panel.contents.draws.any? { |draw| draw[-1].start_with?('я😀') }
+        caret = contents.fills.last.first
+        assert_operator caret.x + caret.width, :<=, contents.width
+        assert_operator caret.y + caret.height, :<=, contents.height
         expanded = false
         BSMP::UI.update_chat
         compact = keep(BSMP::UI.instance_variable_get(:@chat_window))
@@ -158,6 +167,15 @@ class BSMPWindowsTest < Minitest::Test
         refute skin.disposed?
         assert_operator compact.height, :<, panel.height
         assert_empty compact.contents.fills
+        assert_same input, BSMP::Chat.input
+        assert_equal 'я😀' * 100, input.text
+        assert_equal 0, input.cursor
+        expanded = true
+        BSMP::UI.update_chat
+        reopened = keep(BSMP::UI.instance_variable_get(:@chat_window))
+        assert compact.disposed?
+        assert_equal caret, reopened.contents.fills.last.first
+        assert_same input, BSMP::Chat.input
       end
     end
   ensure

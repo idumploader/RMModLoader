@@ -8,11 +8,11 @@ module BSMP
     MIN_INTERVAL = 0.7
     @history = []
     @received_at = {}
-    @draft = ''
+    @input = ModLoader::TextInput::Line.new(:max_length => MAX_TEXT)
     @scroll = 0
 
     class << self
-      attr_reader :history, :draft, :scroll
+      attr_reader :history, :input, :scroll
     end
 
     module Message
@@ -91,7 +91,7 @@ module BSMP
       return unless active?
       @active = false
       ModLoader::InputCapture.release(:chat)
-      @draft = ''
+      @input.replace('')
     end
 
     def self.input_blocked?; ModLoader::InputCapture.blocked?; end
@@ -107,21 +107,15 @@ module BSMP
       k = ModLoader::Keyboard
       if ModLoader.input_trigger?(k::ESC)
         close
+      elsif ModLoader::TextInput.update(@input)
+        # Editing (including a failed paste) consumes this frame's input.
+        return
       elsif ModLoader.input_trigger?(k::RETURN)
-        close if send_text(@draft)
-      elsif ModLoader.input_repeat?(k::BACK)
-        @draft = @draft[0...-1]
+        close if send_text(@input.text)
       elsif ModLoader.input_trigger?(k::PRIOR)
         @scroll = [@scroll + 5, [@history.size - 1, 0].max].min
       elsif ModLoader.input_trigger?(k::NEXT)
         @scroll = [@scroll - 5, 0].max
-      else
-        # Exclude control, function and navigation keys. OEM keys include punctuation.
-        ([k::SPACE] + (0x30..0x5A).to_a + (0x60..0x6F).to_a + (0xBA..0xE2).to_a).each do |key|
-          next unless ModLoader.input_trigger?(key)
-          value = ModLoader::TextInput.character(key).gsub(/[[:cntrl:]]/, '')
-          @draft = (@draft + value)[0, MAX_TEXT]
-        end
       end
     end
 
@@ -133,6 +127,7 @@ module BSMP
 
     def self.reset
       close
+      @input.replace('')
       @history.clear
       @received_at.clear
       @shown_at = nil

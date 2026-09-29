@@ -221,5 +221,7 @@ end
 def msgbox(message); ($message_boxes ||= []) << message; end
 
 load File.expand_path('../../mod_loader/scripts/8 - ModLoaderTextInput.rb', __dir__)
+load File.expand_path('../../mod_loader/scripts/8 - ModLoaderClipboard.rb', __dir__)
+load File.expand_path('../../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
 
 load File.expand_path('../../mod_loader/scripts/8 - ModLoaderInput.rb', __dir__)

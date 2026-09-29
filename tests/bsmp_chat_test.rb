@@ -1,9 +1,8 @@
 require 'minitest/autorun'
 require_relative 'support/bsmp_rgss'
+ModLoader::Keyboard.constants(false).each { |name| ModLoader::Keyboard.send(:remove_const, name) }
+load File.expand_path('../mod_loader/scripts/7 - ModLoaderKeyboard.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb', __dir__)
-module ModLoader::Keyboard
-  BACK = 8; RETURN = 13; ESC = 27; SPACE = 32; PRIOR = 33; NEXT = 34
-end
 module Graphics
   class << self; attr_accessor :frame_count; end
 end
@@ -32,12 +31,15 @@ class BSMPChatTest < Minitest::Test
     @packets = []
   end
 
-  def tick(key = nil, held = false)
+  def tick(*keys)
     Graphics.frame_count += 1
-    ModLoader.stub(:input_trigger?, proc { |k| k == key }) do
-      ModLoader.stub(:input_press?, held) do
-        SceneManager.stub(:scene, @scene) { ModLoader::Hotkeys.update(@scene) }
-        C.update_input
+    ModLoader.stub(:input_trigger?, proc { |k| keys.include?(k) }) do
+      ModLoader.stub(:input_press?, proc { |k| keys.include?(k) }) do
+        ModLoader.stub(:input_repeat?, proc { |k| keys.include?(k) }) do
+          SceneManager.stub(:scene, @scene) { ModLoader::Hotkeys.update(@scene) }
+          C.update_input
+          C.update_input # Runtime can service the chat twice in one frame.
+        end
       end
     end
   end
@@ -85,7 +87,7 @@ class BSMPChatTest < Minitest::Test
     assert_equal :chat, ModLoader::InputCapture.owner
     assert C.input_blocked?
     ModLoader::TextInput.stub(:character, 'Я') { tick(0x41) }
-    assert_equal 'Я', C.draft
+    assert_equal 'Я', C.input.text
     assert_equal 0, Input.dir4
     R.client.stub(:send_packet, proc { |p| @packets << p }) { tick(K::RETURN) }
     refute C.active?
@@ -95,6 +97,50 @@ class BSMPChatTest < Minitest::Test
     ModLoader.stub(:input_press?, true) { assert C.input_blocked? }
     ModLoader.stub(:input_press?, false) { refute C.input_blocked? }
     assert_equal "\nЯ", @packets.first.data
+  end
+
+  def test_editor_moves_cursor_and_limits_paste_without_losing_the_suffix
+    tick(K::F6)
+    C.input.replace('Я' * 254 + '!')
+    tick(K::LEFT)
+    ModLoader::Clipboard.stub(:read, "😀лишнее\n") { tick(K::CTRL, K::V, K::RETURN) }
+    assert C.active?, 'pasting must not send even when Enter is pressed in the same frame'
+    assert_equal 'Я' * 254 + '😀!', C.input.text
+    assert_equal 255, C.input.cursor
+    tick(K::BACK)
+    assert_equal 'Я' * 254 + '!', C.input.text
+    tick(K::HOME)
+    tick(K::DELETE)
+    ModLoader::TextInput.stub(:character, 'Ю') { tick(K::A) }
+    assert_equal 'Ю' + 'Я' * 253 + '!', C.input.text
+    tick(K::RIGHT)
+    assert_equal 2, C.input.cursor
+    tick(K::END)
+    assert_equal C.input.text.length, C.input.cursor
+    copied = []
+    ModLoader::Clipboard.stub(:write, proc { |text| copied << text }) { tick(K::CTRL, K::C) }
+    assert_equal [C.input.text], copied
+    ModLoader::Clipboard.stub(:read, nil) { tick(K::CTRL, K::V, K::RETURN) }
+    assert C.active?
+    R.client.stub(:send_packet, proc { |packet| @packets << packet }) { tick(K::RETURN) }
+    assert_equal "\nЮ" + 'Я' * 253 + '!', @packets.first.data
+    assert_equal '', C.input.text
+    assert_equal 0, C.input.cursor
+  end
+
+  def test_escape_clears_draft_and_history_scroll_stays_with_chat
+    12.times { |i| C.append('Peer', i.to_s) }
+    tick(K::F6)
+    C.input.replace('черновик')
+    tick(K::PRIOR)
+    assert_equal 5, C.scroll
+    tick(K::NEXT)
+    assert_equal 0, C.scroll
+    assert_equal 'черновик', C.input.text
+    tick(K::ESC)
+    refute C.active?
+    assert_equal '', C.input.text
+    assert_nil ModLoader::InputCapture.owner
   end
 
   def test_menu_scene_change_and_disconnect_release_chat

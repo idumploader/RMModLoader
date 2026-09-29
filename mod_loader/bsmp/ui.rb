@@ -351,7 +351,7 @@ module BSMP
     end
 
     def refresh
-      signature = [Chat.history.hash, Chat.draft.dup, Chat.scroll]
+      signature = [Chat.history.hash, Chat.input.revision, Chat.scroll]
       return if signature == @signature
       @signature = signature
       contents.clear
@@ -385,9 +385,8 @@ module BSMP
       rect = footer_rect
       draw_separator(rect.y - WindowTheme::GAP)
       change_color(normal_color)
-      draft = Chat.draft.dup
-      draft = draft[1..-1] while !draft.empty? && text_size('> ' + draft + '|').width > rect.width
-      draw_text(rect.x, rect.y, rect.width, line_height, '> ' + draft + '|')
+      input_rect = Rect.new(rect.x, rect.y, rect.width, line_height)
+      ModLoader::TextInput.draw(self, input_rect, Chat.input, :prompt => '> ')
       change_color(WindowTheme::MUTED)
       draw_text(rect.x, rect.y + line_height + WindowTheme::GAP, rect.width, line_height, BSMP.t('bsmp.chat_hint'))
     end
