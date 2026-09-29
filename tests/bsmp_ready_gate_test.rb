@@ -131,11 +131,13 @@ end
 class Game_Map
   attr_accessor :events, :interpreter
   def initialize
+    @map_id = 80
     @events = {}
     @interpreter = Game_Interpreter.new
   end
-  def map_id; 80; end
-  def setup(*); end
+  def map_id; @map_id; end
+  def display_name; 'Test map'; end
+  def setup(map_id); @map_id = map_id; end
   def events_xy(x, y); @events.values.select { |e| e.x == x && e.y == y }; end
   def round_x_with_direction(x, d); (x + {4 => -1, 6 => 1}.fetch(d, 0)) % 100; end
   def round_y_with_direction(y, d); (y + {8 => -1, 2 => 1}.fetch(d, 0)) % 100; end
@@ -243,6 +245,47 @@ class ReadyGateTest < Minitest::Test
   def start_wait
     $game_map.interpreter.setup([], 123)
     $game_map.interpreter.update
+  end
+  def test_guest_confirmation_survives_host_arriving_on_map_later
+    $game_map.setup(79)
+    BSMP::Events.on_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE, 2, '80:g99'))
+    assert_equal '1/2', BSMP::ReadyGate.text('80:g99')
+
+    $game_map.setup(80)
+    start_wait
+
+    assert_equal '80:g99;2;2;1', $sent_packets.last.data
+    refute $game_map.interpreter.running?
+    assert BSMP::ReadyGate.completed?('80:g99')
+  end
+  def test_map_change_rearms_completed_gates_and_clears_local_progress
+    BSMP::ReadyGate.mark_completed('80:g99')
+    BSMP::ReadyGate.apply_sync('80:g99', 2, 2, true)
+
+    $game_map.setup(79)
+    $game_map.setup(80)
+
+    refute BSMP::ReadyGate.completed?('80:g99')
+    refute BSMP::ReadyGate.done?('80:g99')
+    start_wait
+    assert $game_map.interpreter.running?
+    assert_equal '80:g99;1;2;0', $sent_packets.last.data
+  end
+  def test_map_change_withdraws_only_hosts_abandoned_confirmation
+    BSMP::Runtime.players = [2, 3]
+    BSMP::Session.instance_variable_set(:@peers, {2 => true, 3 => true})
+    BSMP::ReadyGate.signal('80:g99')
+    BSMP::Events.on_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE, 2, '80:g99'))
+
+    $game_map.setup(79)
+    assert_equal '80:g99;1;3;0', $sent_packets.last.data
+    BSMP::Events.on_packet(BasicNetworkPacket.new(BSMP::Protocol::READY_GATE, 3, '80:g99'))
+    assert_equal '80:g99;2;3;0', $sent_packets.last.data
+
+    $game_map.setup(80)
+    start_wait
+    assert_equal '80:g99;3;3;1', $sent_packets.last.data
+    refute $game_map.interpreter.running?
   end
   def test_cancel_and_retry_cannot_cross
     2.times do

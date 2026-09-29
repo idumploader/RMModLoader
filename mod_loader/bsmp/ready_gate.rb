@@ -71,9 +71,16 @@ module BSMP
         @completed[gate_id] = true
       end
 
-      # New map: re-arm every gate and drop stale tally / progress.
+      # A map visit is local, but the host tally belongs to the whole session:
+      # guests may already be waiting on the map the host is entering. Withdraw
+      # only the host's own abandoned confirmations and keep the guests' readiness.
       def reset_map
-        @host_sets = {}
+        if BSMP.host?
+          pid = BSMP::Runtime.server.server_user_id
+          @host_sets.keys.each do |gate_id|
+            host_remove(gate_id, pid) if @host_sets[gate_id].include?(pid)
+          end
+        end
         @progress  = {}
         @completed = {}
       end
