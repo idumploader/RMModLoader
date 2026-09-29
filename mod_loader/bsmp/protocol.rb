@@ -3,13 +3,13 @@
 module BSMP
   module Protocol
     MAJOR_VERSION = 2
-    MINOR_VERSION = 1
+    MINOR_VERSION = 2
 
     # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire
     # changes bump it); a peer MINOR is accepted iff it falls in this range on BOTH
     # sides (mutual acceptance). Divergence inside the range is fine.
-    ACCEPTED_MINOR_MIN = 1
-    ACCEPTED_MINOR_MAX = 1
+    ACCEPTED_MINOR_MIN = 2
+    ACCEPTED_MINOR_MAX = 2
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -41,7 +41,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 61. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 65. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -256,6 +256,13 @@ module BSMP
     HEARTBEAT = 59
     # Lobby chat: host attributes the name and fans out plain text to admitted peers.
     CHAT = 60
+
+    # Foreground event admission. Requests/releases/cancellations are guest->host;
+    # replies are host->one guest. All use the same reliable channel as world facts.
+    EVENT_LOCK_REQUEST = 61 # token;unit_id;local structural CRC
+    EVENT_LOCK_REPLY   = 62 # three length-framed blobs: token, mode, core world state
+    EVENT_LOCK_RELEASE = 63 # token; sent after the last world fact / array flush
+    EVENT_LOCK_CANCEL  = 64 # token; waiting request cancelled before executing
 
   end
 

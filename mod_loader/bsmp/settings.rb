@@ -60,6 +60,9 @@ module BSMP
       # disabling it just makes THIS peer re-fight, no desync). The sibling grouping for
       # "different events, same battle" lives in Config::BATTLE_EVENT_GROUPS (game data).
       :battle_dedup => true,
+      # Experimental foreground interaction locks. Host choice, captured when the
+      # lobby starts; peers adopt it from the initial world snapshot.
+      :event_locks => true,
     }
 
     # Typed accessors over the backing store; setters edit the working copy only

@@ -111,6 +111,9 @@ class Game_Interpreter
   end
   def setup(*); end
   def run; end
+  def update; end
+  def execute_command; end
+  def clear; end
   def setup_choices(*); end
   [101, 121, 125, 126, 127, 128, 201, 301, 337, 402].each do |id|
     define_method("command_#{id}") { ($gains ||= []) << [id, @params, BSMP::Loot.applying_loot] }

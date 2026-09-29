@@ -39,6 +39,8 @@ unless $imported["IDL-BSMP"]
       battle_recovery.rb
       ready_gate.rb
       autorun_mirror.rb
+      event_access.rb
+      event_locks.rb
       mod_menu.rb
       players_menu.rb
       beacon_fx.rb

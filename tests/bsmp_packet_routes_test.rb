@@ -93,9 +93,11 @@ class BSMPPacketRoutesTest < Minitest::Test
   end
   def test_every_control_route_has_explicit_direction_and_no_automatic_relay
     server_only = [P::HANDSHAKE_HELLO, P::WORLD_REQUEST, P::MAP_OWNERSHIP_REQUEST,
-                   P::MAP_OWNERSHIP_RELEASE, P::BATTLE_REQUEST]
+                   P::MAP_OWNERSHIP_RELEASE, P::BATTLE_REQUEST, P::EVENT_LOCK_REQUEST,
+                   P::EVENT_LOCK_RELEASE, P::EVENT_LOCK_CANCEL]
     client_only = [P::HANDSHAKE_WELCOME, P::HANDSHAKE_REJECT, P::WORLD_SNAPSHOT,
-                   P::KICK, P::MAP_OWNERSHIP_REPLY, P::PLAYER_JOINED, P::PLAYER_LEAVED]
+                   P::KICK, P::MAP_OWNERSHIP_REPLY, P::PLAYER_JOINED, P::PLAYER_LEAVED,
+                   P::EVENT_LOCK_REPLY]
     server_only.each do |type|
       assert E::HANDLERS[type][:server], type
       assert_nil E::HANDLERS[type][:client], type

@@ -100,6 +100,9 @@ module BSMP
 
         #--- Diagnostics --------------------------------------------------------
         menu.header("Diagnostics")
+        menu.toggle("Event locks (experimental)", bind(:event_locks).merge(
+                 :enabled => proc { !BSMP::Runtime.network_running? },
+                 :on_text => "ON", :off_text => "OFF"))
         menu.toggle("Debug log", bind(:debug))
         menu.toggle("Packet trace", bind(:debug_packets))
         menu.toggle("Log to file", bind(:log_to_file))

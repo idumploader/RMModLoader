@@ -52,6 +52,8 @@ module BSMP
     "bsmp.chat_hint" => "Enter: send   Esc: close   PgUp/PgDn: history",
     # --- co-op gates / turns ---
     "bsmp.ready_gate_wait"    => "Waiting for party  %d/%d", # here / needed
+    "bsmp.event_lock_wait"    => "Waiting for another interaction...  Cancel: Esc",
+    "bsmp.event_lock_consensus" => "This shared choice needs event locks disabled before joining the lobby.",
     "bsmp.battle_wait_others" => "Waiting for other players...",
     "bsmp.your_turn"          => "Your turn",
     # --- players menu overlay (players_menu.rb) ---
