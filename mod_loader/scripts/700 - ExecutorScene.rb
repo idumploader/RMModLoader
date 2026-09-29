@@ -8,7 +8,7 @@
 # default console commands (give/tp/bind/...) live in ExecutorDefaultCommands
 # (705); ModResetter provides reset.
 #
-# Dependencies: ModLoader::Keyboard (7), ModLoader input API.
+# Dependencies: ModLoader::Keyboard (7), InputCapture/TextInput/Clipboard (8).
 # Version gate: ModLoader.version != "2.4"
 # Defines: ExecutorModule, ExecutorEnvironment, Executor_Window, ExecutedCommand
 #==============================================================================
@@ -31,7 +31,9 @@ ModLoader::Hotkeys.register(:console,
 
 class Scene_Base
   def toggle_executor_window
-    return unless ModLoader::InputCapture.acquire(:console)
+    # Window_Selectable#initialize calls deactivate. Acquire only after creation,
+    # otherwise that call releases the capture and arms the key-release guard.
+    return if ModLoader::InputCapture.blocked? && ModLoader::InputCapture.owner != :console
     if @executor_window == nil or @executor_window.disposed?
       @executor_window = Executor_Window.new
       @executor_window.z = 1000
@@ -80,18 +82,21 @@ class Executor_Scene < Scene_MenuBase
 
   def create_executor_window
     @executor_window = Executor_Window.new
+    @executor_window.activate
   end
 
 end
 
 class Executor_Window < Window_Selectable
+  K = ModLoader::Keyboard
+
   def initialize
     super(0, 0, window_width, window_height)
     update_placement
     self.openness = 0
     open
 
-    @current_text = ''
+    replace_text('')
     @current_text_index = 0
 
     update_exec_symbols
@@ -132,6 +137,10 @@ class Executor_Window < Window_Selectable
     return Graphics.height / 4
   end
 
+  def line_height
+    [super, Font.default_size + 8].max
+  end
+
   def max_line_count
     return contents.rect.height / line_height
   end
@@ -164,41 +173,85 @@ class Executor_Window < Window_Selectable
       ExecutorModule::COMMANDS_HISTORY.shift
     end
 
-    @current_text = ''
+    replace_text('')
     @current_text_index = 0
   end
 
+  # Character indices follow Ruby's UTF-8 strings, including when editing a
+  # recalled command. Own the draft so insertion cannot mutate command history.
+  def replace_text(text)
+    @current_text = text.dup
+    @cursor_index = @current_text.length
+    @view_start = 0
+  end
+
+  def insert_text(text)
+    @current_text.insert(@cursor_index, text)
+    @cursor_index += text.length
+  end
+
   def check_new_symbols
+    return if check_clipboard_shortcut
+    changed = false
     for i in 0..0xFE do
-      if ModLoader.input_trigger?(i)
-        if i == ModLoader::Keyboard::BACK
-          # process separately
-        elsif i == ModLoader::Keyboard::RETURN
+      repeat_key = [K::BACK, K::DELETE, K::LEFT, K::RIGHT].include?(i)
+      if repeat_key ? ModLoader.input_repeat?(i) : ModLoader.input_trigger?(i)
+        if i == K::BACK
+          next if @cursor_index == 0
+          @cursor_index -= 1
+          @current_text.slice!(@cursor_index, 1)
+        elsif i == K::DELETE
+          @current_text.slice!(@cursor_index, 1)
+        elsif i == K::LEFT
+          @cursor_index = [@cursor_index - 1, 0].max
+        elsif i == K::RIGHT
+          @cursor_index = [@cursor_index + 1, @current_text.length].min
+        elsif i == K::HOME
+          @cursor_index = 0
+        elsif i == K::END
+          @cursor_index = @current_text.length
+        elsif i == K::RETURN
           execute_symbols
-        elsif i == ModLoader::Keyboard::UP and ExecutorModule::COMMANDS_HISTORY.count > 0 and @current_text_index < ExecutorModule::COMMANDS_HISTORY.count
+        elsif i == K::UP and @current_text_index < ExecutorModule::COMMANDS_HISTORY.count
           # next command
-          @current_text = ExecutorModule::COMMANDS_HISTORY[-(@current_text_index + 1)].command
+          replace_text(ExecutorModule::COMMANDS_HISTORY[-(@current_text_index + 1)].command)
           @current_text_index += 1
-        elsif i == ModLoader::Keyboard::DOWN and @current_text_index > 1
+        elsif i == K::DOWN and @current_text_index > 1
           # previous command
-          @current_text = ExecutorModule::COMMANDS_HISTORY[-(@current_text_index - 1)].command
+          replace_text(ExecutorModule::COMMANDS_HISTORY[-(@current_text_index - 1)].command)
           @current_text_index -= 1
-        elsif i == ModLoader::Keyboard::DOWN and @current_text_index == 1
+        elsif i == K::DOWN and @current_text_index == 1
           # empty command
-          @current_text = ""
+          replace_text('')
           @current_text_index -= 1
         else
-          # just accumulate character
-          @current_text += ModLoader::TextInput.character(i)
+          character = ModLoader::TextInput.character(i)
+          next if character.empty?
+          insert_text(character)
         end
-        update_exec_symbols
+        changed = true
       end
     end
+    update_exec_symbols if changed
+  end
 
-    if ModLoader.input_repeat?(ModLoader::Keyboard::BACK)
-      @current_text = @current_text[0...-1]
-      update_exec_symbols
+  def check_clipboard_shortcut
+    return false unless ModLoader.input_press?(K::CTRL)
+    return false if ModLoader.input_press?(K::ALT) # AltGr belongs to text input.
+    if ModLoader.input_trigger?(K::C)
+      ModLoader::Clipboard.write(@current_text)
+    elsif ModLoader.input_trigger?(K::V)
+      text = ModLoader::Clipboard.read
+      if text
+        # The console is a single-line editor. Keep pasted whitespace readable;
+        # inserting never evaluates, even if the clipboard contains newlines.
+        insert_text(text.gsub(/\r\n?|\n|\t/, ' ').gsub(/[[:cntrl:]]/, ''))
+        update_exec_symbols
+      end
+    else
+      return false
     end
+    true
   end
 
   def max_command_count
@@ -206,16 +259,61 @@ class Executor_Window < Window_Selectable
   end
 
   def update_exec_symbols
-    contents.fill_rect(0, 0, window_width, window_height, Color.new(0, 0, 0, 0))
-
-    rect = Rect.new
-    rect.x = 0
-    rect.y = 0
-    rect.width = window_width
-    rect.height = line_height
-
+    contents.clear
+    rect = Rect.new(0, 0, contents.width, line_height)
     draw_history(rect)
-    draw_text(rect, '>>> ' + @current_text, 0)
+    draw_input(rect)
+  end
+
+  # Find the longest prefix which fits at its normal size. Binary search keeps
+  # long pasted/recalled commands from measuring every possible substring.
+  def fitting_end(start, limit, width)
+    low, high = start, limit
+    while low < high
+      middle = (low + high + 1) / 2
+      if text_size(@current_text[start...middle]).width <= width
+        low = middle
+      else
+        high = middle - 1
+      end
+    end
+    low
+  end
+
+  def fitting_start(limit, width)
+    low, high = 0, limit
+    while low < high
+      middle = (low + high) / 2
+      if text_size(@current_text[middle...limit]).width <= width
+        high = middle
+      else
+        low = middle + 1
+      end
+    end
+    low
+  end
+
+  def draw_input(rect)
+    prompt_width = text_size('>>> ').width + 4
+    draw_text(rect.x, rect.y, prompt_width, rect.height, '>>> ')
+    x = rect.x + prompt_width
+    width = rect.width - prompt_width
+    # Reserve the caret and the glyph outline at the right edge. Only the visible
+    # slice changes; evaluation and history always receive the complete command.
+    available = [width - 4, 0].max
+    @view_start = [@view_start, @cursor_index].min
+    if text_size(@current_text[@view_start..-1]).width <= available
+      # Deleting the tail should reveal the hidden prefix again as space frees up.
+      @view_start = fitting_start(@current_text.length, available)
+    else
+      @view_start = [@view_start, fitting_start(@cursor_index, available)].max
+    end
+    last = fitting_end(@view_start, @current_text.length, available)
+    draw_text(x, rect.y, width, rect.height, @current_text[@view_start...last])
+    caret_x = x + text_size(@current_text[@view_start...@cursor_index]).width
+    caret_height = [contents.font.size, rect.height].min
+    contents.fill_rect(caret_x, rect.y + (rect.height - caret_height) / 2,
+                       2, caret_height, contents.font.color)
   end
 
   def draw_history(rect)
