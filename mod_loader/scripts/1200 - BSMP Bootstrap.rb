@@ -38,6 +38,10 @@ unless $imported["IDL-BSMP"]
       battle_messages.rb
       battle_recovery.rb
       ready_gate.rb
+      story_interpreter.rb
+      story_votes.rb
+      story_sequence.rb
+      story_vote_ui.rb
       autorun_mirror.rb
       event_access.rb
       event_locks.rb

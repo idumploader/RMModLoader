@@ -68,11 +68,24 @@ module Graphics
 end
 Color = Struct.new(:red, :green, :blue, :alpha)
 class Window_Base; end
+class Window_ChoiceList < Window_Base
+  def start; end
+  def command_enabled?(*); true; end
+  def call_ok_handler; end
+  def call_cancel_handler; end
+  def draw_item(*); end
+  def update; end
+  def dispose; end
+end
 class Window_Selectable < Window_Base; end
 class Window_BattleEnemy < Window_Selectable; end
 class Window_Message < Window_Base
   def update_fiber; end
   def input_pause; end
+  def input_choice
+    @choice_window.start
+    Fiber.yield while @choice_window.active
+  end
 end
 class Window_BattleLog < Window_Base
   def add_text(*); end
@@ -97,11 +110,13 @@ class Game_Event < Game_Character
   def erase; @erased = true; end
   def check_event_trigger_auto; end
   def setup_page_settings; end
+  def clear_starting_flag; @starting = false; end
 end
 class Game_Map
   attr_accessor :map_id, :events
   def setup(*); end
   def setup_starting_event; end
+  def setup_starting_map_event; end
   def change_battleback(*); end
 end
 class Game_Interpreter
@@ -115,7 +130,8 @@ class Game_Interpreter
   def execute_command; end
   def clear; end
   def setup_choices(*); end
-  [101, 121, 125, 126, 127, 128, 201, 301, 337, 402].each do |id|
+  def operate_variable(*); end
+  [101, 111, 121, 122, 125, 126, 127, 128, 201, 301, 337, 402].each do |id|
     define_method("command_#{id}") { ($gains ||= []) << [id, @params, BSMP::Loot.applying_loot] }
   end
 end
@@ -130,6 +146,8 @@ class Game_Party
   def add_spirit(id); ($spirits ||= []) << [id, BSMP::WorldSync.applying_fact]; end
 end
 class Game_Message
+  attr_accessor :choice_proc, :choice_cancel_type, :choice_enables, :choice_help,
+    :choices
   def clear; end
   def add(*); end
 end
@@ -139,12 +157,15 @@ class Game_Screen
   def start_shake(*); end
 end
 class Game_Switches
+  def [](*); false; end
   def []=(*); end
 end
 class Game_Variables
+  def [](*); 0; end
   def []=(*); end
 end
 class Game_SelfSwitches
+  def [](*); false; end
   def []=(*); end
 end
 class Spriteset_Map

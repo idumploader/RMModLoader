@@ -16,6 +16,9 @@ class BSMPPacketRoutesTest < Minitest::Test
     R.server.instance_variable_set(:@server_user_id, 1)
     R.client.instance_variable_set(:@server_user_id, 1)
     BSMP::MapAuthority.server_map_owners.clear
+    BSMP::StoryInterpreter.reset
+    BSMP::StoryVotes.reset
+    BSMP::StorySequence.reset
     @sent = []
   end
   def from_guest(type, data = '', sender = 42)
@@ -111,6 +114,75 @@ class BSMPPacketRoutesTest < Minitest::Test
     end
     assert_equal [P::HANDSHAKE_HELLO], E::HANDLERS.keys.select { |id| E::HANDLERS[id][:admission] == :handshake }
   end
+
+  def test_story_steps_follow_the_authenticated_run_after_map_ownership_changes
+    $game_map = nil
+    s = BSMP::StoryInterpreter
+    payload = s.encode('story', 'root:2:battle:1', 'battle', 2)
+    from_guest(P::STORY_STEP, payload) # No admitted start yet.
+    assert_empty @sent
+    BSMP::MapAuthority.server_map_owners[93] = 42
+    from_guest(P::AUTORUN_START, '93;48;1;story')
+    @sent.clear
+    BSMP::MapAuthority.server_map_owners[93] = 77
+    from_guest(P::STORY_STEP, payload, 77) # New owner cannot take over this run.
+    assert_empty @sent
+    from_guest(P::STORY_STEP, payload)
+    assert_equal [[77, P::STORY_STEP, 42, payload]], @sent
+    @sent.clear
+    from_guest(P::STORY_STEP, s.encode('story', '', 'end', nil))
+    assert_equal 1, @sent.size
+    @sent.clear
+    from_guest(P::STORY_STEP, payload)
+    assert_empty @sent
+  end
+
+  def test_story_codec_rejects_truncated_and_oversized_steps
+    s = BSMP::StoryInterpreter
+    data = s.encode('run', 'root:2:battle:1', 'battle', 2)
+    assert_equal ['run', 'root:2:battle:1', 'battle', 2], s.decode(BasicNetworkPacket.new(P::STORY_STEP, 42, data))
+    (0...data.bytesize).each do |size|
+      assert_nil s.decode(BasicNetworkPacket.new(P::STORY_STEP, 42, data[0, size]))
+    end
+    ["\x02\xff\xff\xff\x7f".b, "\x00" + "\xff" * 20,
+     s.encode('run', 'step', 'transfer', [0, -1, 0, 0, 2, 2]),
+     s.encode('run', 'step', 'branch', 123)].each do |bytes|
+      assert_nil s.decode(BasicNetworkPacket.new(P::STORY_STEP, 42, bytes))
+    end
+  end
+
+  def test_votes_relay_only_for_admitted_run_members_and_results_wait_for_votes
+    $game_map = nil # The lobby host relays but is not a voter on this map.
+    v = BSMP::StoryVotes
+    key = 'root:2:choice:1'
+    menu = v.encode('vote', key, 'open', [[42, 77], [['A', 0, true], ['B', 1, true]], -1])
+    from_guest(P::STORY_VOTE, menu)
+    assert_empty @sent
+    BSMP::MapAuthority.server_map_owners[108] = 42
+    from_guest(P::AUTORUN_START, '108;1;1;vote')
+    @sent.clear
+    from_guest(P::STORY_VOTE, menu)
+    assert_equal [[77, P::STORY_VOTE, 42, menu]], @sent.map { |row| row[0, 3] + [row[3].b] }
+    BSMP::MapAuthority.server_map_owners[108] = 77
+    @sent.clear
+    from_guest(P::STORY_VOTE, menu, 77) # Owning the map does not own this run.
+    from_guest(P::STORY_VOTE, v.encode('vote', key, 'result', [42, 0]))
+    from_guest(P::STORY_VOTE, v.encode('vote', key, 'cast', [42, 0]), 88)
+    assert_empty @sent
+    from_guest(P::STORY_VOTE, v.encode('vote', key, 'cast', [42, 0]))
+    from_guest(P::STORY_VOTE, v.encode('vote', key, 'cast', [42, 1]), 77)
+    assert_equal [77, 42], @sent.map(&:first)
+    @sent.clear
+    from_guest(P::STORY_VOTE, v.encode('vote', key, 'cast', [42, 1])) # Duplicate vote.
+    from_guest(P::STORY_VOTE, v.encode('vote', key, 'result', [42, 0]), 77)
+    assert_empty @sent
+    result = v.encode('vote', key, 'result', [42, 1])
+    from_guest(P::STORY_VOTE, result)
+    assert_equal [[77, P::STORY_VOTE, 42, result]], @sent
+    @sent.clear
+    from_guest(P::STORY_VOTE, result)
+    assert_empty @sent
+  end
   def test_registration_rejects_duplicates_and_misspelled_options
     handler = proc { |packet| }
     assert_raises(ArgumentError) { E.register(P::CHAT, handler) }
@@ -118,5 +190,35 @@ class BSMPPacketRoutesTest < Minitest::Test
     assert_raises(ArgumentError) { E.register(9999, :relay => :others, :client => handler) }
     assert_raises(ArgumentError) { E.register(9999, :server => handler, :admission => :everyone) }
     refute E::HANDLERS.key?(9999)
+  end
+
+  def test_story_sequence_roster_and_completion_are_bound_to_original_author
+    $game_map = nil
+    q = BSMP::StorySequence
+    roster = q.encode('intro', 'open', [42, 77])
+    from_guest(P::STORY_SEQUENCE, roster)
+    assert_empty @sent
+    BSMP::MapAuthority.server_map_owners[93] = 42
+    from_guest(P::AUTORUN_START, '93;48;1;intro')
+    @sent.clear
+    from_guest(P::STORY_SEQUENCE, roster)
+    assert_equal 1, @sent.size
+    @sent.clear
+    BSMP::MapAuthority.server_map_owners[93] = 77
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'release', [42]))
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'ready', [42]), 88)
+    assert_empty @sent
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'ready', [42]), 77)
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'ready', [42]))
+    assert_equal 2, @sent.size
+    @sent.clear
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'release', [42]), 77)
+    assert_empty @sent
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'release', [42]))
+    assert_equal 1, @sent.size
+    @sent.clear
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'ready', [42]))
+    from_guest(P::STORY_SEQUENCE, q.encode('intro', 'release', [42]))
+    assert_empty @sent
   end
 end

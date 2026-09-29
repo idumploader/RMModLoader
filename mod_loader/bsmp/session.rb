@@ -173,6 +173,10 @@ module BSMP
 
       def peer_count; @peers.size; end
 
+      def local_id
+        BSMP.host? ? Runtime.server.server_user_id : @local_id
+      end
+
       def peer_joined(id, nickname)
         return if @peers.key?(id)
         @peers[id] = true
@@ -188,6 +192,7 @@ module BSMP
         disconnect(:replaced) unless @state == :disconnected
         @generation += 1
         @role, @reason, @detail = role, nil, nil
+        @local_id = nil
         @hello_sent = @accepted = @announced = @world_synced = false
         @pending_world = nil
         @awaiting_world = false
@@ -232,8 +237,12 @@ module BSMP
         BSMP::Runtime.client.send_packet(BasicNetworkPacket.new(Protocol::HANDSHAKE_HELLO, 0, Handshake.hello))
       end
 
-      def accepted
+      def accepted(identity)
         return if @role != :guest || @accepted
+        return unless identity =~ /\A[1-9]\d{0,19}\z/
+        # The transport authenticates this peer's Steam ID on the host. The
+        # native Ruby API has no local-ID getter, so WELCOME returns that ID.
+        @local_id = identity.to_i
         @accepted = true
         transition(:synchronizing)
         emit(:connected)
@@ -259,6 +268,7 @@ module BSMP
           end
         end
         @role = nil
+        @local_id = nil
         @hello_sent = @accepted = @announced = @world_synced = false
         @pending_world = nil
         @awaiting_world = false
@@ -343,7 +353,7 @@ module BSMP
           return
         end
         BSMP.debug_log { "Accepting #{user_id}" }
-        server.send_control(user_id, Protocol::HANDSHAKE_WELCOME, "")
+        server.send_control(user_id, Protocol::HANDSHAKE_WELCOME, user_id.to_s)
         existing = server.find_client(user_id)
         if existing
           # Re-HELLO from an already-onboarded guest: its earlier WELCOME or our join
@@ -392,7 +402,7 @@ BSMP::Events.register(BSMP::Protocol::HANDSHAKE_HELLO,
   :admission => :handshake,
   :server => proc { |packet| BSMP::Session.handle_hello(packet.from_id, packet) })
 BSMP::Events.register(BSMP::Protocol::HANDSHAKE_WELCOME,
-  :client => proc { |packet| BSMP::Session.accepted })
+  :client => proc { |packet| BSMP::Session.accepted(packet.data) })
 BSMP::Events.register(BSMP::Protocol::HANDSHAKE_REJECT,
   :client => proc { |packet| BSMP::Session.disconnect(:rejected, packet.data) })
 BSMP::Events.register(BSMP::Protocol::WORLD_SNAPSHOT,

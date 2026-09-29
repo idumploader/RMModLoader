@@ -189,4 +189,49 @@ class BSMPWorldTest < Minitest::Test
       end
     end
   end
+
+  def test_guest_waits_for_map_grant_and_ignores_reply_for_previous_map
+    sent = []
+    A.owned_map_id, A.map_owner_here = 93, true
+    BSMP.stub(:host?, false) do
+      BSMP.stub(:guest?, true) do
+        BSMP::Runtime.stub(:send_packet, proc { |packet| sent << packet }) do
+          A.on_map_setup(108)
+          refute A.map_owner_here?
+          A.on_map_ownership_reply(BasicNetworkPacket.new(23, 1, '93;1'))
+          refute A.map_owner_here?
+          assert_equal 108, A.owned_map_id
+          A.on_map_ownership_reply(BasicNetworkPacket.new(23, 1, '108;0'))
+          refute A.map_owner_here?
+          A.on_map_ownership_reply(BasicNetworkPacket.new(23, 1, '108;1'))
+          assert A.map_owner_here?
+        end
+      end
+    end
+    assert_equal [BSMP::Protocol::MAP_OWNERSHIP_RELEASE, BSMP::Protocol::MAP_OWNERSHIP_REQUEST], sent.map(&:type)
+  end
+
+  def test_latched_autorun_is_rechecked_before_start_and_unconditional_story_is_owned
+    event = Game_Event.new
+    event.instance_variable_set(:@id, 5)
+    event.instance_variable_set(:@trigger, 3)
+    event.instance_variable_set(:@bsmp_world_owned, false)
+    event.instance_variable_set(:@starting, true)
+    $game_map = Game_Map.new
+    $game_map.map_id, $game_map.events = 169, {5 => event}
+    consumed = []
+    original = proc { consumed << event if event.instance_variable_get(:@starting) }
+    BSMP::Runtime.stub(:network_running?, true) do
+      $game_map.stub(:bsmp_world_setup_starting_map_event, original) do
+        assert event.bsmp_profiled_story_event?
+        assert BSMP::AutorunMirror.eligible?(event)
+        $game_map.setup_starting_map_event
+        assert_empty consumed
+        A.map_owner_here = true
+        event.instance_variable_set(:@starting, true)
+        $game_map.setup_starting_map_event
+        assert_equal [event], consumed
+      end
+    end
+  end
 end

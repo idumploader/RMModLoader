@@ -59,7 +59,7 @@ class BSMPSessionTest < Minitest::Test
   def guest(accepted = true)
     BSMP::Runtime.client.join_lobby(77)
     BSMP::Runtime.client.send(:on_lobby_enter, 1, 77, false)
-    receive(P::HANDSHAKE_WELCOME) if accepted
+    receive(P::HANDSHAKE_WELCOME, '20') if accepted
   end
 
   def host
@@ -82,8 +82,9 @@ class BSMPSessionTest < Minitest::Test
     assert_equal 0, $announcements
     30.times { S.update }
     assert_equal [P::HANDSHAKE_HELLO] * 2, sent_types
-    receive(P::HANDSHAKE_WELCOME)
+    receive(P::HANDSHAKE_WELCOME, '20')
     assert_equal :synchronizing, S.state
+    assert_equal 20, S.local_id
     assert_equal 1, $announcements
     applied = []
     BSMP::WorldSnapshot.stub(:ready?, true) do
@@ -361,6 +362,25 @@ class BSMPSessionTest < Minitest::Test
     assert_equal 1, BSMP::Runtime.server.clients.size
     assert_equal 1, sent_types.count(P::WORLD_SNAPSHOT)
     assert_equal 2, sent_types.count(P::HANDSHAKE_WELCOME)
+    welcomes = $sent.select { |args| args[2].type == P::HANDSHAKE_WELCOME }
+    assert_equal ['20', '20'], welcomes.map { |args| BSMP::Wire.unpack(args[2].data) }
+  end
+
+  def test_local_identity_is_authenticated_by_welcome_and_cleared_on_exit
+    guest(false)
+    ['', '0', '-20', '20garbage'].each { |data| receive(P::HANDSHAKE_WELCOME, data) }
+    assert_nil S.local_id
+    assert_equal :connecting, S.state
+    receive(P::HANDSHAKE_WELCOME, '20', 777) # A non-host cannot assign our ID.
+    assert_nil S.local_id
+    receive(P::HANDSHAKE_WELCOME, '20')
+    assert_equal 20, S.local_id
+    receive(P::HANDSHAKE_WELCOME, '30') # Duplicate WELCOME cannot reassign it.
+    assert_equal 20, S.local_id
+    S.disconnect
+    assert_nil S.local_id
+    host
+    assert_equal BSMP::Runtime.server.server_user_id, S.local_id
   end
   def test_pending_disconnect_never_runs_local_battle_actions_before_deferred_exit
     guest

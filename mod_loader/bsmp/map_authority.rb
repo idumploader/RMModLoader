@@ -36,7 +36,8 @@ module BSMP
 
     # Called from Runtime polling and network join/announce: release the previous map's
     # ownership (if we held it) and request the new one. Host claims locally; guests
-    # ask the registrar. Optimistically assumes grant; the reply corrects if not.
+    # ask the registrar. A guest must wait for the grant before starting world
+    # autoruns, otherwise two peers can author the same scene during the round trip.
     def self.on_map_setup(map_id)
       release_owned_map if @owned_map_id and @owned_map_id != map_id
       @owned_map_id = map_id
@@ -44,6 +45,7 @@ module BSMP
       if BSMP.host?
         @map_owner_here = host_claim_map(map_id)
       elsif BSMP.guest?
+        @map_owner_here = false
         BSMP::Runtime.send_packet(BasicNetworkPacket.new(Protocol::MAP_OWNERSHIP_REQUEST, 0, map_id.to_s))
       else
         @map_owner_here = true  # single-player / offline: always owner
@@ -66,6 +68,7 @@ module BSMP
     def self.on_map_ownership_reply(packet)
       parts = packet.data.split(';')
       map_id = parts[0].to_i
+      return unless map_id == @owned_map_id
       granted = parts[1] == '1'
       snapshot = parts[2..-1]
       if granted

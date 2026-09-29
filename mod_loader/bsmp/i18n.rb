@@ -52,6 +52,13 @@ module BSMP
     "bsmp.chat_hint" => "Enter: send   Esc: close   PgUp/PgDn: history",
     # --- co-op gates / turns ---
     "bsmp.ready_gate_wait"    => "Waiting for party  %d/%d", # here / needed
+    "bsmp.vote_progress"      => "Votes: %d/%d",
+    "bsmp.vote_wait"          => "Waiting for votes: %d/%d",
+    "bsmp.vote_tie_choose"    => "Tie: choose a leading answer",
+    "bsmp.vote_tie_wait"      => "Tie: waiting for the scene leader",
+    "bsmp.vote_result"        => "Voting result",
+    "bsmp.story_wait"         => "Waiting for party: %d/%d",
+    "bsmp.story_wait_author"  => "Waiting for the scene leader...",
     "bsmp.event_lock_wait"    => "Waiting for another interaction...  Cancel: Esc",
     "bsmp.event_lock_consensus" => "This shared choice needs event locks disabled before joining the lobby.",
     "bsmp.battle_wait_others" => "Waiting for other players...",

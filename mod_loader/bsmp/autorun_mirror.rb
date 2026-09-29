@@ -2,11 +2,15 @@
 # A received page is pinned even if replicated flags have already selected its
 # terminal page. This is execution mirroring, NOT deterministic scene lockstep:
 # ordinary variable writes and choices still follow the existing BSMP rules.
+# Explicit StoryInterpreter profiles add authoritative decisions and one writer.
 
 module BSMP
   module AutorunMirror
-    def self.reset
-      @runs.each_value { |run| run[:cancelled] = true } if @runs
+    def self.reset(changing_map = false)
+      @runs.each_value do |run|
+        run[:cancelled] = true unless changing_map && run[:story] && run[:started]
+        StoryInterpreter.discard(run) if run[:story] && run[:cancelled]
+      end if @runs
       @queue = []
       @runs = {}
       @map = $game_map
@@ -18,7 +22,8 @@ module BSMP
     end
 
     def self.eligible?(event)
-      event && event.bsmp_world_owned_event? && !event.bsmp_shared_cutscene_event?
+      event && !event.bsmp_shared_cutscene_event? && (event.bsmp_world_owned_event? ||
+        event.bsmp_profiled_story_event?)
     end
 
     def self.pages(event)
@@ -36,6 +41,7 @@ module BSMP
       @epoch ||= (Time.now.to_f * 1000000).to_i
       token = "#{@epoch}-#{@serial}"
       run = { :token => token, :map => $game_map.map_id, :mirror => false, :battle => 0 }
+      StoryInterpreter.attach(run, event_id, page)
       BSMP::Runtime.send_packet(BasicNetworkPacket.new(Protocol::AUTORUN_START, 0,
         "#{run[:map]};#{event_id};#{page};#{token}"))
       BSMP.debug_log { "autorun send #{run[:map]}/#{event_id} page=#{page} run=#{token}" }
@@ -43,7 +49,9 @@ module BSMP
     end
 
     def self.receive(packet)
-      return unless BSMP::Runtime.network_running? && $game_map
+      return unless BSMP::Runtime.network_running?
+      StoryInterpreter.observe_start(packet)
+      return unless $game_map
       prepare
       fields = packet.data.to_s.split(';')
       return unless fields.size == 4 && fields[0, 3].all? { |s| s =~ /\A\d+\z/ }
@@ -57,6 +65,7 @@ module BSMP
       return if @runs.key?(key)
       run = { :token => fields[3], :source => packet.from_id, :map => map, :event => event_id,
         :list => definition.list, :mirror => true, :battle => 0, :results => {} }
+      return if StoryInterpreter.attach(run, event_id, page) == false
       @runs[key] = run
       @queue << run
       BSMP.debug_log { "autorun queued #{map}/#{event_id} page=#{page} run=#{fields[3]}" }
@@ -75,12 +84,19 @@ module BSMP
     def self.next_run
       prepare
       @queue.reject! { |run| run[:cancelled] }
-      @queue.shift if BSMP::Runtime.network_running?
+      if BSMP::Runtime.network_running?
+        run = @queue.shift
+        run[:started] = true if run
+        run
+      end
     end
 
     def self.cancel_sender(id)
       return unless @runs
-      @runs.each_value { |run| run[:cancelled] = true if run[:source] == id }
+      @runs.each_value do |run|
+        next if run[:story] && run[:story][:ended]
+        run[:cancelled] = true if run[:source] == id
+      end
     end
 
     Events.register(Protocol::AUTORUN_START, method(:receive),
@@ -96,7 +112,7 @@ class Game_Map
   alias bsmp_autorun_setup setup
   def setup(map_id)
     bsmp_autorun_setup(map_id)
-    BSMP::AutorunMirror.reset
+    BSMP::AutorunMirror.reset(true)
   end
 
   alias bsmp_autorun_setup_starting setup_starting_event
@@ -128,7 +144,27 @@ class Game_Interpreter
       run = BSMP::AutorunMirror.announce(@list, @event_id)
     end
     @bsmp_autorun_context = run
-    bsmp_autorun_run
+    if run && run[:story]
+      @bsmp_story_path ||= 'root'
+      @bsmp_local_ce = true
+      begin
+        if @depth == 0 && BSMP::StorySequence.enabled?(run)
+          BSMP::StorySequence.execute(self, run) { bsmp_autorun_run }
+        else
+          bsmp_autorun_run
+        end
+      rescue BSMP::StoryInterpreter::Cancelled => error
+        raise if @depth > 0
+        run[:cancelled] = true
+        BSMP.log("[Story] cancelled #{run[:token]}: #{error.message}\n")
+        @fiber = nil
+      ensure
+        BSMP::StorySequence.finish(run) if @depth == 0
+        BSMP::StoryInterpreter.finish(run) if @depth == 0
+      end
+    else
+      bsmp_autorun_run
+    end
   ensure
     @bsmp_autorun_context = nil
   end
@@ -142,6 +178,13 @@ class Game_Interpreter
     return bsmp_autorun_command_301 unless run && BSMP::Runtime.network_running?
     run[:battle] += 1
     ordinal = run[:battle]
+    if run[:story]
+      @branch[@indent] = bsmp_story_decision('battle') do
+        bsmp_autorun_command_301
+        @branch[@indent]
+      end
+      return
+    end
     if run[:mirror]
       until run[:results].key?(ordinal)
         unless !run[:cancelled] && BSMP::Runtime.network_running? && $game_map.map_id == run[:map]

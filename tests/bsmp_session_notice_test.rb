@@ -53,7 +53,7 @@ class BSMPSessionNoticeTest < Minitest::Test
     S.instance_variable_set(:@detail, 'overwritten')
     S.flush_deferred
     U.update_session_notice
-    assert_includes $message_boxes.first, 'Your BSMP: 2.2'
+    assert_includes $message_boxes.first, 'Your BSMP: 2.5'
     assert_includes $message_boxes.first, 'Host BSMP: 1.x'
     refute_includes $message_boxes.first, 'overwritten'
   end

@@ -57,6 +57,7 @@ class BSMPProtocolTest < Minitest::Test
       BATTLE_MSG_CLOSE BATTLE_LOG SPIRIT_GAIN BATTLE_BACK STORY_TRANSFER LOOT_CLAIM KICK
       AUTORUN_START AUTORUN_BATTLE_RESULT HEARTBEAT CHAT
       EVENT_LOCK_REQUEST EVENT_LOCK_REPLY EVENT_LOCK_RELEASE EVENT_LOCK_CANCEL
+      STORY_STEP STORY_VOTE STORY_SEQUENCE
     ]
     names.each_with_index do |name, id|
       next if name == 'RESERVED'
@@ -67,7 +68,7 @@ class BSMPProtocolTest < Minitest::Test
   end
 
   def test_registered_packet_set_and_single_registration
-    expected = (1..64).to_a - [4, 36, 37, 38, 39]
+    expected = (1..67).to_a - [4, 36, 37, 38, 39]
     assert_equal expected, BSMP::Events::HANDLERS.keys.sort
     assert_equal({}, REGISTRATION_WRITES.select { |id, count| count != 1 })
     assert_same BSMP::Players, BSMP::Events::HANDLERS[1][:client].receiver
@@ -104,10 +105,13 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 1, BSMP.settings.lobby_type
     assert_equal 300, BSMP.settings.battle_watchdog_frames
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
-    peer = {:major => 2, :minor => 2, :accept_min => 2, :accept_max => 2}
+    peer = {:major => 2, :minor => 5, :accept_min => 5, :accept_max => 5}
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     assert BSMP::Handshake.validate(peer)[0]
-    assert_equal ['2', '2', '2', '2'], BSMP::Handshake.hello.split(';')[0, 4]
+    assert_equal ['2', '5', '5', '5'], BSMP::Handshake.hello.split(';')[0, 4]
+    refute BSMP::Handshake.validate(peer.merge(:minor => 4, :accept_min => 4, :accept_max => 4))[0]
+    refute BSMP::Handshake.validate(peer.merge(:minor => 3, :accept_min => 3, :accept_max => 3))[0]
+    refute BSMP::Handshake.validate(peer.merge(:minor => 2, :accept_min => 2, :accept_max => 2))[0]
     refute BSMP::Handshake.validate(peer.merge(:minor => 1, :accept_min => 1, :accept_max => 1))[0]
     assert_equal [false, 'protocol major 1 != 2'], BSMP::Handshake.validate(peer.merge(:major => 1))
     refute BSMP::Handshake.validate(peer.merge(:major => 3))[0]

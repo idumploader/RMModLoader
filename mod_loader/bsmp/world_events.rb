@@ -20,6 +20,10 @@ class Game_Event < Game_Character
     @bsmp_world_owned = !@event.nil? && @event.pages.any? { |pg| BSMP::WorldPolicy.world_owned_condition?(pg.condition) }
   end
 
+  def bsmp_profiled_story_event?
+    BSMP::Config::STORY_INTERPRETER_PAGES.any? { |row| row[0, 2] == [$game_map.map_id, @id] }
+  end
+
   # A non-owner guest skips running the map-owner's autorun/parallel pages. The map
   # owner (host or guest who was granted the map) keeps them running — that's how a
   # guest-owner's BS2 mob respawn page (parallel, gated on a synced self-switch)
@@ -33,7 +37,7 @@ class Game_Event < Game_Character
     return false if BSMP::MapAuthority.map_owner_here?  # map owner runs its world events
     return false if @trigger != 3 and @trigger != 4 # != autorun && != parallel
     return false if bsmp_shared_cutscene_event?  # story scene every peer watches
-    bsmp_world_owned_event?
+    bsmp_world_owned_event? || (@trigger == 3 && bsmp_profiled_story_event?)
   end
 
   # Listed in Config::SHARED_CUTSCENE_EVENTS: an idempotent story cutscene the guest
@@ -59,4 +63,14 @@ class Game_Event < Game_Character
     @interpreter = nil if bsmp_suppress_world_event?
   end
 
+end
+
+class Game_Map
+  alias bsmp_world_setup_starting_map_event setup_starting_map_event
+  def setup_starting_map_event
+    # An autorun can have latched @starting during map construction, before the
+    # ownership reply arrived. Recheck at consumption, not only at event update.
+    @events.each_value { |event| event.clear_starting_flag if event.bsmp_suppress_world_event? }
+    bsmp_world_setup_starting_map_event
+  end
 end

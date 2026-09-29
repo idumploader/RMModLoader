@@ -3,13 +3,13 @@
 module BSMP
   module Protocol
     MAJOR_VERSION = 2
-    MINOR_VERSION = 2
+    MINOR_VERSION = 5
 
     # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire
     # changes bump it); a peer MINOR is accepted iff it falls in this range on BOTH
     # sides (mutual acceptance). Divergence inside the range is fine.
-    ACCEPTED_MINOR_MIN = 2
-    ACCEPTED_MINOR_MAX = 2
+    ACCEPTED_MINOR_MIN = 5
+    ACCEPTED_MINOR_MAX = 5
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -41,7 +41,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 65. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 68. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -64,7 +64,8 @@ module BSMP
     SAVE_CONTENTS_PART = 10
 
     # Handshake / world-transfer control messages. Point-to-point host<->guest,
-    # handled directly in Client/Server#on_packet_read (NOT relayed, NOT in HANDLERS).
+    # registered as explicit Session routes, never relayed. WELCOME carries the
+    # recipient's authenticated Steam ID as decimal text (protocol 2.4+).
     HANDSHAKE_HELLO   = 11
     HANDSHAKE_WELCOME = 12
     HANDSHAKE_REJECT  = 13
@@ -263,6 +264,21 @@ module BSMP
     EVENT_LOCK_REPLY   = 62 # three length-framed blobs: token, mode, core world state
     EVENT_LOCK_RELEASE = 63 # token; sent after the last world fact / array flush
     EVENT_LOCK_CANCEL  = 64 # token; waiting request cancelled before executing
+
+    # Profiled autorun decisions, addressed by original run + CE call path.
+    # Typed WorldSnapshot value: [token, command_key, kind, value].
+    STORY_STEP = 65
+
+    # Story author -> peers: open/result/drop; participant -> author (relayed): cast.
+    # StoryInterpreter typed envelope [token, command_key, operation, payload].
+    # open: [members, [[label, branch_id, enabled], ...], cancel_index];
+    # cast: [author_id, displayed_index]; result/drop: [author_id, index/peer_id].
+    STORY_VOTE = 66
+
+    # Whole story sequence roster and completion barrier. Same typed envelope:
+    # [token, "", operation, payload]. Author->peers open: [member_id, ...];
+    # participant->peers ready: [author_id]; author->peers release: [author_id].
+    STORY_SEQUENCE = 67
 
   end
 

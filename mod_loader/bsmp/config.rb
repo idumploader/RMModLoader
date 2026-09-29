@@ -355,6 +355,24 @@ module BSMP
                      #  sets var272=2 + self-switch A. Pure idempotent story beat.
     }
 
+    # Experimental single-writer story runs: [map, event, zero-based page].
+    # Explicit common events inherit the run across transfers. Authored links
+    # below also retain it across the introductory autorun pages.
+    STORY_INTERPRETER_PAGES = [[93, 48, 1], [169, 5, 0], [108, 1, 0], [108, 1, 1], [108, 1, 2]]
+
+    # Follow the original autorun pages with fresh child interpreters, retaining
+    # the author, participants and table view until the entire introduction ends.
+    # Values name the next map/event; the author selects its actual current page.
+    STORY_CONTINUATIONS = {
+      [93, 48, 1] => [169, 5],
+      [169, 5, 0] => [108, 1],
+      [108, 1, 0] => [108, 1],
+      [108, 1, 1] => [108, 1],
+      [108, 1, 2] => nil
+    }
+
+    STORY_VOTE_RESULT_SECONDS = 1.5
+
     # --- Per-map-event switch-broadcast filter (ControlSwitches command_121) ---
     # Some MAP events toggle a SHARED switch in a way that is partly world progress and
     # partly per-player. The ferry docks are the case: switch 90-96 ON = "dock discovered"
