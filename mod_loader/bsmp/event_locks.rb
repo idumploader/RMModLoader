@@ -63,6 +63,7 @@ module BSMP
     end
 
     def self.reset
+      @local.each_value { |run| close_wait_window(run) } if @local
       @local = {}
       @current = nil
       @host_enabled = true
@@ -204,6 +205,7 @@ module BSMP
     end
 
     def self.close_wait_window(run)
+      ModLoader::InputCapture.release(:event_lock_wait) if run.delete(:input_captured)
       window = run.delete(:window)
       window.dispose if window
     end
@@ -230,7 +232,10 @@ module BSMP
       while run[:status] == :waiting
         raise Cancelled unless alive?(run)
         run[:window] ||= wait_window
-        if Input.trigger?(:B)
+        # Raw input belongs to this wait only after acquiring capture. Release
+        # keeps the closing key muted until key-up, including the map's menu.
+        run[:input_captured] ||= ModLoader::InputCapture.acquire(:event_lock_wait)
+        if run[:input_captured] && ModLoader.input_trigger?(ModLoader::Keyboard::ESC)
           run[:status] = :cancelled
           raise Cancelled
         end

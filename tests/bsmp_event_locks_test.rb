@@ -3,6 +3,10 @@ require_relative 'support/bsmp_rgss'
 require_relative 'support/bsmp_world_state'
 load File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb', __dir__)
 
+module ModLoader::Keyboard
+  ESC = 27
+end
+
 class BSMPEventLocksTest < Minitest::Test
   L = BSMP::EventLocks
   P = BSMP::Protocol
@@ -20,8 +24,14 @@ class BSMPEventLocksTest < Minitest::Test
     BSMP::Runtime.server.instance_variable_set(:@server_user_id, 1)
     $game_variables.define_singleton_method(:bsmp_poll_array_changes) { }
     L.reset
+    ModLoader::InputCapture.reset
     @grants = []
     @scheduler = L::Scheduler.new { |r| @grants << r[:key] }
+  end
+
+  def teardown
+    L.reset
+    ModLoader::InputCapture.reset
   end
 
   def spec(reads = [], writes = [], exclusive = false, object = nil)
@@ -244,11 +254,13 @@ class BSMPEventLocksTest < Minitest::Test
         assert_empty interpreter.effects
         assert interpreter.running?
         assert_nil L.current
+        assert_equal :event_lock_wait, ModLoader::InputCapture.owner
         L.scheduler.finish(77, 'other')
         interpreter.update
         assert_empty interpreter.effects
         refute interpreter.running?
         assert window.disposed
+        assert_nil ModLoader::InputCapture.owner
         assert_empty L.scheduler.active
       end
     end
@@ -358,26 +370,107 @@ class BSMPEventLocksTest < Minitest::Test
     assert_equal 1, L.scheduler.waiting.size
     L.cancel_local
     assert window.disposed
+    assert_nil ModLoader::InputCapture.owner
     assert_empty L.scheduler.waiting
     interpreter.update
     refute interpreter.running?
     assert_empty interpreter.effects
   end
 
-  def test_cancelling_wait_never_runs_body_and_removes_queued_request
+  def test_cancel_consumes_escape_until_key_up_without_opening_game_menu
     L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
     interpreter = Interpreter.new { |i| i.execute_command }
     window = Object.new
     def window.dispose; end
     L.stub(:wait_window, window) do
-      Input.stub(:trigger?, true) do
-        with_admission(interpreter) { interpreter.update }
+      with_admission(interpreter) do
+        interpreter.update
+        assert_equal :event_lock_wait, ModLoader::InputCapture.owner
+        # The engine still sees B triggered; production InputCapture must hide
+        # it from Scene_Map after cancellation in this very same update.
+        Input.stub(:modloader_capture_trigger?, true) do
+          refute Input.trigger?(:B)
+          ModLoader.stub(:input_trigger?, proc { |key| key == ModLoader::Keyboard::ESC }) do
+            interpreter.update
+          end
+          assert_nil ModLoader::InputCapture.owner
+          refute Input.trigger?(:B)
+          Graphics.stub(:frame_count, 1) do
+            ModLoader.stub(:input_press?, proc { |key| key == ModLoader::Keyboard::ESC }) do
+              refute Input.trigger?(:B) # Held Esc must not reach the next frame.
+            end
+            assert Input.trigger?(:B) # Normal input returns after key-up.
+          end
+        end
       end
     end
     assert_empty interpreter.effects
     refute interpreter.running?
     assert_empty L.scheduler.waiting
     assert_equal 1, L.scheduler.active.size
+  end
+
+  def test_grant_releases_capture_before_event_body
+    L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
+    interpreter = Interpreter.new do |i|
+      assert_nil ModLoader::InputCapture.owner
+      i.execute_command
+    end
+    window = Struct.new(:disposed).new(false)
+    def window.dispose; self.disposed = true; end
+    L.stub(:wait_window, window) do
+      with_admission(interpreter) do
+        interpreter.update
+        assert_equal :event_lock_wait, ModLoader::InputCapture.owner
+        L.scheduler.finish(77, 'other')
+        interpreter.update
+      end
+    end
+    assert window.disposed
+    assert_equal [:command], interpreter.effects
+  end
+
+  def test_wait_does_not_consume_escape_owned_by_another_modal
+    L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
+    assert ModLoader::InputCapture.acquire(:chat)
+    interpreter = Interpreter.new { |i| i.execute_command }
+    window = Object.new
+    def window.dispose; end
+    L.stub(:wait_window, window) do
+      with_admission(interpreter) do
+        ModLoader.stub(:input_trigger?, proc { |key| key == ModLoader::Keyboard::ESC }) do
+          interpreter.update
+        end
+        assert_equal :chat, ModLoader::InputCapture.owner
+        assert interpreter.running?
+        assert_equal 1, L.scheduler.waiting.size
+        ModLoader::InputCapture.release(:chat)
+        Graphics.stub(:frame_count, 1) { interpreter.update }
+        assert_equal :event_lock_wait, ModLoader::InputCapture.owner
+      end
+    end
+    assert_empty interpreter.effects
+  end
+
+  def test_disconnect_releases_wait_capture_without_resuming_interpreter
+    L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
+    interpreter = Interpreter.new { |i| i.execute_command }
+    window = Struct.new(:disposed).new(false)
+    def window.dispose; self.disposed = true; end
+    L.stub(:wait_window, window) do
+      with_admission(interpreter) { interpreter.update }
+    end
+    assert_equal :event_lock_wait, ModLoader::InputCapture.owner
+    BSMP::Session.emit(:disconnected, :test)
+    assert window.disposed
+    assert_nil ModLoader::InputCapture.owner
+    Graphics.stub(:frame_count, 1) do
+      assert ModLoader::InputCapture.acquire(:chat)
+      interpreter.update # Late cleanup must not release the new owner.
+      assert_equal :chat, ModLoader::InputCapture.owner
+    end
+    refute interpreter.running?
+    assert_empty interpreter.effects
   end
 
   def test_body_exception_releases_permission
