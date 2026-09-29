@@ -9,6 +9,7 @@ end
 class Window_Selectable < Window_Base; end
 class Scene_MenuBase < Scene_Base; end
 class Game_Temp; end
+load File.expand_path('../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/700 - ExecutorScene.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/705 - ExecutorDefaultCommands.rb', __dir__)
 class RGSSReset < Exception; end
@@ -114,10 +115,11 @@ class ModLoaderInputTest < Minitest::Test
   def test_console_reports_syntax_errors_but_propagates_rgss_reset
     window = Executor_Window.allocate
     window.define_singleton_method(:max_command_count) { 30 }
-    window.instance_variable_set(:@current_text, '(')
+    window.instance_variable_set(:@input, ModLoader::TextInput::Line.new)
+    window.input.replace('(')
     window.execute_symbols
     assert ExecutorModule::COMMANDS_HISTORY.last.is_error?
-    window.instance_variable_set(:@current_text, 'raise RGSSReset')
+    window.input.replace('raise RGSSReset')
     assert_raises(RGSSReset) { window.execute_symbols }
     window.instance_variable_set(:@active, true)
     window.define_singleton_method(:check_new_symbols) { raise RGSSReset }

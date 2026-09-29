@@ -6,6 +6,7 @@ ModLoader::Keyboard.constants(false).each { |name| ModLoader::Keyboard.send(:rem
 load File.expand_path('../mod_loader/scripts/7 - ModLoaderKeyboard.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/8 - ModLoaderTextInput.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/8 - ModLoaderClipboard.rb', __dir__)
+load File.expand_path('../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
 module ModLoader
   def self.version; '2.5'; end
 end
@@ -93,7 +94,7 @@ class ExecutorWindowTest < Minitest::Test
   end
 
   def window; @scene.instance_variable_get(:@executor_window); end
-  def text; window.instance_variable_get(:@current_text); end
+  def text; window.input.text; end
 
   def type(value)
     value.each_char { |char| @typed_character = char; tick(K::A) }
@@ -185,20 +186,20 @@ class ExecutorWindowTest < Minitest::Test
   def test_deleting_long_input_reveals_the_prefix_and_caret_stops_at_both_ends
     tick(K::F9)
     type('W' * 70)
-    assert_operator window.instance_variable_get(:@view_start), :>, 0
+    assert_operator window.contents.draws.last[1].length, :<, text.length
     60.times { tick(K::BACK) }
     assert_equal 'W' * 10, text
-    assert_equal 0, window.instance_variable_get(:@view_start)
+    assert_equal text, window.contents.draws.last[1]
     assert_input_fits
     tick(K::HOME)
     tick(K::LEFT)
     tick(K::BACK)
-    assert_equal 0, window.instance_variable_get(:@cursor_index)
+    assert_equal 0, window.input.cursor
     assert_equal 'W' * 10, text
     tick(K::END)
     tick(K::RIGHT)
     tick(K::DELETE)
-    assert_equal text.length, window.instance_variable_get(:@cursor_index)
+    assert_equal text.length, window.input.cursor
     assert_equal 'W' * 10, text
   end
 

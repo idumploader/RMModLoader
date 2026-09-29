@@ -89,6 +89,7 @@ end
 
 class Executor_Window < Window_Selectable
   K = ModLoader::Keyboard
+  attr_reader :input
 
   def initialize
     super(0, 0, window_width, window_height)
@@ -96,7 +97,7 @@ class Executor_Window < Window_Selectable
     self.openness = 0
     open
 
-    replace_text('')
+    @input = ModLoader::TextInput::Line.new
     @current_text_index = 0
 
     update_exec_symbols
@@ -156,15 +157,15 @@ class Executor_Window < Window_Selectable
 
   def execute_symbols
     begin
-      ret = ExecutorEnvironment.execute(@current_text)
+      ret = ExecutorEnvironment.execute(@input.text)
       if ret != nil and ret.respond_to?(:to_s)
         ret = ret.to_s[0..max_characters_count]
       else
         ret = "nil"
       end
-      new_command = ExecutedCommand.new('Command', @current_text, ret)
+      new_command = ExecutedCommand.new('Command', @input.text, ret)
     rescue StandardError, SyntaxError => error
-      new_command = ExecutedCommand.new('Error', @current_text, error.to_s)
+      new_command = ExecutedCommand.new('Error', @input.text, error.to_s)
     end
 
     ExecutorModule::COMMANDS_HISTORY.push(new_command)
@@ -173,85 +174,27 @@ class Executor_Window < Window_Selectable
       ExecutorModule::COMMANDS_HISTORY.shift
     end
 
-    replace_text('')
+    @input.replace('')
     @current_text_index = 0
   end
 
-  # Character indices follow Ruby's UTF-8 strings, including when editing a
-  # recalled command. Own the draft so insertion cannot mutate command history.
-  def replace_text(text)
-    @current_text = text.dup
-    @cursor_index = @current_text.length
-    @view_start = 0
-  end
-
-  def insert_text(text)
-    @current_text.insert(@cursor_index, text)
-    @cursor_index += text.length
-  end
-
   def check_new_symbols
-    return if check_clipboard_shortcut
-    changed = false
-    for i in 0..0xFE do
-      repeat_key = [K::BACK, K::DELETE, K::LEFT, K::RIGHT].include?(i)
-      if repeat_key ? ModLoader.input_repeat?(i) : ModLoader.input_trigger?(i)
-        if i == K::BACK
-          next if @cursor_index == 0
-          @cursor_index -= 1
-          @current_text.slice!(@cursor_index, 1)
-        elsif i == K::DELETE
-          @current_text.slice!(@cursor_index, 1)
-        elsif i == K::LEFT
-          @cursor_index = [@cursor_index - 1, 0].max
-        elsif i == K::RIGHT
-          @cursor_index = [@cursor_index + 1, @current_text.length].min
-        elsif i == K::HOME
-          @cursor_index = 0
-        elsif i == K::END
-          @cursor_index = @current_text.length
-        elsif i == K::RETURN
-          execute_symbols
-        elsif i == K::UP and @current_text_index < ExecutorModule::COMMANDS_HISTORY.count
-          # next command
-          replace_text(ExecutorModule::COMMANDS_HISTORY[-(@current_text_index + 1)].command)
-          @current_text_index += 1
-        elsif i == K::DOWN and @current_text_index > 1
-          # previous command
-          replace_text(ExecutorModule::COMMANDS_HISTORY[-(@current_text_index - 1)].command)
-          @current_text_index -= 1
-        elsif i == K::DOWN and @current_text_index == 1
-          # empty command
-          replace_text('')
-          @current_text_index -= 1
-        else
-          character = ModLoader::TextInput.character(i)
-          next if character.empty?
-          insert_text(character)
-        end
-        changed = true
+    revision = @input.revision
+    submitted = false
+    unless ModLoader::TextInput.update(@input)
+      if ModLoader.input_trigger?(K::RETURN)
+        execute_symbols
+        submitted = true
+      elsif ModLoader.input_trigger?(K::UP) && @current_text_index < ExecutorModule::COMMANDS_HISTORY.count
+        @current_text_index += 1
+        @input.replace(ExecutorModule::COMMANDS_HISTORY[-@current_text_index].command)
+      elsif ModLoader.input_trigger?(K::DOWN) && @current_text_index > 0
+        @current_text_index -= 1
+        text = @current_text_index == 0 ? '' : ExecutorModule::COMMANDS_HISTORY[-@current_text_index].command
+        @input.replace(text)
       end
     end
-    update_exec_symbols if changed
-  end
-
-  def check_clipboard_shortcut
-    return false unless ModLoader.input_press?(K::CTRL)
-    return false if ModLoader.input_press?(K::ALT) # AltGr belongs to text input.
-    if ModLoader.input_trigger?(K::C)
-      ModLoader::Clipboard.write(@current_text)
-    elsif ModLoader.input_trigger?(K::V)
-      text = ModLoader::Clipboard.read
-      if text
-        # The console is a single-line editor. Keep pasted whitespace readable;
-        # inserting never evaluates, even if the clipboard contains newlines.
-        insert_text(text.gsub(/\r\n?|\n|\t/, ' ').gsub(/[[:cntrl:]]/, ''))
-        update_exec_symbols
-      end
-    else
-      return false
-    end
-    true
+    update_exec_symbols if submitted || revision != @input.revision
   end
 
   def max_command_count
@@ -262,58 +205,7 @@ class Executor_Window < Window_Selectable
     contents.clear
     rect = Rect.new(0, 0, contents.width, line_height)
     draw_history(rect)
-    draw_input(rect)
-  end
-
-  # Find the longest prefix which fits at its normal size. Binary search keeps
-  # long pasted/recalled commands from measuring every possible substring.
-  def fitting_end(start, limit, width)
-    low, high = start, limit
-    while low < high
-      middle = (low + high + 1) / 2
-      if text_size(@current_text[start...middle]).width <= width
-        low = middle
-      else
-        high = middle - 1
-      end
-    end
-    low
-  end
-
-  def fitting_start(limit, width)
-    low, high = 0, limit
-    while low < high
-      middle = (low + high) / 2
-      if text_size(@current_text[middle...limit]).width <= width
-        high = middle
-      else
-        low = middle + 1
-      end
-    end
-    low
-  end
-
-  def draw_input(rect)
-    prompt_width = text_size('>>> ').width + 4
-    draw_text(rect.x, rect.y, prompt_width, rect.height, '>>> ')
-    x = rect.x + prompt_width
-    width = rect.width - prompt_width
-    # Reserve the caret and the glyph outline at the right edge. Only the visible
-    # slice changes; evaluation and history always receive the complete command.
-    available = [width - 4, 0].max
-    @view_start = [@view_start, @cursor_index].min
-    if text_size(@current_text[@view_start..-1]).width <= available
-      # Deleting the tail should reveal the hidden prefix again as space frees up.
-      @view_start = fitting_start(@current_text.length, available)
-    else
-      @view_start = [@view_start, fitting_start(@cursor_index, available)].max
-    end
-    last = fitting_end(@view_start, @current_text.length, available)
-    draw_text(x, rect.y, width, rect.height, @current_text[@view_start...last])
-    caret_x = x + text_size(@current_text[@view_start...@cursor_index]).width
-    caret_height = [contents.font.size, rect.height].min
-    contents.fill_rect(caret_x, rect.y + (rect.height - caret_height) / 2,
-                       2, caret_height, contents.font.color)
+    ModLoader::TextInput.draw(self, rect, @input, :prompt => ">>> ")
   end
 
   def draw_history(rect)
