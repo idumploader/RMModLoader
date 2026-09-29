@@ -25,6 +25,7 @@ unless $imported["IDL-BSMP"]
       net.rb
       map_authority.rb
       players.rb
+      window.rb
       ui.rb
       runtime.rb
       chat.rb

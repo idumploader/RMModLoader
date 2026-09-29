@@ -1,13 +1,7 @@
 # Presentation only. StoryVotes owns participants, votes and the final result;
 # this window keeps the existing choice menu open and delays its callback.
 module BSMP
-  class StoryVoteStatus < Window_Base
-    def standard_padding; 8; end
-
-    def initialize
-      super(0, 0, 64, fitting_height(1))
-    end
-
+  class StoryVoteStatus < CaptionWindow
     def refresh(ballot, owner)
       refresh_caption(StoryVotes.status(ballot))
       place_near(owner)
@@ -15,24 +9,6 @@ module BSMP
       self.visible = owner.visible
     end
 
-    def place_near(owner)
-      self.x = [[owner.x + owner.width - width, 0].max, Graphics.width - width].min
-      target_y = owner.y >= height ? owner.y - height : owner.y + owner.height
-      self.y = [[target_y, 0].max, Graphics.height - height].min
-      self.z = owner.z + 1
-    end
-
-    def refresh_caption(caption)
-      return if caption == @caption
-      @caption = caption
-      target_width = [text_size(caption).width + standard_padding * 2 + 12, Graphics.width].min
-      if target_width != width
-        self.width = target_width
-        create_contents
-      end
-      contents.clear
-      draw_text(0, 0, contents_width, line_height, caption, 1)
-    end
   end
 end
 
@@ -119,7 +95,7 @@ class Window_ChoiceList
   alias bsmp_vote_draw_item draw_item
   def draw_item(index)
     if @bsmp_vote && @bsmp_vote.result == index
-      contents.fill_rect(item_rect(index), Color.new(48, 180, 96, 144))
+      contents.fill_rect(item_rect(index), BSMP::WindowTheme::VOTE_HIGHLIGHT)
     end
     bsmp_vote_draw_item(index)
   end

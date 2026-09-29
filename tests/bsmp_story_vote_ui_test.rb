@@ -1,48 +1,12 @@
 require 'minitest/autorun'
-require_relative 'support/bsmp_rgss'
-
-# Small RGSS window surface; draw calls are observed without native rendering.
-VoteRect = Struct.new(:x, :y, :width, :height)
-class VoteBitmap
-  attr_reader :fills
-  def initialize; @fills = []; end
-  def clear; @fills.clear; end
-  def fill_rect(rect, color); @fills << [rect, color]; end
-end
-module Graphics
-  def self.width; 544; end
-  def self.height; 416; end
-  def self.frame_rate; 60; end
-end
-class Window_Base
-  attr_accessor :x, :y, :width, :height, :z, :openness, :visible, :active
-  attr_reader :contents, :caption
-  def initialize(x = 0, y = 0, width = 200, height = 100)
-    @x, @y, @width, @height = x, y, width, height
-    @z, @openness, @visible, @active = 100, 255, true, false
-    @contents = VoteBitmap.new
-  end
-  def standard_padding; 12; end
-  def fitting_height(rows); rows * 24 + standard_padding * 2; end
-  def line_height; 24; end
-  def contents_width; width - standard_padding * 2; end
-  def create_contents; @contents = VoteBitmap.new; end
-  def text_size(text); VoteRect.new(0, 0, text.size * 10, 24); end
-  def activate; @active = true; end
-  def deactivate; @active = false; end
-  def open?; @openness == 255; end
-  def close; @openness = 0; end
-  def draw_text(*args); @caption = args[-2]; end
-  def dispose; @disposed = true; end
-  def disposed?; !!@disposed; end
-end
+require_relative 'support/bsmp_window_rgss'
 class Window_ChoiceList
   attr_reader :index
   def start; @openness = 255; @index = -1; activate; refresh; end
   def command_enabled?(index); $game_message.choice_enables[index]; end
   def select(index); @index = index; end
   def refresh; @contents.clear; $game_message.choices.each_index { |i| draw_item(i) }; end
-  def item_rect(index); VoteRect.new(0, index * 24, contents_width, 24); end
+  def item_rect(index); Rect.new(0, index * 24, contents_width, 24); end
   def draw_item(index); end
   def call_ok_handler; $game_message.choice_proc.call(@index); close; end
   def call_cancel_handler; $game_message.choice_proc.call($game_message.choices.size); close; end
@@ -216,7 +180,9 @@ class StoryVoteUITest < Minitest::Test
       status = @window.instance_variable_get(:@bsmp_vote_status)
       assert_equal status.text_size(status.caption).width + 28, status.width
       assert_operator status.width, :<, 220
-      assert_equal 40, status.height
+      assert_equal 48, status.height
+      assert_same BSMP::WindowTheme.windowskin, status.windowskin
+      assert_same Cache.system('Window'), @window.windowskin
       assert_operator status.x, :>=, 0
       assert_operator status.y, :>=, 0
       assert_operator status.x + status.width, :<=, Graphics.width

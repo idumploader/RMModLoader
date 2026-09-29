@@ -1,0 +1,166 @@
+require 'minitest/autorun'
+require 'ostruct'
+require_relative 'support/bsmp_window_rgss'
+
+load File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb', __dir__)
+
+class BSMPWindowsTest < Minitest::Test
+  def setup
+    @windows = []
+    Font.default_size = 24
+    BSMP.settings.reset
+    BSMP::Chat.reset
+    BSMP::Runtime.server = BSMP::Runtime.client = nil
+    BSMP::Runtime.players = OpenStruct.new(:bsmp_players => {})
+    $game_party = OpenStruct.new(:battle_members => [])
+    $game_map = OpenStruct.new(:display_name => 'Forest', :map_id => 1)
+  end
+
+  def keep(window); @windows << window; window; end
+
+  def teardown
+    @windows.each { |window| window.dispose unless window.disposed? }
+    Font.default_size = 24
+  end
+
+  def test_shared_skin_uses_native_window_surface_and_survives_one_window_disposal
+    game = keep(Window_Base.new)
+    first = keep(BSMP::Window.new)
+    second = keep(BSMP::CaptionWindow.new('Waiting'))
+    source, skin = game.windowskin, first.windowskin
+    assert_same skin, second.windowskin
+    refute_same source, skin
+    assert_equal BSMP::WindowTheme::BACKGROUND, skin.get_pixel(0, 0)
+    assert_equal BSMP::WindowTheme::BORDER, skin.get_pixel(64, 0)
+    assert_equal 0, skin.get_pixel(10, 80).alpha # no tiled game backdrop
+    assert_equal source.get_pixel(80, 20), skin.get_pixel(80, 20) # native arrows
+    assert_equal source.get_pixel(80, 80), skin.get_pixel(80, 80) # cursor
+    assert_equal source.get_pixel(64, 96), skin.get_pixel(64, 96) # palette
+    assert_equal Color.new(80, 120, 64, 255), source.get_pixel(0, 0)
+    assert_equal 255, first.opacity
+    assert_empty first.contents.fills # backdrop is not painted into text contents
+
+    first.change_window_skin
+    first.update
+    assert_same skin, first.windowskin
+    assert_equal [0, 0, 0, 0], first.tone.values
+    assert_equal 1, first.updates
+    refute_equal first.tone.values, game.tone.values
+    first.dispose
+    assert first.contents.disposed?
+    refute skin.disposed?
+    refute second.contents.disposed?
+    refute source.disposed?
+  end
+
+  def test_all_bsmp_panels_share_theme_and_resize_without_replacing_the_font
+    windows = [BSMP::Status_Window.new, BSMP::Roster_Window.new,
+      BSMP::Sync_Window.new, BSMP::Progress_Window.new,
+      BSMP::Connection_Window.new([['Peer', :lost]]), BSMP::Chat_Window.new(true),
+      BSMP::Chat_Window.new(false), BSMP::StoryVoteStatus.new,
+      BSMP::EventLocks::WaitWindow.new]
+    windows.each do |window|
+      keep(window)
+      assert_same BSMP::WindowTheme.windowskin, window.windowskin
+      assert_equal 'GameFont', window.contents.font.name
+      assert_equal window.font_size, window.contents.font.size
+      old = window.contents
+      window.resize_to(window.width, window.height)
+      assert_same old, window.contents
+      window.resize_to(window.width + 10, window.height)
+      assert old.disposed?
+      assert_equal window.font_size, window.contents.font.size
+      assert_same BSMP::WindowTheme.windowskin, window.windowskin
+    end
+    expanded, collapsed = windows[5], windows[6]
+    assert_operator expanded.back_opacity, :>, collapsed.back_opacity
+    assert_equal collapsed.back_opacity, windows[7].back_opacity
+  end
+
+  def test_caption_fits_large_game_font_and_clears_shortened_text_without_reallocating
+    Font.default_size = 32
+    window = keep(BSMP::CaptionWindow.new('Waiting for the scene leader'))
+    assert_equal 40, window.line_height
+    assert_equal 56, window.height
+    bitmap = window.contents
+    window.refresh_caption(window.caption)
+    assert_same bitmap, window.contents
+    assert_equal 1, bitmap.clears
+    window.refresh_caption('Short')
+    assert bitmap.disposed?
+    assert_equal 1, window.contents.draws.size
+    assert_equal 'Short', window.contents.draws.first[-2]
+    window.refresh_caption('x' * 100)
+    assert_equal Graphics.width, window.width
+    owner = keep(Window_Base.new(490, 0, 54, 100))
+    window.place_near(owner)
+    assert_equal 0, window.x
+    assert_equal 100, window.y
+    assert_equal owner.z + 1, window.z
+  end
+
+  def test_progress_bounds_and_unchanged_updates_do_not_redraw_or_allocate
+    window = keep(BSMP::Progress_Window.new)
+    window.text = 'Waiting 0/2'
+    window.progress = -0.5
+    window.update
+    assert_equal 0.0, window.progress
+    assert_equal 1, window.contents.fills.size # empty track, no negative fill width
+    contents = window.contents
+    clears = contents.clears
+    10.times { window.text = 'Waiting 0/2'; window.progress = 0; window.update }
+    assert_same contents, window.contents
+    assert_equal clears, contents.clears
+    window.progress = 0.5
+    window.update
+    assert_equal contents.width / 2, contents.fills.last.first.width
+    window.progress = 2
+    window.update
+    assert_equal 1.0, window.progress
+    assert_equal contents.width, contents.fills.last.first.width
+    contents.fills.each do |rect, _|
+      assert_operator rect.x + rect.width, :<=, contents.width
+      assert_operator rect.y + rect.height, :<=, contents.height
+    end
+    window.text = nil
+    window.update
+    assert contents.disposed?
+    assert_equal window.fitting_height(1), window.height
+  end
+
+  def test_chat_keeps_plain_text_and_disposes_contents_when_changing_mode
+    BSMP::Chat.append('Peer', '\\C[2]' + 'x' * 180)
+    expanded = true
+    BSMP::Chat.stub(:visible?, true) do
+      BSMP::Chat.stub(:active?, proc { expanded }) do
+        BSMP::UI.update_chat
+        panel = keep(BSMP::UI.instance_variable_get(:@chat_window))
+        skin = panel.windowskin
+        assert panel.contents.draws.any? { |draw| draw[-1].include?('\\C[2]') }
+        assert_equal 2, panel.contents.fills.size
+        header, history, footer = panel.header_rect, panel.history_rect, panel.footer_rect
+        assert_operator history.y, :>, header.y + header.height
+        assert_operator history.y + history.height, :<, footer.y
+        panel.contents.draws.each do |x, y, width, height, _|
+          assert_operator x + width, :<=, panel.contents.width
+          assert_operator y + height, :<=, panel.contents.height
+        end
+        contents = panel.contents
+        clears = contents.clears
+        BSMP::UI.update_chat
+        assert_equal clears, contents.clears
+        expanded = false
+        BSMP::UI.update_chat
+        compact = keep(BSMP::UI.instance_variable_get(:@chat_window))
+        assert panel.disposed?
+        assert contents.disposed?
+        assert_same skin, compact.windowskin
+        refute skin.disposed?
+        assert_operator compact.height, :<, panel.height
+        assert_empty compact.contents.fills
+      end
+    end
+  ensure
+    BSMP::UI.clear_chat
+  end
+end

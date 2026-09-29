@@ -1,7 +1,6 @@
 #==============================================================================
-# BSMP UI — on-screen widgets. Window (top-right backdrop base),
-# Timed_Window (auto-fading) and Progress_Window (caption + progress bar, used
-# by the save-transfer UI). See 1200 - BSMP Bootstrap.rb.
+# BSMP UI — feature windows and overlay lifecycle. Shared skin and layout live
+# in window.rb; feature code owns content and decides when each window is visible.
 #==============================================================================
 
 module BSMP
@@ -12,113 +11,58 @@ module BSMP
   def self.roster_shown?;        @roster_shown ||= false; end
   def self.roster_shown=(value); @roster_shown = value;   end
 
-  class Window < Window_Base
-    Z          = 188
-    MARGIN_X   = 16
-    BACK_COLOR = Color.new(0, 42, 102, 160)
-
-    def initialize
-      super(Graphics.width - window_width - MARGIN_X, 0, window_width, window_height)
-      self.z = Z
-      self.opacity = 0
-      self.back_opacity = 0
-
-      self.contents.fill_rect(0, 0, window_width, window_height, BACK_COLOR)
-    end
-
-    def window_height
-      return line_height * 2
-    end
-
-    def window_width
-      return Graphics.width / 2
-    end
-
-    def update
-
-    end
-  end
-
-  class Timed_Window < Window
-
-    TIME_FRAMES = 180
-    OPACITY     = 32
-
-    def initialize
-      super
-      @frame_count = 0
-    end
-
-    def update
-      super
-      @frame_count += 1
-      if @frame_count >= TIME_FRAMES
-        self.contents_opacity -= OPACITY
-        dispose if self.contents_opacity == 0
-      end
-    end
-
-    def refresh(caption, text = "")
-
-    end
-  end
-
   class Progress_Window < Window
 
     PROGRESS_HEIGHT = 5
-    NOPROGRESS_COLOR = Color.new(200, 200, 200, 255)
-    PROGRESS_COLOR = Color.new(136, 8, 8, 255)
 
     attr_reader :progress
     attr_reader :text
 
     def initialize
+      @progress = 0.0
       super
-      self.progress = 0.0
+      update_progress
       @window_changed = false
     end
+
+    def window_style; :overlay; end
 
     def update
       super
       if @window_changed
-        update_window_size
+        resize_to(width, window_height)
         update_progress
         @window_changed = false
       end
     end
 
     def window_height
-      return line_height * 3 + 5 if @text
-      return line_height * 2
+      fitting_height(1) + (@text ? WindowTheme::GAP + PROGRESS_HEIGHT : 0)
     end
 
     def text=(text)
+      return if @text == text
       @text = text
       @window_changed = true
     end
 
     def progress=(progress)
+      progress = [[progress.to_f, 0.0].max, 1.0].min
+      return if @progress == progress
       @progress = progress
       @window_changed = true
     end
 
     def update_progress
-      self.contents.fill_rect(0, 0, window_width, window_height, BACK_COLOR)
-
-      off_y = line_height / 2
+      contents.clear
+      off_y = (contents.height - PROGRESS_HEIGHT) / 2
       if @text
-        draw_text(MARGIN_X, off_y, self.contents.width - MARGIN_X * 2, line_height, @text)
-        off_y += line_height + 5
+        draw_text(0, 0, contents.width, line_height, @text)
+        off_y = line_height + WindowTheme::GAP
       end
-      @progress = [1.0, @progress].min
-      self.contents.fill_rect(MARGIN_X, off_y, self.contents.width - MARGIN_X * 2, PROGRESS_HEIGHT, NOPROGRESS_COLOR)
-      self.contents.fill_rect(MARGIN_X, off_y, self.contents.width * @progress - MARGIN_X * 2, PROGRESS_HEIGHT, PROGRESS_COLOR)
-    end
-
-    def update_window_size
-      old_height = self.height
-      self.height = window_height
-      create_contents if old_height != self.height
+      contents.fill_rect(0, off_y, contents.width, PROGRESS_HEIGHT, WindowTheme::GAUGE_BACK)
+      filled = (contents.width * @progress).round
+      contents.fill_rect(0, off_y, filled, PROGRESS_HEIGHT, WindowTheme::ACCENT) if filled > 0
     end
 
   end
@@ -131,9 +75,6 @@ module BSMP
   # this plate stays small.
   class Status_Window < Window
 
-    HOST_COLOR   = Color.new(120, 220, 140, 255)
-    CLIENT_COLOR = Color.new(140, 190, 255, 255)
-
     def initialize
       @signature = nil
       super
@@ -145,6 +86,8 @@ module BSMP
       return 260
     end
 
+    def window_style; :overlay; end
+
     # Place the plate per the player's relative position settings (% across the free
     # width / down the free height). Re-applied every frame so a live slider tweak moves
     # it immediately; both are cheap assignments. Defaults (100/0) keep the top-right spot.
@@ -153,19 +96,6 @@ module BSMP
       py = (BSMP.settings.status_plate_y.to_i rescue 0)
       self.x = ((Graphics.width  - width)  * px / 100.0).round
       self.y = ((Graphics.height - height) * py / 100.0).round
-    end
-
-    # This game runs a larger-than-default font, so the engine's line_height (24)
-    # is too short and clips. Size the single row to the actual font instead.
-    def row_height
-      size = Font.default_size
-      [line_height, size + 8].max
-    end
-
-    # One line, symmetric padding (top+bottom standard_padding), so the text sits
-    # centered with no lopsided gap.
-    def window_height
-      row_height + standard_padding * 2
     end
 
     def host?
@@ -181,6 +111,7 @@ module BSMP
     end
 
     def update
+      super
       reposition
       sig = signature
       return if sig == @signature
@@ -189,12 +120,12 @@ module BSMP
     end
 
     def refresh
-      self.contents.fill_rect(0, 0, contents.width, contents.height, BACK_COLOR)
-      self.contents.font.color = host? ? HOST_COLOR : CLIENT_COLOR
+      contents.clear
+      change_color(host? ? WindowTheme::SUCCESS : WindowTheme::ACCENT)
       role   = BSMP.t(host? ? "bsmp.role_host" : "bsmp.role_client")
       header = BSMP.t("bsmp.status_header") % [role, online_count]
       # Full contents height as the rect → vertically centered, symmetric.
-      draw_text(MARGIN_X, 0, contents.width - MARGIN_X * 2, contents.height, header)
+      draw_text(0, 0, contents.width, contents.height, header, 1)
     end
 
   end
@@ -204,11 +135,6 @@ module BSMP
   # the host marked. Created/disposed on demand by the Spriteset_Map hook and
   # resized to the current player count.
   class Roster_Window < Window
-
-    HEAD_COLOR = Color.new(255, 230, 150, 255)
-    HOST_COLOR = Color.new(120, 220, 140, 255)
-    TEXT_COLOR = Color.new(255, 255, 255, 255)
-    LOC_COLOR  = Color.new(180, 180, 180, 255)
 
     def initialize
       @signature = nil
@@ -223,13 +149,8 @@ module BSMP
       [[Graphics.width * 7 / 10, 520].max, Graphics.width - 32].min
     end
 
-    def row_height
-      size = Font.default_size
-      [line_height, size + 8].max
-    end
-
     def window_height
-      row_height * (1 + entries.size) + standard_padding * 2
+      fitting_height(1 + entries.size)
     end
 
     # [name, location, ping, is_host, is_self] for everyone, local player first.
@@ -287,54 +208,44 @@ module BSMP
     end
 
     def update
+      super
       sig = signature
       return if sig == @signature
       @signature = sig
-      resize
+      resize_to(width, window_height)
       recenter
       refresh
-    end
-
-    def resize
-      old_height = self.height
-      self.height = window_height
-      create_contents if old_height != self.height
-    end
-
-    def recenter
-      self.x = (Graphics.width - width) / 2
-      self.y = (Graphics.height - height) / 2
     end
 
     GAP    = 16 # space between columns
     PING_W = 96 # reserved far-right column so a long location can't eat the ping
 
     def refresh
-      self.contents.fill_rect(0, 0, contents.width, contents.height, BACK_COLOR)
+      contents.clear
       list = entries
-      w = contents.width - MARGIN_X * 2
+      w = contents.width
 
       # Three non-overlapping columns: name (left), location (middle, clipped to its
       # own width), ping (fixed, far right). Keeps a long location off the ping.
       name_w = w * 2 / 5
-      loc_x  = MARGIN_X + name_w + GAP
+      loc_x  = name_w + GAP
       loc_w  = w - name_w - GAP * 2 - PING_W
-      ping_x = MARGIN_X + w - PING_W
+      ping_x = w - PING_W
 
-      self.contents.font.color = HEAD_COLOR
-      draw_text(MARGIN_X, 0, w, row_height, BSMP.t("bsmp.roster_title") % list.size)
+      change_color(WindowTheme::ACCENT)
+      draw_text(0, 0, w, line_height, BSMP.t("bsmp.roster_title") % list.size)
 
-      y = row_height
+      y = line_height
       list.each do |name, loc, ping, is_host, is_self|
         label = name.dup
         label << BSMP.t("bsmp.roster_host_tag") if is_host
         label << BSMP.t("bsmp.roster_you_tag") if is_self
-        self.contents.font.color = is_host ? HOST_COLOR : TEXT_COLOR
-        draw_text(MARGIN_X, y, name_w, row_height, label)
-        self.contents.font.color = LOC_COLOR
-        draw_text(loc_x, y, loc_w, row_height, loc, 0)
-        draw_text(ping_x, y, PING_W, row_height, ping_text(ping), 2)
-        y += row_height
+        change_color(is_host ? WindowTheme::SUCCESS : normal_color)
+        draw_text(0, y, name_w, line_height, label)
+        change_color(WindowTheme::MUTED)
+        draw_text(loc_x, y, loc_w, line_height, loc, 0)
+        draw_text(ping_x, y, PING_W, line_height, ping_text(ping), 2)
+        y += line_height
       end
     end
 
@@ -343,46 +254,13 @@ module BSMP
   # Centered "syncing world" overlay, shown while the client is pulling/applying
   # the host's world: the WORLD_REQUEST round-trip on a save-load, and the (brief
   # but blocking) WorldSnapshot.load apply on a lobby join. Static — no per-frame redraw.
-  class Sync_Window < Window
-    TEXT_COLOR = Color.new(255, 255, 255, 255)
-
+  class Sync_Window < CaptionWindow
     def initialize
-      super
+      super(BSMP.t("bsmp.sync_caption"))
       recenter
-      refresh
-    end
-
-    def window_width
-      [[Graphics.width / 2, 360].max, Graphics.width - 32].min
-    end
-
-    def row_height
-      size = Font.default_size
-      [line_height, size + 8].max
-    end
-
-    def window_height
-      row_height + standard_padding * 2
-    end
-
-    def recenter
-      self.x = (Graphics.width - width) / 2
-      self.y = (Graphics.height - height) / 2
-    end
-
-    def refresh
-      self.contents.fill_rect(0, 0, contents.width, contents.height, BACK_COLOR)
-      self.contents.font.color = TEXT_COLOR
-      draw_text(0, 0, contents.width, contents.height, BSMP.t("bsmp.sync_caption"), 1)
-    end
-
-    def update
     end
   end
 
-  # Lifecycle for the sync overlay. Kept as module state (not a scene ivar) so it
-  # survives the Scene_Load -> Scene_Map handoff during a save-load. Driven from
-  # Scene_Base#update so it shows on any scene.
   # Small non-interactive overlay, independent of scene windows and ModMenu input.
   # The cable is drawn entirely with Bitmap rectangles; no external asset needed.
   class Connection_Window < Window
@@ -393,22 +271,21 @@ module BSMP
       self.z = 1000
       self.x = 12
       self.y = 12
-      contents.font.size = 18
       refresh
     end
 
     def window_width; [240, Graphics.width - 24].min; end
     def window_height; @rows.size * ROW_HEIGHT + standard_padding * 2; end
+    def font_size; WindowTheme::SMALL_FONT_SIZE; end
 
     def refresh
       contents.clear
-      contents.fill_rect(0, 0, contents.width, contents.height, BACK_COLOR)
       @rows.each_with_index do |row, index|
         name, level = row
         y = index * ROW_HEIGHT
-        color = level == :lost ? Color.new(255, 88, 78, 255) : Color.new(255, 205, 70, 255)
+        color = level == :lost ? WindowTheme::ERROR : WindowTheme::WARNING
         draw_cable(8, y + 4, color)
-        contents.font.color = Color.new(255, 255, 255, 255)
+        change_color(normal_color)
         draw_text(48, y, contents.width - 56, ROW_HEIGHT, name)
       end
     end
@@ -428,24 +305,42 @@ module BSMP
     def initialize(expanded)
       @expanded = expanded
       super()
-      self.x = 12
-      self.y = Graphics.height - height - 12
+      self.x = WindowTheme::SCREEN_MARGIN
+      self.y = Graphics.height - height - WindowTheme::SCREEN_MARGIN
       self.z = 990
-      contents.font.size = 18
       @signature = nil
       refresh
     end
 
-    def window_width; [520, Graphics.width - 24].min; end
+    def window_width; [520, Graphics.width - WindowTheme::SCREEN_MARGIN * 2].min; end
+    def window_style; @expanded ? :panel : :overlay; end
+    def font_size; WindowTheme::SMALL_FONT_SIZE; end
     def window_height
-      @expanded ? [300, Graphics.height - 72].min : line_height * 3 + standard_padding * 2
+      @expanded ? [300, Graphics.height - 72].min : fitting_height(3)
+    end
+
+    # This is chat layout, not a general widget tree: the header/footer have fixed
+    # heights and history gets the remaining space. All three use one RGSS window.
+    def header_rect
+      Rect.new(0, 0, contents.width, line_height)
+    end
+
+    def footer_rect
+      height = line_height * 2 + WindowTheme::GAP
+      Rect.new(0, contents.height - height, contents.width, height)
+    end
+
+    def history_rect
+      return Rect.new(0, 0, contents.width, contents.height) unless @expanded
+      y = header_rect.height + WindowTheme::GAP * 2
+      Rect.new(0, y, contents.width, footer_rect.y - WindowTheme::GAP * 2 - y)
     end
 
     # Draw plain text, never engine escape codes (a chat message is not a script).
     def wrap(text)
       lines, line = [], ''
       text.each_char do |char|
-        if !line.empty? && text_size(line + char).width > contents.width - 12
+        if !line.empty? && text_size(line + char).width > contents.width
           lines << line
           line = ''
         end
@@ -460,27 +355,45 @@ module BSMP
       return if signature == @signature
       @signature = signature
       contents.clear
-      contents.fill_rect(0, 0, contents.width, contents.height, BACK_COLOR)
-      contents.font.color = Color.new(255, 255, 255, 255)
+      draw_header if @expanded
+      draw_history
+      draw_footer if @expanded
+    end
+
+    def draw_header
+      rect = header_rect
+      change_color(WindowTheme::ACCENT)
+      draw_text(rect.x, rect.y, rect.width, rect.height, BSMP.t('bsmp.chat_title'))
+      draw_separator(rect.y + rect.height + WindowTheme::GAP)
+    end
+
+    def draw_history
+      rect = history_rect
+      change_color(normal_color)
       history = Chat.history.first([Chat.history.size - Chat.scroll, 0].max)
       lines = history.last(20).map { |name, text| wrap("#{name}: #{text}") }.flatten
-      reserve = @expanded ? 3 : 0
-      count = [contents.height / line_height - reserve, 1].max
-      y = 0
-      if @expanded
-        draw_text(6, y, contents.width - 12, line_height, BSMP.t('bsmp.chat_title'))
+      count = [rect.height / line_height, 0].max
+      lines = lines.last(count)
+      y = rect.y + rect.height - lines.size * line_height
+      lines.each do |line|
+        draw_text(rect.x, y, rect.width, line_height, line)
         y += line_height
       end
-      lines.last(count).each do |line|
-        draw_text(6, y, contents.width - 12, line_height, line)
-        y += line_height
-      end
-      return unless @expanded
+    end
+
+    def draw_footer
+      rect = footer_rect
+      draw_separator(rect.y - WindowTheme::GAP)
+      change_color(normal_color)
       draft = Chat.draft.dup
-      draft = draft[1..-1] while !draft.empty? && text_size('> ' + draft + '|').width > contents.width - 12
-      draw_text(6, contents.height - line_height * 2, contents.width - 12, line_height, '> ' + draft + '|')
-      contents.font.color = Color.new(180, 195, 215, 255)
-      draw_text(6, contents.height - line_height, contents.width - 12, line_height, BSMP.t('bsmp.chat_hint'))
+      draft = draft[1..-1] while !draft.empty? && text_size('> ' + draft + '|').width > rect.width
+      draw_text(rect.x, rect.y, rect.width, line_height, '> ' + draft + '|')
+      change_color(WindowTheme::MUTED)
+      draw_text(rect.x, rect.y + line_height + WindowTheme::GAP, rect.width, line_height, BSMP.t('bsmp.chat_hint'))
+    end
+
+    def draw_separator(y)
+      contents.fill_rect(0, y, contents.width, 1, WindowTheme::BORDER_LIGHT)
     end
   end
 
@@ -576,6 +489,7 @@ module BSMP
       msgbox(notice[1])
     end
 
+    # Module ownership preserves this overlay through Scene_Load -> Scene_Map.
     def self.update_sync_overlay
       if Session.syncing?
         @sync_window ||= Sync_Window.new

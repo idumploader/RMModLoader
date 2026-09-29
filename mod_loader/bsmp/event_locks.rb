@@ -210,17 +210,12 @@ module BSMP
       window.dispose if window
     end
 
-    class WaitWindow < BSMP::Window
-      def window_width
-        [480, Graphics.width - 32].min
-      end
-
+    class WaitWindow < BSMP::CaptionWindow
       def initialize
-        super
-        self.x = (Graphics.width - width) / 2
+        super(BSMP.t('bsmp.event_lock_wait'))
+        recenter
         self.y = Graphics.height / 4
         self.z = 1000
-        draw_text(0, 0, contents.width, contents.height, BSMP.t('bsmp.event_lock_wait'), 1)
       end
     end
 
