@@ -17,6 +17,12 @@ module BSMP
   end
 end
 module BSMP::Runtime; def self.network_running?; BSMP.running; end; end
+module BSMP::Session
+  class << self; attr_accessor :local_id; end
+end
+# Use the real transport class in guest cases: OpenStruct would silently return
+# nil for a nonexistent user_id method and hide the roster crash.
+load File.expand_path('../mod_loader/bsmp/net.rb', __dir__)
 
 # Exercise the real BSMP translation helper with an in-memory language store.
 module ModLoader::I18n
@@ -53,6 +59,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     ModLoader::InputCapture.reset
     BSMP.running = true
     BSMP.host = true
+    BSMP::Session.local_id = 1
     $game_party = OpenStruct.new(:in_battle => false, :battle_members => [OpenStruct.new(:name => 'Self')])
     $game_player = OpenStruct.new(:x => 1, :y => 2)
     def $game_player.reserve_transfer(*args); @transfer = args; end
@@ -93,6 +100,38 @@ class BSMPPlayersMenuTest < Minitest::Test
     open_root
     tick(K::RETURN)
     root.child_window
+  end
+  def prepare_guest
+    BSMP.host = false
+    BSMP::Runtime.server.server_user_id = nil
+    # Native callback registration is unnecessary for a menu-only test.
+    BSMP::Runtime.client = BSMP::Client.allocate
+    BSMP::Runtime.client.instance_variable_set(:@server_user_id, 99)
+    BSMP::Runtime.players.bsmp_players = { 99 => @peer }
+  end
+  def test_guest_roster_uses_session_identity_and_only_offers_guest_actions
+    prepare_guest
+    BSMP::Session.local_id = 20
+    roster = open_roster
+    assert_equal [20, 99], BSMP::PlayersMenu.rows.map { |row| row[:id] }
+    assert_equal 20, roster.definition.items[1].identifier
+    refute roster.definition.items[1].selectable?
+    assert_equal 99, roster.current_ext.identifier
+    tick
+    tick(K::RETURN)
+    actions = roster.child_window.definition.items.map(&:identifier)
+    assert_includes actions, :teleport
+    refute_includes actions, :kick
+  end
+  def test_guest_roster_refreshes_when_the_handshake_assigns_our_identity
+    prepare_guest
+    BSMP::Session.local_id = nil
+    roster = open_roster
+    assert_equal 0, roster.definition.items[1].identifier
+    BSMP::Session.local_id = 20
+    tick
+    assert_equal 20, roster.definition.items[1].identifier
+    assert_equal 99, roster.current_ext.identifier
   end
   def test_local_name_fallback_is_translated_but_actor_names_are_preserved
     assert_equal 'Self', BSMP::PlayersMenu.self_name

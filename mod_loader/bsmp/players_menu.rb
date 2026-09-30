@@ -50,7 +50,7 @@ module BSMP
       # then every connected peer. { :id, :name, :location, :map, :x, :y, :is_self }.
       def rows
         list = []
-        list << { :id => self_id, :name => self_name, :location => self_location,
+        list << { :id => (Session.local_id || 0), :name => self_name, :location => self_location,
                   :map => ($game_map ? $game_map.map_id : 0),
                   :x   => ($game_player ? $game_player.x : 0),
                   :y   => ($game_player ? $game_player.y : 0), :is_self => true }
@@ -60,16 +60,6 @@ module BSMP
           end
         end
         list
-      end
-
-      def self_id
-        if BSMP::Runtime.server and BSMP::Runtime.server.server_user_id
-          BSMP::Runtime.server.server_user_id
-        elsif BSMP::Runtime.client
-          BSMP::Runtime.client.user_id
-        else
-          0
-        end
       end
 
       def self_name
