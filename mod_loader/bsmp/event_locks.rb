@@ -213,9 +213,7 @@ module BSMP
     class WaitWindow < BSMP::CaptionWindow
       def initialize
         super(BSMP.t('bsmp.event_lock_wait'), true)
-        recenter
-        self.y = Graphics.height / 4
-        self.z = 1000
+        place_popup
       end
     end
 

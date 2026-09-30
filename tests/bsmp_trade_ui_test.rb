@@ -353,6 +353,38 @@ class BSMPTradeUITest < Minitest::Test
     assert_equal 2, @scene.world_ticks
   end
 
+  def test_trade_notice_retains_its_popup_slot_and_hidden_notices_release_space
+    T.incoming = true
+    T.view[:phase] = 'invited'
+    tick
+    notice = @scene.instance_variable_get(:@bsmp_trade_notice)
+    other = BSMP::CaptionWindow.new('Waiting for group').place_popup
+    margin, gap = BSMP::WindowTheme::SCREEN_MARGIN, BSMP::WindowTheme::GAP
+    assert_equal margin, notice.y
+    assert_equal notice.y + notice.height + gap, other.y
+    T.incoming = false
+    T.view = nil
+    T.notice = 'complete'
+    tick
+    assert_same notice, @scene.instance_variable_get(:@bsmp_trade_notice)
+    assert_equal (Graphics.width - notice.width) / 2, notice.x
+    assert_equal notice.y + notice.height + gap, other.y
+    ModLoader::ModMenu.stub(:active?, true) do
+      tick
+      refute notice.visible
+      assert_equal margin, other.y
+    end
+    tick
+    assert notice.visible
+    assert_equal notice.y + notice.height + gap, other.y
+    T.notice = nil
+    tick
+    assert notice.disposed?
+    assert_equal margin, other.y
+  ensure
+    other.dispose if other && !other.disposed?
+  end
+
   def test_quantity_changes_inline_with_a_d_and_enter_removes_only_own_item
     tick
     tick

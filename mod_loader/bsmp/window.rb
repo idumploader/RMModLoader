@@ -77,6 +77,40 @@ module BSMP
     end
   end
 
+  # Placement only: each feature still owns its windows and their lifetime.
+  # Keep insertion order so changing a caption does not reorder active waits.
+  module PopupLayout
+    Z = 1000
+
+    def self.register(window)
+      @windows ||= []
+      @windows << window unless @windows.include?(window)
+      refresh
+    end
+
+    def self.remove(window)
+      refresh if @windows && @windows.delete(window)
+    end
+
+    def self.update
+      refresh if @screen_width != Graphics.width || @screen_height != Graphics.height
+    end
+
+    def self.refresh
+      @screen_width, @screen_height = Graphics.width, Graphics.height
+      return unless @windows
+      # RGSS can dispose native windows directly during F12.
+      @windows.delete_if { |window| window.disposed? }
+      y = WindowTheme::SCREEN_MARGIN
+      @windows.each do |window|
+        next unless window.visible && window.openness > 0
+        window.x = (@screen_width - window.width) / 2
+        window.y = y
+        y += window.height + WindowTheme::GAP
+      end
+    end
+  end
+
   class Window < Window_Base
     include WindowAppearance
     Z = 188
@@ -93,6 +127,38 @@ module BSMP
       return if self.width == width && self.height == height
       self.width, self.height = width, height
       create_contents
+      PopupLayout.refresh if @popup
+    end
+
+    # Opt in only for passive notices/waits, not panels or contextual counters.
+    def place_popup
+      @popup = true
+      self.z = [z, PopupLayout::Z].max
+      PopupLayout.register(self)
+      self
+    end
+
+    def visible=(value)
+      changed = @popup && visible != value
+      super
+      PopupLayout.refresh if changed
+    end
+
+    def openness=(value)
+      was_closed = @popup && openness == 0
+      super
+      PopupLayout.refresh if @popup && was_closed != (openness == 0)
+    end
+
+    def update
+      super
+      PopupLayout.update if @popup
+    end
+
+    def dispose
+      PopupLayout.remove(self) if @popup
+      @popup = false
+      super
     end
 
     def recenter

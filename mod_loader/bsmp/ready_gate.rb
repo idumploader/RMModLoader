@@ -280,7 +280,7 @@ class Game_Interpreter
     gate_id = (gate_id || "#{@map_id}:#{@event_id}").to_s
     BSMP::ReadyGate.clear(gate_id)
     BSMP::ReadyGate.signal(gate_id)
-    win = BSMP::Progress_Window.new
+    win = BSMP::Progress_Window.new.place_popup
     win.waiting = true
     loop do
       unless BSMP::Runtime.network_running? && generation == BSMP::Session.generation

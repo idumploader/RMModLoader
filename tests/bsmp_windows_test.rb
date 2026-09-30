@@ -220,7 +220,7 @@ class BSMPWindowsTest < Minitest::Test
           assert_same window, BSMP::UI.instance_variable_get(:@sync_window)
           assert_equal BSMP.t('bsmp.sync_caption'), window.caption
           assert_equal (Graphics.width - window.width) / 2, window.x
-          assert_equal (Graphics.height - window.height) / 2, window.y
+          assert_equal BSMP::WindowTheme::SCREEN_MARGIN, window.y
           state = :ready
           BSMP::UI.update_sync_overlay
           assert window.disposed?
@@ -239,6 +239,88 @@ class BSMPWindowsTest < Minitest::Test
     end
   ensure
     BSMP::UI.instance_variable_set(:@sync_window, nil)
+  end
+
+  def test_popups_stack_and_reflow_when_captions_resize_or_windows_are_disposed
+    margin, gap = BSMP::WindowTheme::SCREEN_MARGIN, BSMP::WindowTheme::GAP
+    sync = keep(BSMP::Sync_Window.new)
+    progress = keep(BSMP::Progress_Window.new.place_popup)
+    access = keep(BSMP::EventLocks::WaitWindow.new)
+    assert_equal margin, sync.y
+    assert_equal sync.y + sync.height + gap, progress.y
+    assert_equal progress.y + progress.height + gap, access.y
+
+    progress.text = 'Waiting 1/2'
+    progress.waiting = true
+    progress.update
+    assert_equal progress.y + progress.height + gap, access.y
+    sync.refresh_caption('A longer connection caption', true)
+    [sync, progress, access].each do |window|
+      assert_equal (Graphics.width - window.width) / 2, window.x
+    end
+    # Registering an existing window must neither duplicate it nor reorder it.
+    sync.place_popup
+    assert_equal margin, sync.y
+    assert_equal sync.y + sync.height + gap, progress.y
+
+    sync.dispose
+    assert_equal margin, progress.y
+    assert_equal progress.y + progress.height + gap, access.y
+    refute progress.disposed?
+    refute access.disposed?
+  end
+
+  def test_hidden_and_closed_popups_release_space_without_losing_their_order
+    first = keep(BSMP::CaptionWindow.new('First').place_popup)
+    second = keep(BSMP::CaptionWindow.new('Second').place_popup)
+    margin, gap = BSMP::WindowTheme::SCREEN_MARGIN, BSMP::WindowTheme::GAP
+    bitmap, clears = second.contents, second.contents.clears
+
+    first.visible = false
+    assert_equal margin, second.y
+    first.openness = 0
+    first.visible = true
+    assert_equal margin, second.y
+    first.openness = 128
+    assert_equal margin, first.y
+    assert_equal first.y + first.height + gap, second.y
+    first.openness = 0
+    assert_equal margin, second.y
+    first.dispose
+    assert_same bitmap, second.contents
+    assert_equal clears, bitmap.clears
+    refute second.disposed?
+  end
+
+  def test_popup_layout_prunes_native_disposal_and_leaves_other_windows_in_place
+    popup = keep(BSMP::Sync_Window.new)
+    panel = keep(BSMP::Roster_Window.new)
+    timer = keep(BSMP::Progress_Window.new)
+    owner = keep(Window_Base.new(300, 250, 200, 80))
+    counter = keep(BSMP::CaptionWindow.new('Votes'))
+    counter.place_near(owner)
+    unmanaged = [panel, timer, counter]
+    positions = unmanaged.map { |window| [window.x, window.y, window.z] }
+    # Simulate F12 bypassing the Ruby dispose hook.
+    Window_Base.instance_method(:dispose).bind(popup).call
+    next_popup = keep(BSMP::CaptionWindow.new('New session').place_popup)
+    assert_equal BSMP::WindowTheme::SCREEN_MARGIN, next_popup.y
+    assert_equal positions, unmanaged.map { |window| [window.x, window.y, window.z] }
+    assert_equal [next_popup], BSMP::PopupLayout.instance_variable_get(:@windows)
+  end
+
+  def test_popup_layout_recenters_on_screen_resize_without_redrawing_contents
+    window = keep(BSMP::CaptionWindow.new('Waiting').place_popup)
+    bitmap, clears = window.contents, window.contents.clears
+    [320, 544, 1280].each do |width|
+      Graphics.stub(:width, width) do
+        window.update
+        assert_equal (width - window.width) / 2, window.x
+        assert_equal BSMP::WindowTheme::SCREEN_MARGIN, window.y
+        assert_same bitmap, window.contents
+        assert_equal clears, bitmap.clears
+      end
+    end
   end
 
   def test_chat_keeps_plain_text_and_disposes_contents_when_changing_mode

@@ -252,7 +252,7 @@ module BSMP
         request[:status] = :cancelled
         return false
       end
-      window = request[:window] ||= Progress_Window.new
+      window = request[:window] ||= Progress_Window.new.place_popup
       window.waiting = true
       window.text = BSMP.t('bsmp.ready_gate_wait') % [request[:count], request[:need]]
       window.progress = request[:count].to_f / request[:need]

@@ -187,6 +187,7 @@ class StoryVoteUITest < Minitest::Test
       assert_operator status.y, :>=, 0
       assert_operator status.x + status.width, :<=, Graphics.width
       assert_operator status.y + status.height, :<=, Graphics.height
+      assert_equal @window.y + @window.height, status.y
       @window.dispose
       assert status.disposed?
     end
@@ -226,6 +227,8 @@ class StoryVoteUITest < Minitest::Test
         scene.update
         status = scene.instance_variable_get(:@bsmp_story_wait)
         assert_includes status.caption, '1/2'
+        assert_equal BSMP::WindowTheme::SCREEN_MARGIN, status.y
+        assert_equal (Graphics.width - status.width) / 2, status.x
         status.refresh_caption('Short')
         assert_equal 74, status.width
         status.refresh_caption('x' * 100)
@@ -262,6 +265,8 @@ class StoryVoteUITest < Minitest::Test
         scene.update
         status = scene.instance_variable_get(:@bsmp_story_wait)
         assert_equal BSMP.t('bsmp.story_wait_author'), status.caption
+        assert_equal BSMP::WindowTheme::SCREEN_MARGIN, status.y
+        assert_equal (Graphics.width - status.width) / 2, status.x
         assert_operator status.y + status.height, :<=, message.y
         assert_operator status.z, :>, message.z
 

@@ -244,12 +244,13 @@ class Scene_Map
     end
     text = BSMP::TradeUI.notice_text
     if text != @bsmp_trade_notice_text
-      @bsmp_trade_notice.dispose if @bsmp_trade_notice
-      @bsmp_trade_notice = text && BSMP::CaptionWindow.new(text)
-      if @bsmp_trade_notice
-        @bsmp_trade_notice.recenter
-        @bsmp_trade_notice.y = 12
+      if text
+        @bsmp_trade_notice ||= BSMP::CaptionWindow.new.place_popup
+        @bsmp_trade_notice.refresh_caption(text)
         @bsmp_trade_notice.z = 1900
+      else
+        @bsmp_trade_notice.dispose if @bsmp_trade_notice
+        @bsmp_trade_notice = nil
       end
       @bsmp_trade_notice_text = text
     end

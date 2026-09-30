@@ -11,8 +11,7 @@ module BSMP
       rows << BSMP.t(notice[:autorun] ? 'bsmp.story_rejected_menu' : 'bsmp.story_rejected_touch')
       rows << BSMP.t('bsmp.story_rejected_modmenu')
       super([580, Graphics.width - WindowTheme::SCREEN_MARGIN * 2].min, fitting_height(rows.size))
-      self.x = (Graphics.width - width) / 2
-      self.y = WindowTheme::SCREEN_MARGIN
+      place_popup
       contents.fill_rect(0, 0, 3, contents_height, WindowTheme::WARNING)
       rows.each_with_index do |text, index|
         change_color(index == 0 ? WindowTheme::WARNING : normal_color)

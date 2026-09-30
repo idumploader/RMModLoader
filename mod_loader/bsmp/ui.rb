@@ -263,12 +263,12 @@ module BSMP
 
   end
 
-  # One centered overlay from joining the lobby through applying its world.
+  # One popup from joining the lobby through applying its world.
   class Sync_Window < CaptionWindow
     def initialize(caption = BSMP.t("bsmp.sync_caption"))
       super(caption, true)
       self.z = 10000 # Visible above ModMenu while joining from its lobby list.
-      recenter
+      place_popup
     end
   end
 
@@ -537,7 +537,6 @@ module BSMP
       if caption
         @sync_window ||= Sync_Window.new(caption)
         @sync_window.refresh_caption(caption, true)
-        @sync_window.recenter
         @sync_window.update
       elsif @sync_window
         @sync_window.dispose

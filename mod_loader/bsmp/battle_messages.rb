@@ -127,11 +127,10 @@ module BSMP
           until closed?(seq)
             break unless gated? && generation == Session.generation
             if win.nil?
-              win = BSMP::Progress_Window.new
+              win = BSMP::Progress_Window.new.place_popup
               win.waiting = true
               win.text = BSMP.t("bsmp.battle_wait_others")
               win.progress = 1.0           # indeterminate; we don't tally per-peer here
-              win.z = 300                   # above the message window (z 200)
             end
             win.update
             t += 1

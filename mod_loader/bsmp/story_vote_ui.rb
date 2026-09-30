@@ -23,13 +23,8 @@ class Scene_Map
       BSMP.t('bsmp.story_wait') % [state[:done].size, state[:members].size]
     end
     if caption
-      @bsmp_story_wait ||= BSMP::StoryVoteStatus.new
+      @bsmp_story_wait ||= BSMP::CaptionWindow.new.place_popup
       @bsmp_story_wait.refresh_caption(caption, true)
-      @bsmp_story_wait.x = (Graphics.width - @bsmp_story_wait.width) / 2
-      @bsmp_story_wait.y = Graphics.height - @bsmp_story_wait.height - 8
-      if @message_window && @message_window.visible && @message_window.openness > 0
-        @bsmp_story_wait.place_near(@message_window)
-      end
     else
       bsmp_dispose_story_wait
     end
