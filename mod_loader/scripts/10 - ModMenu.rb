@@ -45,6 +45,10 @@
 #   # Their builder runs on open and when the key/language changes. Use :id for
 #   # stable selection and :get/:set or :key for values across rebuilds.
 #   # :enabled accepts a Boolean or proc. :translate => false is for user names.
+#   # :color changes only the label: :destructive (palette red) or a Color.
+#   # Disabled labels are dimmed; headers keep their usual full brightness.
+#   # M.action("Reset", :color => :destructive) { reset_settings }
+#   # M.action("Highlight", :color => Color.new(120, 180, 255)) { highlight }
 #   # :description is an optional I18n key/literal (or proc returning one), shown
 #   # below the menu for the focused item. Keep it to three short lines.
 #   # Actions: :close_after => true closes this window; :all closes the menu.
@@ -109,10 +113,20 @@ module ModMenu
       text ? ModMenu.tr(text.to_s) : ''
     end
 
+    def label_color(window, default = window.normal_color)
+      case color = @opts[:color]
+      when nil; default
+      when :destructive; window.knockout_color
+      when Color; color
+      else
+        raise ArgumentError, "Unsupported ModMenu label color: #{color.inspect}"
+      end
+    end
+
     # Draw one row. +window+ is the ModMenu_ListWindow, +rect+ its text rect.
     def draw(window, rect)
       window.reset_font_settings
-      window.change_color(window.normal_color, selectable?)
+      window.change_color(label_color(window), selectable?)
       if @opts[:detail]
         gap = 12
         name_width = (rect.width * 0.45).to_i
@@ -135,7 +149,7 @@ module ModMenu
     def selectable?; false; end
 
     def draw(window, rect)
-      window.change_color(window.system_color)
+      window.change_color(label_color(window, window.system_color))
       window.draw_text(rect, label_text, 1)
       window.change_color(window.normal_color)
     end
@@ -200,7 +214,9 @@ module ModMenu
       value_offset = title_width + 12
       lrect = rect.clone
       lrect.width = value_offset - 12
+      window.change_color(label_color(window), selectable?)
       window.draw_text(lrect, label, 0)
+      window.change_color(window.normal_color)
       vrect = rect.clone
       vrect.x += value_offset
       vrect.width = [rect.width - value_offset - 4, 1].max
