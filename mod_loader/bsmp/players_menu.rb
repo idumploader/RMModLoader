@@ -17,7 +17,8 @@ module BSMP
 
       def action_key(id)
         row = current_peer(id)
-        [BSMP.host?, !!($game_party && $game_party.in_battle), row && row[:map]]
+        [BSMP.host?, !!($game_party && $game_party.in_battle), row && row[:map],
+         Trade.can_trade_with?(id), Trade.incoming? && Trade.partner == id]
       end
 
       def build(menu)
@@ -32,6 +33,15 @@ module BSMP
                 :width => 260, :back => "bsmp.menu_cancel",
                 :valid => proc { !!current_peer(id) },
                 :refresh => proc { action_key(id) })) do |actions|
+              incoming = Trade.incoming? && Trade.partner == id
+              actions.action(incoming ? 'bsmp.trade_accept' : 'bsmp.menu_trade', :id => :trade,
+                  :description => 'bsmp.help_trade',
+                  :enabled => proc { Trade.can_trade_with?(id) },
+                  :close_after => :all) { Trade.request(id) }
+              if incoming
+                actions.action('bsmp.trade_decline', :id => :decline_trade,
+                    :close_after => :all) { Trade.cancel }
+              end
               actions.action("bsmp.menu_teleport", :id => :teleport,
                   :description => "bsmp.help_teleport",
                   :enabled => proc { !!teleport_ok?(id) },

@@ -80,6 +80,9 @@ class Window_ChoiceList < Window_Base
   def dispose; end
 end
 class Window_Selectable < Window_Base; end
+class Window_ItemList < Window_Selectable; end
+class ModMenu_CommandWindow < Window_Selectable; end
+class ModMenu_DescriptionWindow < Window_Base; end
 class Window_MenuCommand < Window_Selectable
   def save_enabled; !$game_system.save_disabled; end
 end
@@ -153,6 +156,9 @@ class Game_Enemy < Game_Battler
   def param_base(*); end
 end
 class Game_Party
+  def item_number(*); 0; end
+  def gain_item(*); end
+  def items; []; end
   def all_members; []; end
   def battle_members; []; end
   def add_spirit(id); ($spirits ||= []) << [id, BSMP::WorldSync.applying_fact]; end
@@ -218,6 +224,7 @@ module SceneManager
   def self.scene_is?(*); false; end
 end
 module DataManager
+  def self.save_game(*); true; end
   def self.load_game(*); end
   def self.setup_new_game; end
 end

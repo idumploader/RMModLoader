@@ -1,12 +1,10 @@
 #==============================================================================
-# BSMP Loot — instanced loot. When an event grants items/weapons/armors/gold
-# (interpreter commands 126/127/128/125 — chests, rewards, NPC gifts), broadcast
-# the gain so every other player grants their OWN copy into their OWN party. The
-# chest's self-switch already syncs (3a) so it can't be re-opened → no double
-# grant. Personal sources (shop/menu/battle) use different code paths, not these
-# commands, so they stay personal. See spec section 7.
+# BSMP Loot — host-owned distribution of event and battle rewards. By default
+# everyone receives a copy. In :single mode ordinary items stay with the finder
+# (story author / battle host); key items and gold still reach everyone. Personal
+# sources (shops, character choice, local refills) retain their own rules.
 #
-# v1: deterministic, sender-broadcast with anti-echo (good for fixed loot). Only
+# Deterministic, sender-broadcast with anti-echo (good for fixed loot). Only
 # gains (positive amounts) are instanced, not removals. Loads after the game's
 # Game_Interpreter (and mods that reopen these commands), so aliases wrap the
 # final versions.
@@ -24,7 +22,7 @@
 # Two players can open the SAME chest within one RTT window — before either's self-switch
 # propagates to gate the other's page — and each grants + broadcasts, doubling the loot.
 # The host serializes by (map, event): the first claimer wins and the host emits ONE
-# LOOT_GAIN to everyone; later claims for that key are dropped. Entries self-expire after a
+# LOOT_GAIN to its recipients; later competing claims are dropped. Entries self-expire after a
 # few seconds (the window only needs to outlast self-switch propagation), keeping it
 # cross-map / NG+ safe with no reset hook. Key is the chest's placement (map, event) — NOT
 # the loot contents — so hundreds of chests with identical loot stay independent.
@@ -35,14 +33,68 @@ module BSMP
       attr_accessor :applying_loot
     end
 
+    # Kept by Loot, not Settings: a guest adopts the host's session policy.
+    def self.mode; @mode || :everyone; end
+    def self.capture_mode
+      @mode = BSMP.settings.loot_mode == :single ? :single : :everyone
+    end
+
+    def self.shared_gain?(type, id)
+      mode == :everyone || type == 3 || Inventory.key_item?(Inventory.item(type, id))
+    end
+
+    module Message
+      def self.encode(fields); fields.join(';'); end
+      def self.decode(data, claim = false)
+        return unless data.is_a?(String) && data.bytesize <= 128
+        fields = data.split(';', -1)
+        return unless fields.size == (claim ? 5 : 3) && fields.all? { |s| s =~ /\A\d{1,10}\z/ }
+        type, id, amount, map, event = fields.map { |s| s.to_i }
+        return unless (0..3).include?(type) && amount > 0 && amount <= 99999999
+        return unless type == 3 ? id == 0 : !!Inventory.item(type, id)
+        return if claim && (map <= 0 || event <= 0)
+        claim ? [type, id, amount, map, event] : [type, id, amount]
+      end
+    end
+
+    # Current host keys only, copied additively on join/resync. Personal keys are
+    # not removed; consuming a key keeps the game's existing event semantics.
+    def self.dump_policy
+      keys = $game_party ? $game_party.items.select { |item| Inventory.key_item?(item) } : []
+      ([mode.to_s] + keys.map { |item| "#{item.id},#{$game_party.item_number(item)}" }).join(';')
+    end
+
+    def self.load_policy(data)
+      fields = data.split(';')
+      return unless %w[everyone single].include?(fields[0])
+      @mode = fields.shift.to_sym
+      fields.each do |entry|
+        next unless entry =~ /\A(\d+),(\d+)\z/
+        item, count = Inventory.item(0, $1.to_i), $2.to_i
+        next unless Inventory.key_item?(item) && $game_party
+        missing = [count, $game_party.max_item_number(item)].min - $game_party.item_number(item)
+        $game_party.gain_item(item, missing) if missing > 0
+      end
+    end
+
     # Grant our own copy of loot another player picked up (instanced loot). Runs the
     # real interpreter command on a throwaway interpreter so the game's own
     # command_* hooks fire (item-get popup, any other mod) exactly as if the event
     # granted it here. @params mimics a constant increase: see operate_value.
     # Guarded so the command's own broadcast hook doesn't re-broadcast.
     def self.on_loot_gain(packet)
-      type, id, amount = packet.data.split(';').map { |s| s.to_i }
-      apply_loot_gain(type, id, amount)
+      fields = Message.decode(packet.data)
+      apply_loot_gain(*fields) if fields
+    end
+
+    def self.receive_shared_gain(packet)
+      fields = Message.decode(packet.data)
+      return unless fields && shared_gain?(fields[0], fields[1])
+      Runtime.server.clients.each do |client|
+        next if client.user_id == packet.from_id
+        Runtime.server.send_control(client.user_id, Protocol::LOOT_GAIN, Message.encode(fields))
+      end
+      apply_loot_gain(*fields)
     end
 
     # Grant one copy of a loot gain on THIS peer (type 0=item 1=weapon 2=armor 3=gold).
@@ -93,6 +145,7 @@ module BSMP
       def reset_session
         @owner.clear
         @stamp.clear
+        @mode = :everyone
       end
 
       def prune
@@ -105,24 +158,31 @@ module BSMP
         end
       end
 
-      # A non-host asked us to open a chest. Win the claim once -> grant on the host AND echo
-      # a single LOOT_GAIN so every peer (incl. the claimer) grants exactly one copy.
+      # A winning guest receives a private ordinary drop in single mode. Shared
+      # gains still include the host and every guest, including the claimer.
       def on_loot_claim(packet)
         return unless BSMP.host?
         return unless BSMP::Runtime.network_running?
-        type, id, amount, map_id, event_id = packet.data.to_s.split(';').map { |s| s.to_i }
-        return if amount.nil? or amount <= 0
+        fields = Message.decode(packet.data, true)
+        return unless fields
+        type, id, amount, map_id, event_id = fields
         return unless host_claim(map_id, event_id, packet.from_id)
-        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
-        BSMP::Loot.apply_loot_gain(type, id, amount)
+        data = Message.encode([type, id, amount])
+        if shared_gain?(type, id)
+          Runtime.send_packet(BasicNetworkPacket.new(Protocol::LOOT_GAIN, 0, data))
+          apply_loot_gain(type, id, amount)
+        else
+          Runtime.server.send_control(packet.from_id, Protocol::LOOT_GAIN, data)
+        end
       end
     end
   end
 end
 
-BSMP::Events.register(BSMP::Protocol::LOOT_GAIN, BSMP::Loot.method(:on_loot_gain))
+BSMP::Events.register(BSMP::Protocol::LOOT_GAIN,
+  :server => BSMP::Loot.method(:receive_shared_gain), :client => BSMP::Loot.method(:on_loot_gain))
 BSMP::Events.register(BSMP::Protocol::SPIRIT_GAIN, BSMP::Loot.method(:on_spirit_gain))
-BSMP::Events.register(BSMP::Protocol::LOOT_CLAIM, BSMP::Loot.method(:on_loot_claim))
+BSMP::Events.register(BSMP::Protocol::LOOT_CLAIM, :server => BSMP::Loot.method(:on_loot_claim))
 
 class Game_Interpreter
 
@@ -137,6 +197,7 @@ class Game_Interpreter
   alias bsmp_orig_command_126 command_126
   def command_126
     amount = operate_value(@params[1], @params[2], @params[3])
+    return if bsmp_skip_story_loot?(0, @params[0], amount)
     return if bsmp_loot_claim_handled?(0, @params[0], amount)
     bsmp_orig_command_126
     bsmp_broadcast_loot(0, @params[0], amount)
@@ -145,6 +206,7 @@ class Game_Interpreter
   alias bsmp_orig_command_127 command_127
   def command_127
     amount = operate_value(@params[1], @params[2], @params[3])
+    return if bsmp_skip_story_loot?(1, @params[0], amount)
     return if bsmp_loot_claim_handled?(1, @params[0], amount)
     bsmp_orig_command_127
     bsmp_broadcast_loot(1, @params[0], amount)
@@ -153,6 +215,7 @@ class Game_Interpreter
   alias bsmp_orig_command_128 command_128
   def command_128
     amount = operate_value(@params[1], @params[2], @params[3])
+    return if bsmp_skip_story_loot?(2, @params[0], amount)
     return if bsmp_loot_claim_handled?(2, @params[0], amount)
     bsmp_orig_command_128
     bsmp_broadcast_loot(2, @params[0], amount)
@@ -164,6 +227,7 @@ class Game_Interpreter
   def setup(*args)
     bsmp_orig_setup_loot(*args)
     @bsmp_local_ce = BSMP::WorldPolicy.local_map_loot?(@map_id, @event_id)
+    @bsmp_personal_loot = @bsmp_local_ce
   end
 
   # Full override of BS2's command_117 (39 - Game_Interpreter): it runs the called
@@ -186,6 +250,7 @@ class Game_Interpreter
       child.instance_variable_set(:@bsmp_story_path,
         "#{@bsmp_story_path}/#{@index}:#{@params[0]}") if @bsmp_story_path
       child.instance_variable_set(:@bsmp_local_ce, @bsmp_local_ce || BSMP::WorldPolicy.local_ce?(@params[0]))
+      child.instance_variable_set(:@bsmp_personal_loot, @bsmp_personal_loot || BSMP::WorldPolicy.local_ce?(@params[0]))
       # Co-op death/loss mirror: when the battle authority's real IfLose
       # calls a SHARED common event (death), tell every other peer to run the same
       # one. Gated on !@bsmp_local_ce so a peer REPLAYING a received mirror (its run
@@ -204,7 +269,19 @@ class Game_Interpreter
     return if amount <= 0
     return if @bsmp_local_ce  # inside a personal/death CE: items stay on this peer
     return if BSMP::Loot.applying_loot or not BSMP::Runtime.network_running?
-    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};#{amount}"))
+    return unless BSMP::Loot.shared_gain?(type, id)
+    data = BSMP::Loot::Message.encode([type, id, amount])
+    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, data))
+  end
+
+  # Mirrored stories may reach a grant far apart in time, beyond the chest claim
+  # window. Only their author receives single-copy rewards. Personal refills and
+  # character choices retain their per-player behavior even inside a story.
+  def bsmp_skip_story_loot?(type, id, amount)
+    return false if amount <= 0 || @bsmp_personal_loot || BSMP::Loot.applying_loot
+    run = @bsmp_autorun_context
+    BSMP::Runtime.network_running? && run && run[:mirror] &&
+      !BSMP::Loot.shared_gain?(type, id)
   end
 
   # Claimable loot = a real chest/pickup we can arbitrate: networked, NOT mid-apply of a
@@ -232,7 +309,7 @@ class Game_Interpreter
       true                                                                        # lost -> drop
     else
       BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_CLAIM, 0,
-        "#{type};#{id};#{amount};#{$game_map.map_id};#{@event_id}"))
+        BSMP::Loot::Message.encode([type, id, amount, $game_map.map_id, @event_id])))
       true   # deferred: the host applies it and echoes one LOOT_GAIN back to us
     end
   end
@@ -271,3 +348,5 @@ class Game_Party
 end
 
 BSMP::Session.on(:disconnected) { |reason| BSMP::Loot.reset_session }
+BSMP::Session.on(:connected) { BSMP::Loot.capture_mode }
+BSMP::WorldSnapshot.register_extra(:loot, BSMP::Loot.method(:dump_policy), BSMP::Loot.method(:load_policy))

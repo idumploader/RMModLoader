@@ -20,6 +20,15 @@ module BSMP::Runtime; def self.network_running?; BSMP.running; end; end
 module BSMP::Session
   class << self; attr_accessor :local_id; end
 end
+module BSMP::Trade
+  class << self
+    attr_accessor :available, :invited, :partner, :requested, :cancelled
+    def can_trade_with?(id); !!@available; end
+    def incoming?; !!@invited; end
+    def request(id); @requested = id; end
+    def cancel; @cancelled = true; end
+  end
+end
 # Use the real transport class in guest cases: OpenStruct would silently return
 # nil for a nonexistent user_id method and hide the roster crash.
 load File.expand_path('../mod_loader/bsmp/net.rb', __dir__)
@@ -49,6 +58,8 @@ class BSMPPlayersMenuTest < Minitest::Test
   K = ModLoader::Keyboard
   CAT = "Co-op"
   def setup
+    BSMP::Trade.available = BSMP::Trade.invited = BSMP::Trade.cancelled = false
+    BSMP::Trade.requested = BSMP::Trade.partner = nil
     ModLoader::I18n.language = :en
     ModLoader.held = ModLoader.triggered = []
     M.on_close
@@ -121,7 +132,36 @@ class BSMPPlayersMenuTest < Minitest::Test
     tick(K::RETURN)
     actions = roster.child_window.definition.items.map(&:identifier)
     assert_includes actions, :teleport
+    assert_includes actions, :trade
     refute_includes actions, :kick
+  end
+
+  def test_trade_action_resolves_the_selected_peer_and_closes_the_menu
+    BSMP::Trade.available = true
+    roster = open_roster
+    tick
+    tick(K::RETURN)
+    actions = roster.child_window
+    select_item(actions, :trade)
+    tick
+    tick(K::RETURN)
+    assert_equal 2, BSMP::Trade.requested
+    tick
+    refute M.active?
+  end
+
+  def test_invitation_adds_accept_and_decline_actions
+    BSMP::Trade.available = BSMP::Trade.invited = true
+    BSMP::Trade.partner = 2
+    roster = open_roster
+    tick
+    tick(K::RETURN)
+    actions = roster.child_window
+    assert_equal 'Accept trade', actions.definition.items.find { |item| item.identifier == :trade }.label_text
+    select_item(actions, :decline_trade)
+    tick
+    tick(K::RETURN)
+    assert BSMP::Trade.cancelled
   end
   def test_guest_roster_refreshes_when_the_handshake_assigns_our_identity
     prepare_guest

@@ -7,7 +7,8 @@ module BSMP
     # extensions may keep it only if older peers still work without them.
     # 3 separates this handshake from the old major/minor protocol (1.x/2.x).
     # 7 replaces the runtime database CRC with a file CRC and adds it to WELCOME.
-    PROTOCOL_VERSION = 7
+    # 8 adds host-coordinated trade and a host-owned loot distribution policy.
+    PROTOCOL_VERSION = 8
 
     # Lobby title/content rejection is configurable via Settings. File checking
     # always runs: non-strict sessions warn on differences or unavailable hashes.
@@ -37,7 +38,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 71. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 73. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -88,14 +89,16 @@ module BSMP
     # A player's round-trip ping to the host (ms), self-reported by each guest.
     PLAYER_PING         = 18
 
-    # Instanced loot: an event gave someone an item/gold; each peer grants its own
-    # copy. data = "type;id;amount" (type 0=item 1=weapon 2=armor 3=gold).
+    # Loot::Message: "type;id;amount" (0=item 1=weapon 2=armor 3=gold).
+    # Guest -> host: shared gain, checked before forwarding to other guests.
+    # Host -> guest(s): addressed single drop or shared gain; never auto-relayed.
     LOOT_GAIN           = 19
 
     # Item-dupe guard: a non-host opening a chest sends this INSTEAD of granting locally;
     # the host arbitrates by (map,event) and replies with one LOOT_GAIN, so two players
     # hitting the same chest within one RTT window (before its self-switch propagates) don't
-    # both pay out (see loot.rb). data = "type;id;amount;map_id;event_id".
+    # both pay out (see loot.rb). Guest -> host only, no relay.
+    # Loot::Message: "type;id;amount;map_id;event_id".
     LOOT_CLAIM          = 55
 
     # Host -> one guest: "you've been kicked." Point-to-point (NOT relayed, NOT in
@@ -312,6 +315,15 @@ module BSMP
     # Each side sends once on an accepted mismatch. Older protocol-7 builds can
     # ignore this packet: no response, admission or gameplay depends on it.
     CONTENT_MANIFEST = 70
+
+    # Trade::Message codec (UTF-8, no relay). Guest -> host actions:
+    # request;token;peer;map, or op;token;revision (offer adds one offer line).
+    # Host -> the two participants: state;token;phase;revision;first;second;
+    # ready_mask;map;reason, then two offer lines. Each offer is type,id,count
+    # entries separated by |; empty line = gift. Tokens identify one transaction.
+    # prepare reserves inventory; committed/cancelled is the retained decision.
+    TRADE_ACTION = 71
+    TRADE_STATE  = 72
 
   end
 

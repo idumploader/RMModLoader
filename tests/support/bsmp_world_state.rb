@@ -12,6 +12,7 @@ module BSMPWorldState
     end
   end
   class Party
+    def items; []; end
     def initialize(ids); @spirits = ids.dup; end
     def add_spirit(id); @spirits << id unless @spirits.include?(id); end
   end

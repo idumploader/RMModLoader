@@ -34,6 +34,7 @@ unless $imported["IDL-BSMP"]
       chat.rb
       content_diagnostics.rb
       world_events.rb
+      inventory.rb
       loot.rb
       mobs.rb
       map_ui.rb
@@ -56,6 +57,11 @@ unless $imported["IDL-BSMP"]
       story_admission.rb
       story_admission_ui.rb
       event_locks.rb
+      trade_codec.rb
+      trade_inventory.rb
+      trade.rb
+      trade_item_window.rb
+      trade_ui.rb
       mod_menu.rb
       players_menu.rb
       beacon_fx.rb

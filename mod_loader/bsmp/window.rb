@@ -42,19 +42,16 @@ module BSMP
     end
   end
 
-  class Window < Window_Base
-    Z = 188
-
-    def initialize(width = window_width, height = window_height)
-      super(Graphics.width - width - WindowTheme::SCREEN_MARGIN, 0, width, height)
-      self.z = Z
+  # Presentation can also be applied to native selectable windows, preserving
+  # their own inheritance, item handling and scrolling.
+  module WindowAppearance
+    def initialize(*args)
+      super
       change_window_skin
       self.back_opacity = WindowTheme::BACK_OPACITY.fetch(window_style)
     end
 
     def window_style; :panel; end
-    def window_width; Graphics.width / 2; end
-    def window_height; fitting_height(1); end
     def standard_padding; WindowTheme::PADDING; end
     def font_size; Font.default_size; end
     def normal_color; WindowTheme::TEXT; end
@@ -78,6 +75,19 @@ module BSMP
     def change_window_skin
       self.windowskin = WindowTheme.windowskin
     end
+  end
+
+  class Window < Window_Base
+    include WindowAppearance
+    Z = 188
+
+    def initialize(width = window_width, height = window_height)
+      super(Graphics.width - width - WindowTheme::SCREEN_MARGIN, 0, width, height)
+      self.z = Z
+    end
+
+    def window_width; Graphics.width / 2; end
+    def window_height; fitting_height(1); end
 
     def resize_to(width, height)
       return if self.width == width && self.height == height

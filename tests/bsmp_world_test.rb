@@ -31,7 +31,7 @@ class BSMPWorldTest < Minitest::Test
 
   def test_pre_refactor_bytes_and_roundtrip_in_both_modes
     # Keep the historical core fixture independent of new optional extensions.
-    W.instance_variable_set(:@extras, EXTRAS.reject { |key, _| key == :event_locks })
+    W.instance_variable_set(:@extras, EXTRAS.reject { |key, _| [:event_locks, :loot].include?(key) })
     [:whitelist, :blacklist].each do |mode|
       BSMPWorldState.setup(mode)
       assert_equal golden(mode), W.dump

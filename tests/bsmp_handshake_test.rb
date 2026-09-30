@@ -14,14 +14,14 @@ class BSMPHandshakeTest < Minitest::Test
   def test_hello_encodes_independent_protocol_and_release_versions
     H.stub(:game_title, 'Game') do
       H.stub(:data_hash, 123) do
-        assert_equal '7;2;7;Game;123', H.hello
+        assert_equal '8;2;7;Game;123', H.hello
       end
     end
-    expected = {:protocol => 7, :mod_major => 9, :mod_minor => 12,
+    expected = {:protocol => 8, :mod_major => 9, :mod_minor => 12,
                 :game_title => 'Игра', :data_hash => 123, :reject_format => 'reject_v2'}
-    assert_equal expected, H.parse('7;9;12;Игра;123'.b)
-    assert_equal expected, H.parse('7;9;12;Игра;123;optional extension'.b)
-    assert_equal 'Игра', H.parse('7;9;12;Игра;123'.b)[:game_title]
+    assert_equal expected, H.parse('8;9;12;Игра;123'.b)
+    assert_equal expected, H.parse('8;9;12;Игра;123;optional extension'.b)
+    assert_equal 'Игра', H.parse('8;9;12;Игра;123'.b)[:game_title]
   end
 
   def test_only_protocol_version_controls_version_admission
@@ -32,11 +32,11 @@ class BSMPHandshakeTest < Minitest::Test
       assert H.mod_version_differs?(peer)
     end
     refute H.mod_version_differs?(@peer)
-    [1, 2, 3, 4, 5, 6, 99].each do |protocol|
+    [1, 2, 3, 4, 5, 6, 7, 99].each do |protocol|
       result = H.validate(@peer.merge(:protocol => protocol))
       assert_equal({:accepted => false, :code => :protocol_mismatch,
-                    :host_protocol => 7, :host_mod_major => 2, :host_mod_minor => 7,
-                    :message => "protocol #{protocol} != 7"}, result)
+                    :host_protocol => 8, :host_mod_major => 2, :host_mod_minor => 7,
+                    :message => "protocol #{protocol} != 8"}, result)
     end
   end
 
@@ -48,8 +48,8 @@ class BSMPHandshakeTest < Minitest::Test
         assert_equal({:protocol => major, :legacy => true, :reject_format => format}, peer)
         result = H.validate(peer)
         refute result[:accepted]
-        expected = "protocol major #{major} != 7"
-        expected = "reject_v1;major_mismatch;7;0;#{expected}" if format == 'reject_v1'
+        expected = "protocol major #{major} != 8"
+        expected = "reject_v1;major_mismatch;8;0;#{expected}" if format == 'reject_v1'
         assert_equal expected, R.encode(result, peer[:reject_format])
       end
     end
@@ -67,11 +67,11 @@ class BSMPHandshakeTest < Minitest::Test
   end
 
   def test_welcome_has_fixed_bytes_and_validates_identity_and_version_fields
-    H.stub(:data_hash, 123) { assert_equal '20;7;2;7;123', H::Welcome.encode(20) }
-    expected = {:identity => 20, :protocol => 7, :mod_major => 9, :mod_minor => 12, :data_hash => 123}
-    assert_equal expected, H::Welcome.decode('20;7;9;12;123'.b)
-    assert_equal expected, H::Welcome.decode('20;7;9;12;123;extension')
-    ['', '20', '0;5;2;7', '-20;7;2;7', '20garbage;5;2;7', '20;6;2',
+    H.stub(:data_hash, 123) { assert_equal '20;8;2;7;123', H::Welcome.encode(20) }
+    expected = {:identity => 20, :protocol => 8, :mod_major => 9, :mod_minor => 12, :data_hash => 123}
+    assert_equal expected, H::Welcome.decode('20;8;9;12;123'.b)
+    assert_equal expected, H::Welcome.decode('20;8;9;12;123;extension')
+    ['', '20', '0;5;2;7', '-20;8;2;7', '20garbage;5;2;7', '20;6;2',
      '20;3oops;2;7', '20;6;2;-7', '20;0;2;7', "20;6;2;\xff".b].each do |data|
       assert_nil H::Welcome.decode(data), data.inspect
     end
@@ -112,19 +112,19 @@ class BSMPHandshakeTest < Minitest::Test
 
   def test_current_welcome_requires_a_bounded_hash_but_old_host_gets_protocol_refusal
     ['', '4294967296', '123junk', '-1'].each do |field|
-      assert_nil H::Welcome.decode("20;7;2;7;#{field}")
-      assert_nil H.parse("7;2;7;Game;#{field}")
+      assert_nil H::Welcome.decode("20;8;2;7;#{field}")
+      assert_nil H.parse("8;2;7;Game;#{field}")
     end
-    assert_nil H::Welcome.decode('20;7;2;7')
-    assert_equal 0xffffffff, H::Welcome.decode('20;7;2;7;4294967295')[:data_hash]
+    assert_nil H::Welcome.decode('20;8;2;7')
+    assert_equal 0xffffffff, H::Welcome.decode('20;8;2;7;4294967295')[:data_hash]
     peer = H::Welcome.decode('20;6;2;7')
     assert_equal :protocol_mismatch, H.validate_host(peer)[:code]
   end
 
   def test_structured_encoder_matches_fixed_wire_bytes
     result = H.validate(@peer.merge(:protocol => 3))
-    assert_equal 'reject_v2;protocol_mismatch;7;2;7;protocol 3 != 7', R.encode(result)
-    assert_equal 'reject_v2;kicked;7;2;7;kicked', R.encode(H.reject(:kicked, 'kicked'))
+    assert_equal 'reject_v2;protocol_mismatch;8;2;7;protocol 3 != 8', R.encode(result)
+    assert_equal 'reject_v2;kicked;8;2;7;kicked', R.encode(H.reject(:kicked, 'kicked'))
     assert_raises(ArgumentError) { R.encode(H.validate(@peer)) }
   end
 

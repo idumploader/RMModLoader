@@ -79,6 +79,14 @@ module BSMP
                  :min => 2, :max => 16, :step => 1,
                  :gauge => [18, 10]))
 
+        #--- Loot ---------------------------------------------------------------
+        menu.header("Loot")
+        menu.choice("bsmp.loot_mode", bind(:loot_mode).merge(
+                 :enabled => proc { BSMP::Session.state == :disconnected },
+                 :get => proc { BSMP::Session.state == :disconnected ? BSMP.settings.loot_mode : BSMP::Loot.mode },
+                 :values => [:everyone, :single],
+                 :labels => ["bsmp.loot_everyone", "bsmp.loot_single"]))
+
         #--- Battle -------------------------------------------------------------
         menu.header("Battle")
         # Stored in frames (~60/s); show and step in seconds.

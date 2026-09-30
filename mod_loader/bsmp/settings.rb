@@ -63,6 +63,8 @@ module BSMP
       # Experimental foreground interaction locks. Host choice, captured when the
       # lobby starts; peers adopt it from the initial world snapshot.
       :event_locks => true,
+      # Host choice, fixed for this lobby; key items and souls remain shared.
+      :loot_mode => :everyone,
     }
 
     # Typed accessors over the backing store; setters edit the working copy only
@@ -82,6 +84,7 @@ module BSMP
     # lobby_type 10 that predated the ELobbyType fix (valid range 0..3). Edits the
     # working copy only; the next #commit (e.g. a menu change) flushes the repair.
     def sanitize
+      @data[:loot_mode] = :everyone unless [:everyone, :single].include?(@data[:loot_mode])
       lt = @data[:lobby_type]
       unless lt.is_a?(Integer) and lt >= Protocol::LOBBY_PRIVATE and lt <= Protocol::LOBBY_INVISIBLE
         @data[:lobby_type] = DEFAULTS[:lobby_type]

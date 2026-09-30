@@ -110,10 +110,10 @@ class BSMPPacketRoutesTest < Minitest::Test
   def test_every_control_route_has_explicit_direction_and_no_automatic_relay
     server_only = [P::HANDSHAKE_HELLO, P::WORLD_REQUEST, P::MAP_OWNERSHIP_REQUEST,
                    P::MAP_OWNERSHIP_RELEASE, P::BATTLE_REQUEST, P::EVENT_LOCK_REQUEST,
-                   P::EVENT_LOCK_RELEASE, P::EVENT_LOCK_CANCEL]
+                   P::EVENT_LOCK_RELEASE, P::EVENT_LOCK_CANCEL, P::LOOT_CLAIM, P::TRADE_ACTION]
     client_only = [P::HANDSHAKE_WELCOME, P::HANDSHAKE_REJECT, P::WORLD_SNAPSHOT,
                    P::KICK, P::MAP_OWNERSHIP_REPLY, P::PLAYER_JOINED, P::PLAYER_LEAVED,
-                   P::EVENT_LOCK_REPLY]
+                   P::EVENT_LOCK_REPLY, P::TRADE_STATE]
     server_only.each do |type|
       assert E::HANDLERS[type][:server], type
       assert_nil E::HANDLERS[type][:client], type
@@ -122,7 +122,7 @@ class BSMPPacketRoutesTest < Minitest::Test
       assert E::HANDLERS[type][:client], type
       assert_nil E::HANDLERS[type][:server], type
     end
-    (server_only + client_only + [P::CHAT, P::HEARTBEAT, P::CONTENT_MANIFEST]).each do |type|
+    (server_only + client_only + [P::CHAT, P::HEARTBEAT, P::CONTENT_MANIFEST, P::LOOT_GAIN]).each do |type|
       assert_equal :none, E::HANDLERS[type][:relay], type
     end
     assert_equal [P::HANDSHAKE_HELLO], E::HANDLERS.keys.select { |id| E::HANDLERS[id][:admission] == :handshake }

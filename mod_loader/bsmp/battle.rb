@@ -948,7 +948,8 @@ module BattleManager
       end
       return unless BSMP.host? and BSMP::Runtime.network_running? and BSMP::Battle.host_session?
       return unless amount > 0
-      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "3;0;#{amount}"))
+      data = BSMP::Loot::Message.encode([3, 0, amount])
+      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, data))
     end
 
     alias bsmp_battle_gain_drop_items gain_drop_items
@@ -965,20 +966,11 @@ module BattleManager
       end
       return unless BSMP.host? and BSMP::Runtime.network_running? and BSMP::Battle.host_session?
       items.each do |item|
-        type, id = bsmp_drop_item_type_id(item)
+        type, id = BSMP::Inventory.identity(item)
         next if type.nil?
-        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, "#{type};#{id};1"))
-      end
-    end
-
-    # Map a $data_items/weapons/armors entry to (type, id) for LOOT_GAIN (matches
-    # loot.rb: 0=item, 1=weapon, 2=armor, 3=gold).
-    def bsmp_drop_item_type_id(item)
-      case item
-      when RPG::Item   then [0, item.id]
-      when RPG::Weapon then [1, item.id]
-      when RPG::Armor  then [2, item.id]
-      else nil
+        next unless BSMP::Loot.shared_gain?(type, id)
+        data = BSMP::Loot::Message.encode([type, id, 1])
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, data))
       end
     end
 
