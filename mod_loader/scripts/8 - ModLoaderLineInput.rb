@@ -145,14 +145,16 @@ module ModLoader
       prompt_width = prompt.empty? ? 0 : [window.text_size(prompt).width + 4, rect.width].min
       window.draw_text(rect.x, rect.y, prompt_width, rect.height, prompt) unless prompt.empty?
       x, width = rect.x + prompt_width, rect.width - prompt_width
-      return if width < 4
+      caret_width = options[:caret_width] || 2
+      reserved_width = [caret_width + 2, 4].max
+      return if width < reserved_width
       # Reserve the caret and glyph outline; draw plain text at its natural size.
-      visible, offset = line.view(width - 4) { |text| window.text_size(text).width }
+      visible, offset = line.view(width - reserved_width) { |text| window.text_size(text).width }
       window.draw_text(x, rect.y, width, rect.height, visible)
       font = window.contents.font
-      height = [font.size, rect.height].min
+      height = [options[:caret_height] || font.size, rect.height].min
       window.contents.fill_rect(x + offset, rect.y + (rect.height - height) / 2,
-                                2, height, font.color)
+                                caret_width, height, options[:caret_color] || font.color)
     end
   end
 end
