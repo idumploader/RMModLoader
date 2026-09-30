@@ -555,7 +555,7 @@ class BSMPSessionTest < Minitest::Test
   end
 
   class WaitWindow
-    attr_accessor :text, :progress, :z
+    attr_accessor :text, :progress, :z, :waiting
     attr_reader :disposed
     def update; end
     def dispose; @disposed = true; end
@@ -602,6 +602,8 @@ class BSMPSessionTest < Minitest::Test
     guest
     trace = []
     window = Object.new
+    window.define_singleton_method(:refresh_caption) { |*| }
+    window.define_singleton_method(:recenter) { }
     window.define_singleton_method(:update) { trace << :window }
     window.define_singleton_method(:dispose) { trace << :dispose }
     BSMP::Sync_Window.stub(:new, window) do
@@ -615,8 +617,32 @@ class BSMPSessionTest < Minitest::Test
         end
       end
     end
-    assert_equal [:window, :paint, :load, :dispose], trace
+    assert_equal [:window, :paint, :window, :load, :dispose], trace
     assert_nil BSMP::UI.instance_variable_get(:@sync_window)
+  end
+
+  def test_join_overlay_appears_before_transport_and_closes_after_failed_sync
+    window = Struct.new(:caption, :disposed).new
+    def window.refresh_caption(text, waiting); self.caption = text; end
+    def window.recenter; end
+    def window.update; end
+    def window.dispose; self.disposed = true; end
+    BSMP::Sync_Window.stub(:new, window) do
+      BSMP::Runtime.client.join_lobby(77)
+      refute BSMP::Runtime.client.connected?
+      BSMP::Runtime.net_pump
+      assert_equal BSMP.t('bsmp.connect_caption'), window.caption
+      BSMP::Runtime.client.send(:on_lobby_enter, 1, 77, false)
+      BSMP::Runtime.net_pump
+      assert_equal BSMP.t('bsmp.connect_caption'), window.caption
+      receive(P::HANDSHAKE_WELCOME, '20;4;2;7')
+      BSMP::Runtime.net_pump
+      assert_equal BSMP.t('bsmp.sync_caption'), window.caption
+      S.disconnect(:host_left)
+      S.flush_deferred
+      assert window.disposed
+      assert_nil BSMP::UI.instance_variable_get(:@sync_window)
+    end
   end
 
 end

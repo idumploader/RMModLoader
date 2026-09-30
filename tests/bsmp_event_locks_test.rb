@@ -247,6 +247,7 @@ class BSMPEventLocksTest < Minitest::Test
     L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
     interpreter = Interpreter.new { |i| i.execute_command }
     window = Struct.new(:disposed).new(false)
+    def window.update; end
     def window.dispose; self.disposed = true; end
     L.stub(:wait_window, window) do
       with_admission(interpreter, false) do
@@ -326,6 +327,7 @@ class BSMPEventLocksTest < Minitest::Test
       i.execute_command
     end
     window = Object.new
+    def window.update; end
     def window.dispose; end
     pending = nil
     A.stub(:describe, description) do
@@ -363,6 +365,7 @@ class BSMPEventLocksTest < Minitest::Test
     L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
     interpreter = Interpreter.new { |i| i.execute_command }
     window = Struct.new(:disposed).new(false)
+    def window.update; end
     def window.dispose; self.disposed = true; end
     L.stub(:wait_window, window) do
       with_admission(interpreter) { interpreter.update }
@@ -381,6 +384,7 @@ class BSMPEventLocksTest < Minitest::Test
     L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
     interpreter = Interpreter.new { |i| i.execute_command }
     window = Object.new
+    def window.update; end
     def window.dispose; end
     L.stub(:wait_window, window) do
       with_admission(interpreter) do
@@ -417,6 +421,7 @@ class BSMPEventLocksTest < Minitest::Test
       i.execute_command
     end
     window = Struct.new(:disposed).new(false)
+    def window.update; end
     def window.dispose; self.disposed = true; end
     L.stub(:wait_window, window) do
       with_admission(interpreter) do
@@ -435,6 +440,7 @@ class BSMPEventLocksTest < Minitest::Test
     assert ModLoader::InputCapture.acquire(:chat)
     interpreter = Interpreter.new { |i| i.execute_command }
     window = Object.new
+    def window.update; end
     def window.dispose; end
     L.stub(:wait_window, window) do
       with_admission(interpreter) do
@@ -456,6 +462,7 @@ class BSMPEventLocksTest < Minitest::Test
     L.scheduler.request(77, 'other', 'dynamic', spec([], [], true))
     interpreter = Interpreter.new { |i| i.execute_command }
     window = Struct.new(:disposed).new(false)
+    def window.update; end
     def window.dispose; self.disposed = true; end
     L.stub(:wait_window, window) do
       with_admission(interpreter) { interpreter.update }

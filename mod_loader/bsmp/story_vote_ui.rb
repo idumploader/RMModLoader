@@ -3,7 +3,7 @@
 module BSMP
   class StoryVoteStatus < CaptionWindow
     def refresh(ballot, owner)
-      refresh_caption(StoryVotes.status(ballot))
+      refresh_caption(StoryVotes.status(ballot), ballot.result.nil?)
       place_near(owner)
       self.openness = owner.openness
       self.visible = owner.visible
@@ -24,7 +24,7 @@ class Scene_Map
     end
     if caption
       @bsmp_story_wait ||= BSMP::StoryVoteStatus.new
-      @bsmp_story_wait.refresh_caption(caption)
+      @bsmp_story_wait.refresh_caption(caption, true)
       @bsmp_story_wait.x = (Graphics.width - @bsmp_story_wait.width) / 2
       @bsmp_story_wait.y = Graphics.height - @bsmp_story_wait.height - 8
       if @message_window && @message_window.visible && @message_window.openness > 0

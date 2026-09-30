@@ -2,7 +2,7 @@ require_relative 'support/bsmp_story_world'
 
 module BSMP
   class Progress_Window
-    attr_accessor :text, :progress
+    attr_accessor :text, :progress, :waiting
     def update; end
     def dispose; @disposed = true; end
     def disposed?; !!@disposed; end

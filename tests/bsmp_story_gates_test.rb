@@ -7,7 +7,7 @@ module RPG
 end
 module BSMP
   class Progress_Window
-    attr_accessor :text, :progress
+    attr_accessor :text, :progress, :waiting
     def update; end
     def dispose; @disposed = true; end
     def disposed?; !!@disposed; end
@@ -162,7 +162,9 @@ class StoryGatesTest < StoryWorldTest
         author, other = @peers.partition { |p| p[:id] == author_id }.map(&:first)
         [author, other].each do |p|
           enter(p)
-          60.times { tick(p) unless p[:message].choice? }
+          # The opening warning gate also needs the host's predicate reply
+          # before a guest can reach the ordinary covenant menu.
+          60.times { flush; tick(p) unless p[:message].choice? }
           # ChoiceEX hides Dorothy's earlier menu; covenant retains its original
           # page address menu=1, branch=1 despite the visible display position.
           index = p[:message].choices.index { |text| text.include?('Ковенант') }

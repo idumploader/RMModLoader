@@ -223,7 +223,7 @@ class BSMPProtocolTest < Minitest::Test
         end
       end
     end
-    assert_equal [:network, :arrays, :ping, :heartbeat, :overlay], trace
+    assert_equal [:network, :arrays, :ping, :heartbeat], trace
   ensure
     $game_variables = old_variables
   end

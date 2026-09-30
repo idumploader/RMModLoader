@@ -6,7 +6,7 @@ load File.expand_path('../mod_loader/bsmp/protocol.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/session.rb', __dir__)
 module BSMP
   class Progress_Window
-    attr_accessor :text, :progress
+    attr_accessor :text, :progress, :waiting
     def update; end
     def dispose; @disposed = true; end
     def disposed?; !!@disposed; end

@@ -155,6 +155,92 @@ class BSMPWindowsTest < Minitest::Test
     assert_equal window.fitting_height(1), window.height
   end
 
+  def test_waiting_dots_keep_caption_geometry_and_cancel_hint_fixed
+    ["Waiting...  Cancel: Esc", "Waiting\u2026  Cancel: Esc"].each do |text|
+      frame = 0
+      Graphics.stub(:frame_count, proc { frame }) do
+        window = keep(BSMP::CaptionWindow.new(text, true))
+        window.recenter
+        bitmap = window.contents
+        geometry = [window.x, window.y, window.width, window.height]
+        positions = bitmap.draws.map { |draw| draw[0, 4] }
+        [1, 2, 3, 1].each_with_index do |dots, step|
+          frame = step * 20
+          window.update
+          assert_same bitmap, window.contents
+          assert_equal geometry, [window.x, window.y, window.width, window.height]
+          assert_equal positions, bitmap.draws.map { |draw| draw[0, 4] }
+          assert_equal ['Waiting', '.' * dots, '  Cancel: Esc'], bitmap.draws.map { |draw| draw[4] }
+          clears = bitmap.clears
+          5.times { window.update }
+          assert_equal clears, bitmap.clears, 'extra network pumps must not animate within one frame'
+        end
+      end
+    end
+  end
+
+  def test_progress_waiting_animation_leaves_gauge_and_bitmap_unchanged
+    frame = 0
+    Graphics.stub(:frame_count, proc { frame }) do
+      window = keep(BSMP::Progress_Window.new)
+      window.text = 'Waiting 1/2'
+      window.waiting = true
+      window.progress = 0.5
+      window.update
+      bitmap = window.contents
+      gauge = bitmap.fills.dup
+      frame = 20
+      window.update
+      assert_same bitmap, window.contents
+      assert_equal gauge, bitmap.fills
+      assert_equal ['Waiting 1/2', '..'], bitmap.draws.map { |draw| draw[4] }
+      window.waiting = false
+      window.update
+      assert_equal ['Waiting 1/2'], bitmap.draws.map { |draw| draw[4] }
+      clears = bitmap.clears
+      frame = 40
+      window.update
+      assert_equal clears, bitmap.clears
+    end
+  end
+
+  def test_join_overlay_spans_handshake_and_world_sync_then_disposes_on_ready_or_failure
+    state = :connecting
+    BSMP.settings.show_status_plate = false
+    # No transport is connected yet, and no snapshot has been requested.
+    BSMP::Session.stub(:role, :guest) do
+      BSMP::Session.stub(:state, proc { state }) do
+        BSMP::Session.stub(:syncing?, false) do
+          BSMP::UI.update_sync_overlay
+          window = keep(BSMP::UI.instance_variable_get(:@sync_window))
+          assert_equal BSMP.t('bsmp.connect_caption'), window.caption
+          assert_operator window.z, :>, 2000 # ModMenu lobby list
+          state = :synchronizing
+          BSMP::UI.update_sync_overlay
+          assert_same window, BSMP::UI.instance_variable_get(:@sync_window)
+          assert_equal BSMP.t('bsmp.sync_caption'), window.caption
+          assert_equal (Graphics.width - window.width) / 2, window.x
+          assert_equal (Graphics.height - window.height) / 2, window.y
+          state = :ready
+          BSMP::UI.update_sync_overlay
+          assert window.disposed?
+          assert window.contents.disposed?
+          assert_nil BSMP::UI.instance_variable_get(:@sync_window)
+          state = :connecting
+          BSMP::UI.update_sync_overlay
+          retry_window = keep(BSMP::UI.instance_variable_get(:@sync_window))
+          refute_same window, retry_window
+          state = :disconnected
+          BSMP::UI.update_sync_overlay
+          assert retry_window.disposed?
+          assert_nil BSMP::UI.instance_variable_get(:@sync_window)
+        end
+      end
+    end
+  ensure
+    BSMP::UI.instance_variable_set(:@sync_window, nil)
+  end
+
   def test_chat_keeps_plain_text_and_disposes_contents_when_changing_mode
     BSMP::Chat.append('Peer', '\\C[2]' + 'x' * 180)
     input = BSMP::Chat.input

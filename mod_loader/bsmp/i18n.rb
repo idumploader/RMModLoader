@@ -31,7 +31,8 @@ module BSMP
     "bsmp.name_player"        => "Player",                  # remote with no nickname
     "bsmp.location_unknown"   => "?",
     # --- sync / progress overlays ---
-    "bsmp.sync_caption"       => "Syncing game, please wait...",
+    "bsmp.connect_caption"    => "Connecting...",
+    "bsmp.sync_caption"       => "Syncing world...",
     "bsmp.save_transfer"      => "Transferring save...",
     # --- session failures (native RGSS message box, safe on title and in battle) ---
     "bsmp.notice_kicked" => "The host removed you from this session.\nYou cannot rejoin it until the host creates a new lobby.",

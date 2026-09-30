@@ -212,7 +212,7 @@ module BSMP
 
     class WaitWindow < BSMP::CaptionWindow
       def initialize
-        super(BSMP.t('bsmp.event_lock_wait'))
+        super(BSMP.t('bsmp.event_lock_wait'), true)
         recenter
         self.y = Graphics.height / 4
         self.z = 1000
@@ -227,6 +227,7 @@ module BSMP
       while run[:status] == :waiting
         raise Cancelled unless alive?(run)
         run[:window] ||= wait_window
+        run[:window].update
         # Raw input belongs to this wait only after acquiring capture. Release
         # keeps the closing key muted until key-up, including the map's menu.
         run[:input_captured] ||= ModLoader::InputCapture.acquire(:event_lock_wait)

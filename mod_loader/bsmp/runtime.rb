@@ -17,7 +17,6 @@ module BSMP
       # starve watchdog yanks them out of the battle. host_broadcast_state is self-
       # throttled, so also calling it on a normal battle frame here is cheap/harmless.
       BSMP::Battle.host_broadcast_state if BSMP::Battle.host_session?
-      BSMP::UI.update_sync_overlay
       BSMP::UI.update_session_notice
       # Ownership polling is independent of Game_Map#setup aliases: some BS2 mods
       # replace setup without preserving the earlier hooks. Catching the map change here (one
@@ -60,6 +59,7 @@ module BSMP
     def self.net_pump
       SteamAPI.run_callbacks
       read_packets
+      UI.update_sync_overlay
       Heartbeat.update
       UI.update_connection_indicator
       Chat.update_input

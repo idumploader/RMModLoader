@@ -281,6 +281,7 @@ class Game_Interpreter
     BSMP::ReadyGate.clear(gate_id)
     BSMP::ReadyGate.signal(gate_id)
     win = BSMP::Progress_Window.new
+    win.waiting = true
     loop do
       unless BSMP::Runtime.network_running? && generation == BSMP::Session.generation
         # This wait belongs to the old session, even if we already reconnected.

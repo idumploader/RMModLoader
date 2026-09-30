@@ -178,7 +178,7 @@ class StoryVoteUITest < Minitest::Test
       @window.y = 0
       @window.start
       status = @window.instance_variable_get(:@bsmp_vote_status)
-      assert_equal status.text_size(status.caption).width + 24, status.width
+      assert_equal status.text_size(status.caption + '...').width + 24, status.width
       assert_operator status.width, :<, 220
       assert_equal 44, status.height
       assert_same BSMP::WindowTheme.windowskin, status.windowskin
@@ -189,6 +189,32 @@ class StoryVoteUITest < Minitest::Test
       assert_operator status.y + status.height, :<=, Graphics.height
       @window.dispose
       assert status.disposed?
+    end
+  end
+
+  def test_result_caption_stops_waiting_animation
+    as(1) do
+      frame = 0
+      Graphics.stub(:frame_count, proc { frame }) do
+        @window.start
+        status = @window.instance_variable_get(:@bsmp_vote_status)
+        bitmap = status.contents
+        frame = 20
+        @window.update
+        assert_same bitmap, status.contents
+        assert_equal '..', bitmap.draws.last[4]
+        @ballot.cast(1, 1)
+        @ballot.cast(2, 1)
+        @ballot.resolve(1)
+        @window.update
+        assert_equal BSMP.t('bsmp.vote_result'), status.caption
+        bitmap = status.contents
+        clears = bitmap.clears
+        frame = 40
+        @window.update
+        assert_same bitmap, status.contents
+        assert_equal clears, bitmap.clears
+      end
     end
   end
 

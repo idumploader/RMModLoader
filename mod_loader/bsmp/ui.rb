@@ -29,7 +29,9 @@ module BSMP
 
     def update
       super
-      if @window_changed
+      phase = @waiting && @text ? waiting_phase : nil
+      if @window_changed || phase != @waiting_phase
+        @waiting_phase = phase
         resize_to(width, window_height)
         update_progress
         @window_changed = false
@@ -46,6 +48,12 @@ module BSMP
       @window_changed = true
     end
 
+    def waiting=(waiting)
+      return if @waiting == waiting
+      @waiting = waiting
+      @window_changed = true
+    end
+
     def progress=(progress)
       progress = [[progress.to_f, 0.0].max, 1.0].min
       return if @progress == progress
@@ -57,7 +65,11 @@ module BSMP
       contents.clear
       off_y = (contents.height - PROGRESS_HEIGHT) / 2
       if @text
-        draw_text(0, 0, contents.width, line_height, @text)
+        if @waiting
+          draw_waiting_text(0, 0, contents.width, line_height, @text, @waiting_phase)
+        else
+          draw_text(0, 0, contents.width, line_height, @text)
+        end
         off_y = line_height + WindowTheme::GAP
       end
       contents.fill_rect(0, off_y, contents.width, PROGRESS_HEIGHT, WindowTheme::GAUGE_BACK)
@@ -251,12 +263,11 @@ module BSMP
 
   end
 
-  # Centered "syncing world" overlay, shown while the client is pulling/applying
-  # the host's world: the WORLD_REQUEST round-trip on a save-load, and the (brief
-  # but blocking) WorldSnapshot.load apply on a lobby join. Static — no per-frame redraw.
+  # One centered overlay from joining the lobby through applying its world.
   class Sync_Window < CaptionWindow
-    def initialize
-      super(BSMP.t("bsmp.sync_caption"))
+    def initialize(caption = BSMP.t("bsmp.sync_caption"))
+      super(caption, true)
+      self.z = 10000 # Visible above ModMenu while joining from its lobby list.
       recenter
     end
   end
@@ -504,8 +515,15 @@ module BSMP
 
     # Module ownership preserves this overlay through Scene_Load -> Scene_Map.
     def self.update_sync_overlay
-      if Session.syncing?
-        @sync_window ||= Sync_Window.new
+      caption = if Session.role == :guest && Session.state == :connecting
+        BSMP.t('bsmp.connect_caption')
+      elsif Session.state == :synchronizing || Session.syncing?
+        BSMP.t('bsmp.sync_caption')
+      end
+      if caption
+        @sync_window ||= Sync_Window.new(caption)
+        @sync_window.refresh_caption(caption, true)
+        @sync_window.recenter
         @sync_window.update
       elsif @sync_window
         @sync_window.dispose

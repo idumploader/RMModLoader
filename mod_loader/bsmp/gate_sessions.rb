@@ -246,6 +246,7 @@ module BSMP
         return false
       end
       window = request[:window] ||= Progress_Window.new
+      window.waiting = true
       window.text = BSMP.t('bsmp.ready_gate_wait') % [request[:count], request[:need]]
       window.progress = request[:count].to_f / request[:need]
       window.update

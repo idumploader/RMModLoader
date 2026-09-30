@@ -90,6 +90,32 @@ module BSMP
       self.y = (Graphics.height - height) / 2
     end
 
+    # Use rendered frames: several network pumps in one frame must not speed up
+    # the animation. Reserve all three dots, including before a Cancel hint.
+    def waiting_phase
+      Graphics.frame_count / [Graphics.frame_rate / 3, 1].max % 3 + 1
+    end
+
+    def waiting_caption(text)
+      text = text.sub("\u2026", '...')
+      text.include?('...') ? text : text + '...'
+    end
+
+    def draw_waiting_text(x, y, width, height, text, phase, align = 0)
+      before, after = waiting_caption(text).split('...', 2)
+      parts = [before, '...', after.to_s]
+      widths = parts.map { |part| text_size(part).width }
+      total = widths.inject(0, :+)
+      scale = [width.to_f / [total, 1].max, 1.0].min
+      widths = widths.map { |part_width| (part_width * scale).floor }
+      x += (width - widths.inject(0, :+)) / 2 if align == 1
+      parts[1] = '.' * phase
+      parts.each_with_index do |part, index|
+        draw_text(x, y, widths[index], height, part, 0) unless part.empty?
+        x += widths[index]
+      end
+    end
+
     def place_near(owner)
       self.x = [[owner.x + owner.width - width, 0].max, Graphics.width - width].min
       target_y = owner.y >= height ? owner.y - height : owner.y + owner.height
@@ -102,20 +128,31 @@ module BSMP
   class CaptionWindow < Window
     attr_reader :caption
 
-    def initialize(caption = '')
+    def initialize(caption = '', waiting = false)
       super(64, fitting_height(1))
-      refresh_caption(caption)
+      refresh_caption(caption, waiting)
     end
 
     def window_style; :overlay; end
 
-    def refresh_caption(caption)
-      return if caption == @caption
-      @caption = caption
-      target_width = [text_size(caption).width + standard_padding * 2 + WindowTheme::GAP * 2, Graphics.width].min
+    def update
+      super
+      refresh_caption(@caption, true) if @waiting
+    end
+
+    def refresh_caption(caption, waiting = false)
+      phase = waiting ? waiting_phase : nil
+      return if caption == @caption && waiting == @waiting && phase == @waiting_phase
+      @caption, @waiting, @waiting_phase = caption, waiting, phase
+      measured = waiting ? waiting_caption(caption) : caption
+      target_width = [text_size(measured).width + standard_padding * 2 + WindowTheme::GAP * 2, Graphics.width].min
       resize_to(target_width, fitting_height(1))
       contents.clear
-      draw_text(0, 0, contents_width, line_height, caption, 1)
+      if waiting
+        draw_waiting_text(0, 0, contents_width, line_height, caption, phase, 1)
+      else
+        draw_text(0, 0, contents_width, line_height, caption, 1)
+      end
     end
   end
 end

@@ -51,6 +51,7 @@ module ExecutorEnvironment
 
   def self.show_test_window
     $bwnd = BSMP::Progress_Window.new()
+    $bwnd.waiting = true
     $bwnd.text = BSMP.t("bsmp.save_transfer")
     $bwnd.progress = 0.3
     $game_temp.streffect.push($bwnd)

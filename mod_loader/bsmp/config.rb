@@ -93,6 +93,8 @@ module BSMP
     SHARED_SWITCH_IDS      = [
       # --- World/story flags (non-kill) ---
       37,             # Map092 Guardian encounter completed (win or defeat)
+      39, 51,         # Tindalos encountered / Rose's warning heard (Map108 EV001)
+      56,             # Map092 EV086 distortion scene completed
       20,             # "时间重叠开启" — Map358 time-overlap beacon ON/OFF (CE55).
                       # Gates the map's "special items" event pages, so the toggle
                       # state must agree for everyone. CE55's set_tone/fog/noise are
@@ -438,12 +440,18 @@ module BSMP
     # events, or destination :x/:y/:region for spatial gates.
     # False bypasses this profile. Predicates must be read-only and must not yield.
     READY_GATES = {
-      92 => { :origin_keeper => { :region => 1,
-        :predicate => proc { |context| $game_variables[56] == 0 && !$game_switches[37] } } },
+      92 => {
+        :origin_keeper => { :region => 1,
+          :predicate => proc { |context| $game_variables[56] == 0 && !$game_switches[37] } },
+        :rose_distortion => { :events => [86], :page => 0 }
+      },
       80 => {
         :klein_intro => { :events => [99, 100, 123, 124, 125, 126], :page => 0 }
       },
       108 => {
+        # Editor page 4: this opening warning sets S51 and exits the event.
+        :rose_tindalos_warning => { :events => [1], :page => 3,
+          :predicate => proc { |context| $game_switches[39] && !$game_switches[51] } },
         :rose_covenant => { :events => [1], :page => 3,
           :choice => { :menu => 1, :branch => 1 } }
       },
