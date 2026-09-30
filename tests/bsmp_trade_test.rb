@@ -225,6 +225,50 @@ class BSMPTradeTest < Minitest::Test
     end
   end
 
+  def test_refillable_flasks_are_rejected_locally_and_in_direct_network_offers
+    active
+    [2, 3].each do |id|
+      flask = $data_items[id] = RPG::Item.new(id)
+      @network.on(2) do
+        $game_party.gain_item(flask, 5)
+        refute flask.key_item?
+        refute T.set_item(flask, 1)
+        refute T.offer_pending?
+      end
+      state = @network.view(2)
+      forged = M.encode(:op => 'offer', :token => state[:token],
+        :revision => state[:revision], :offer => [[0, id, 1]])
+      @network.deliver([2, 1, BSMP::Protocol::TRADE_ACTION, forged])
+      @network.on(1) do
+        run = T.coordinator.records[state[:token]]
+        assert_equal [[], []], run[:offers]
+        assert_equal state[:revision], run[:revision]
+      end
+    end
+  end
+
+  def test_refillable_flasks_cannot_be_reserved_in_either_trade_direction
+    [2, 3].each do |id|
+      flask = $data_items[id] = RPG::Item.new(id)
+      @network.on(2) do
+        $game_party.gain_item(flask, 5)
+        [ [ [[0, id, 1]], [] ], [ [], [[0, id, 1]] ] ].each do |outgoing, incoming|
+          error = assert_raises(ArgumentError) { T::Reservation.new($game_party, outgoing, incoming) }
+          assert_equal 'untradeable item', error.message
+        end
+        assert_equal 5, $game_party.item_number(flask)
+      end
+    end
+  end
+
+  def test_blacklist_is_scoped_to_item_type_and_keeps_ordinary_consumables_tradeable
+    assert BSMP::Inventory.tradeable?(RPG::Item.new(15)) # ordinary healing potion
+    assert BSMP::Inventory.tradeable?(RPG::Weapon.new(2))
+    assert BSMP::Inventory.tradeable?(RPG::Armor.new(3))
+    refute BSMP::Inventory.tradeable?(RPG::Item.new(4, true)) # key outside the blacklist
+    refute BSMP::Inventory.tradeable?(nil)
+  end
+
   def test_fast_quantity_changes_are_coalesced_and_do_not_reorder_offer_rows
     active
     @network.nodes[2][:party].bsmp_trade_gain_item(@weapon, 1)

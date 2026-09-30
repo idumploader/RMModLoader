@@ -20,7 +20,8 @@ module BSMP
     end
 
     def self.tradeable?(item)
-      !!identity(item) && !key_item?(item)
+      key = identity(item)
+      !!key && !key_item?(item) && !Config::TRADE_ITEM_BLACKLIST.include?(key)
     end
   end
 end

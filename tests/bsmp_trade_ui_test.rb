@@ -42,6 +42,7 @@ module RPG
   Armor = Struct.new(:id, :name, :description, :params, :note, :icon_index)
 end
 load File.expand_path('../mod_loader/bsmp/i18n.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/config.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/inventory.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/trade_codec.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/trade_item_window.rb', __dir__)
@@ -58,13 +59,15 @@ class BSMPTradeUITest < Minitest::Test
     ModLoader::InputCapture.reset
     ModLoader::ModMenu.on_close
     @item = RPG::Item.new(1, 'Potion', 'Restores health.', false, '', 23)
-    @key = RPG::Item.new(2, 'Key', 'Story item.', true, '', 24)
+    @hp_flask = RPG::Item.new(2, 'HP flask', 'Refills on rest.', false, '', 25)
+    @mp_flask = RPG::Item.new(3, 'MP flask', 'Refills on rest.', false, '', 26)
+    @key = RPG::Item.new(4, 'Key', 'Story item.', true, '', 24)
     @weapon = RPG::Weapon.new(1, 'Sword', 'A sword.', [0, 0, 8, 0, 0, 0, 0, 0], '<品质 3>', 55)
     $data_system = OpenStruct.new(:terms => OpenStruct.new(
       :commands => { 4 => 'Предметы', 12 => 'Оружие', 13 => 'Броня' },
       :params => (0..7).map { |i| "Stat#{i}" }))
-    $data_items, $data_weapons, $data_armors = [nil, @item, @key], [nil, @weapon], []
-    $game_party = OpenStruct.new(:all_items => [@item, @key, @weapon])
+    $data_items, $data_weapons, $data_armors = [nil, @item, @hp_flask, @mp_flask, @key], [nil, @weapon], []
+    $game_party = OpenStruct.new(:all_items => [@item, @hp_flask, @mp_flask, @key, @weapon])
     def $game_party.item_number(item); 9; end
     def $game_party.usable?(item); false; end
     T.view = { :op => 'state', :token => '1-100-1-1', :phase => 'active', :revision => 1,
@@ -182,7 +185,7 @@ class BSMPTradeUITest < Minitest::Test
   end
 
   def test_native_list_scrolls_under_capture_and_opening_keys_do_not_select_items
-    items = 40.times.map { |i| RPG::Item.new(i + 3, "Item #{i}", '', false, '', 20) }
+    items = 40.times.map { |i| RPG::Item.new(i + 5, "Item #{i}", '', false, '', 20) }
     $game_party.all_items += items
     picker = open_picker
     list = picker.item_window
@@ -242,7 +245,7 @@ class BSMPTradeUITest < Minitest::Test
   def test_held_down_advances_one_row_per_repeat_without_rebuilding_or_measuring_hidden_description
     items = 40.times.map do |i|
       description = "Описание #{i}. " + 'Подробное описание предмета с историей и свойствами. ' * 80
-      RPG::Item.new(i + 3, "Item #{i}", description, false, '', 20)
+      RPG::Item.new(i + 5, "Item #{i}", description, false, '', 20)
     end
     $game_party.all_items += items
     picker = open_picker
@@ -391,7 +394,7 @@ class BSMPTradeUITest < Minitest::Test
     refute T.confirmed
   end
 
-  def test_inventory_picker_filters_keys_and_selection_adds_one_then_returns_to_offer
+  def test_inventory_picker_filters_keys_and_flasks_and_selection_adds_one_then_returns_to_offer
     tick
     tick
     root.select_symbol(:add)
@@ -402,6 +405,8 @@ class BSMPTradeUITest < Minitest::Test
     items = categories.item_window
     assert_instance_of BSMP::TradeItemList, items
     assert_equal [@item], items.instance_variable_get(:@data)
+    refute items.enable?(@hp_flask)
+    refute items.enable?(@mp_flask)
     assert items.active
     tick
     tick(K::RETURN)

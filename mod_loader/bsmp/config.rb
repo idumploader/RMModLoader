@@ -314,6 +314,16 @@ module BSMP
     ]
     PERSONAL_SWITCH_RANGES   = []
 
+    # --- Trade exclusions ---
+    # Inventory identities: [type, database ID], 0=item, 1=weapon, 2=armor.
+    # CE2 (bonfire rest) and CE12 (death) rebuild flask counts from variables
+    # 4/5. Transferring these personal charges would export renewable copies.
+    # Key items are excluded separately by Inventory.tradeable?.
+    TRADE_ITEM_BLACKLIST = [
+      [0, 2],             # Herbal flask: HP
+      [0, 3],             # Herbal flask (M): MP
+    ]
+
     # --- Co-op "local" common events ---
     # Common events whose item/gold gains must NOT be instanced to other peers via
     # the Loot broadcast (loot.rb) — they're personal Souls-style operations (Estus
