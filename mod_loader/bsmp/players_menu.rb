@@ -33,10 +33,12 @@ module BSMP
                 :valid => proc { !!current_peer(id) },
                 :refresh => proc { action_key(id) })) do |actions|
               actions.action("bsmp.menu_teleport", :id => :teleport,
+                  :description => "bsmp.help_teleport",
                   :enabled => proc { !!teleport_ok?(id) },
                   :close_after => :all) { teleport_to(id) }
               if BSMP.host?
                 actions.action("bsmp.menu_kick", :id => :kick,
+                               :description => "bsmp.help_kick",
                                :close_after => true) { kick(id) }
               end
             end

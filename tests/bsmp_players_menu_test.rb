@@ -46,6 +46,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     ModLoader::I18n.language = :en
     ModLoader.held = ModLoader.triggered = []
     M.on_close
+    M.section.delete(:navigation)
     M.instance_variable_set(:@release_guard, false)
     M.instance_variable_set(:@items, {})
     M.instance_variable_set(:@categories, [])

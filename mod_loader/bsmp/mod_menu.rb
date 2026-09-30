@@ -27,7 +27,8 @@ module BSMP
     end
 
     def self.bind(field)
-      { :get => getter(field), :set => setter(field) }
+      { :get => getter(field), :set => setter(field),
+        :description => "bsmp.help_#{field}" }
     end
 
     # Start hosting with the current lobby settings (dropping any client link
@@ -48,10 +49,13 @@ module BSMP
       M.category(CAT, :id => :bsmp) do |menu|
         #--- Session ------------------------------------------------------------
         menu.header("Session")
-        menu.action("Host lobby", :close_after => true) { host! }
-        menu.action("Leave session", :close_after => true) { leave! }
+        menu.action("Host lobby", :description => "bsmp.help_host",
+                    :close_after => true) { host! }
+        menu.action("Leave session", :close_after => true,
+                    :description => proc { BSMP.host? ? "bsmp.help_close_lobby" : "bsmp.help_leave" }) { leave! }
         # The roster builder is loaded by Bootstrap before the menu is opened.
         menu.submenu("Players",
+                  :description => "bsmp.help_players",
                   :enabled => proc { BSMP::Runtime.network_running? },
                   :valid => proc { BSMP::Runtime.network_running? },
                   :refresh => proc { BSMP::PlayersMenu.roster_key },
@@ -106,13 +110,14 @@ module BSMP
         menu.toggle("Debug log", bind(:debug))
         menu.toggle("Packet trace", bind(:debug_packets))
         menu.toggle("Log to file", bind(:log_to_file))
-        menu.action("Mark log (bug here)") { BSMP.mark_log("from menu") }
+        menu.action("Mark log (bug here)", :description => "bsmp.help_mark_log") { BSMP.mark_log("from menu") }
         # World sync mode (host-authoritative). WHITELIST (default) = share only the SHARED_*
         # allowlist, peer-local state stays private (a missed flag only desyncs). BLACKLIST =
         # share everything except Config::PERSONAL_*, for when the allowlist has gaps and
         # progress desyncs -- non-destructive (personal state is still protected). Stored as a
         # Symbol; this toggle maps it (ON = :blacklist, OFF = :whitelist).
         menu.toggle("World sync: blacklist", :on_text => "BLACKLIST", :off_text => "WHITELIST",
+                 :description => "bsmp.help_world_sync_mode",
                  :get => proc { BSMP.settings.world_sync_mode == :blacklist },
                  :set => proc { |v| BSMP.settings.world_sync_mode = (v ? :blacklist : :whitelist) })
 
@@ -129,7 +134,7 @@ module BSMP
         menu.slider("Plate Y", bind(:status_plate_y).merge(
                  :min => 0, :max => 100, :step => 5,
                  :gauge => [14, 6], :format => proc { |v| "#{v}%" }))
-        menu.action("Show co-op status") do
+        menu.action("Show co-op status", :description => "bsmp.help_status") do
           if (BSMP::Runtime.server or BSMP::Runtime.client)
             role = BSMP.host? ? "Host" : "Client"
             msgbox("BSMP #{role}\nPlayers online: #{BSMP.battle_player_count}")
