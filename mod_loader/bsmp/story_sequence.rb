@@ -169,14 +169,23 @@ module BSMP
     end
 
     def self.execute(interpreter, run)
-      begin_run(run)
       # Game_Interpreter#run clears its own @fiber on return. Retain the original
       # Fiber while executing follow-up pages and the final group barrier, so the
       # engine keeps running? true and does not unlock movement or start autoruns.
       fiber = interpreter.instance_variable_get(:@fiber)
+      play(run) do
+        yield
+        interpreter.instance_variable_set(:@fiber, fiber)
+      end
+      interpreter.instance_variable_set(:@fiber, nil)
+    end
+
+    # Also used by a gated branch nested inside a still-running map event. Its
+    # parent Fiber stays alive after the shared branch and must not be cleared.
+    def self.play(run)
+      begin_run(run)
       transfers = run[:story][:transfers]
       yield
-      interpreter.instance_variable_set(:@fiber, fiber)
       entry, ordinal = run[:entry], 0
       loop do
         target = StoryInterpreter.decision(run, 'sequence', ordinal, 'continuation') do
@@ -189,7 +198,6 @@ module BSMP
         entry = target
       end
       wait_for_group(run)
-      interpreter.instance_variable_set(:@fiber, nil)
     end
 
     def self.finish(run)

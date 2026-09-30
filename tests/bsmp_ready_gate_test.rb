@@ -8,7 +8,8 @@ module BSMP
   class Progress_Window
     attr_accessor :text, :progress
     def update; end
-    def dispose; end
+    def dispose; @disposed = true; end
+    def disposed?; !!@disposed; end
   end
   def self.host?; true; end
   def self.battle_player_count; 1 + (BSMP::Runtime.players || [2]).size; end
@@ -28,6 +29,7 @@ class Game_Interpreter
   attr_reader :body_position
   def initialize; @depth = 0; end
   def setup(list, event_id = 0)
+    @list = list
     @map_id, @event_id, @aborted = $game_map.map_id, event_id, false
     @fiber = Fiber.new { run; @fiber = nil }
   end
@@ -166,7 +168,10 @@ class GateEvent
   attr_accessor :trigger, :empty
   def initialize(id = 123, x = 90, y = 17)
     @id, @x, @y, @trigger = id, x, y, 1
+    @page = Struct.new(:list, :trigger).new([ChoiceGateInterpreter::Command.new(0, 0, [])], 1)
+    @event = Struct.new(:pages).new([@page])
   end
+  def list; @page.list; end
   def trigger_in?(values); values.include?(@trigger); end
   def normal_priority?; false; end
   def empty?; !!@empty; end
@@ -177,7 +182,13 @@ module DataManager
   def self.setup_new_game; end
 end
 load File.expand_path('../mod_loader/bsmp/players.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/ready_gate.rb', __dir__)
+%w[gate_profiles ready_gate world_snapshot story_interpreter gate_sessions story_gates].each do |name|
+  load File.expand_path("../mod_loader/bsmp/#{name}.rb", __dir__)
+end
+class MovementGateServer
+  def server_user_id; 1; end
+  def send_control(peer, type, data); ($sent_packets ||= []) << BasicNetworkPacket.new(type, 1, data); end
+end
 
 class ReadyGateDepartureTest < Minitest::Test
   def setup
@@ -240,11 +251,28 @@ class ReadyGateTest < Minitest::Test
     $game_map, $game_player = Game_Map.new, Game_Player.new
     $game_map.events[123] = GateEvent.new
     BSMP::ReadyGate.reset
+    BSMP::GateSessions.reset
+    BSMP::GateProfiles.build_index(80 => {:klein_intro => {:events => [99, 100, 123, 124, 125, 126], :page => 0, :story => false}})
+    BSMP::Runtime.server = MovementGateServer.new
   end
   def position; [$game_player.x, $game_player.y]; end
   def start_wait
-    $game_map.interpreter.setup([], 123)
+    $game_map.interpreter.setup($game_map.events[123].list, 123)
     $game_map.interpreter.update
+  end
+  def teardown; BSMP::GateProfiles.build_index; end
+  def guest_ready
+    g = BSMP::GateSessions
+    g.receive_request(BasicNetworkPacket.new(BSMP::Protocol::GATE_SESSION, 2,
+      g.encode('0-1', '80:klein_intro', 'enter', [123, 0, -1, -1])))
+  end
+  def start_legacy_wait
+    interpreter = $game_map.interpreter
+    interpreter.instance_variable_set(:@fiber, Fiber.new do
+      interpreter.bsmp_ready_gate('80:g99')
+      interpreter.instance_variable_set(:@fiber, nil)
+    end)
+    interpreter.update
   end
   def test_guest_confirmation_survives_host_arriving_on_map_later
     $game_map.setup(79)
@@ -252,7 +280,7 @@ class ReadyGateTest < Minitest::Test
     assert_equal '1/2', BSMP::ReadyGate.text('80:g99')
 
     $game_map.setup(80)
-    start_wait
+    start_legacy_wait
 
     assert_equal '80:g99;2;2;1', $sent_packets.last.data
     refute $game_map.interpreter.running?
@@ -267,7 +295,7 @@ class ReadyGateTest < Minitest::Test
 
     refute BSMP::ReadyGate.completed?('80:g99')
     refute BSMP::ReadyGate.done?('80:g99')
-    start_wait
+    start_legacy_wait
     assert $game_map.interpreter.running?
     assert_equal '80:g99;1;2;0', $sent_packets.last.data
   end
@@ -283,7 +311,7 @@ class ReadyGateTest < Minitest::Test
     assert_equal '80:g99;2;3;0', $sent_packets.last.data
 
     $game_map.setup(80)
-    start_wait
+    start_legacy_wait
     assert_equal '80:g99;3;3;1', $sent_packets.last.data
     refute $game_map.interpreter.running?
   end
@@ -299,27 +327,27 @@ class ReadyGateTest < Minitest::Test
       $game_map.interpreter.update
       assert_equal [89, 17], position
       assert_nil $game_map.interpreter.body_position
-      refute BSMP::ReadyGate.completed?('80:g99')
+      refute BSMP::ReadyGate.completed?('80:klein_intro')
     end
   end
   def test_consensus_steps_onto_tile_before_body
     $game_player.move_straight(6)
     start_wait
-    BSMP::ReadyGate.host_add('80:g99', 2)
+    guest_ready
     $game_map.interpreter.update
     assert_equal [90, 17], $game_map.interpreter.body_position
     $game_player.move_straight(6)
     assert_equal [91, 17], position
   end
   def test_group_uses_one_gate
-    assert_equal ['80:g99'], [99, 100, 123, 124, 125, 126].map { |id| BSMP.ready_gate_id(80, id) }.uniq
+    assert_equal ['80:klein_intro'], [99, 100, 123, 124, 125, 126].map { |id| BSMP.ready_gate_id(80, id) }.uniq
   end
   def test_diagonal_wait_and_accept
     $game_player.y = 16
     $game_player.move_diagonal(6, 2)
     assert_equal [89, 16], position
     start_wait
-    BSMP::ReadyGate.host_add('80:g99', 2)
+    guest_ready
     $game_map.interpreter.update
     assert_equal [90, 17], $game_map.interpreter.body_position
   end
@@ -353,11 +381,12 @@ class ReadyGateTest < Minitest::Test
     assert_equal [89, 17], position
     refute $game_map.events[123].starting
   end
-  def test_disconnect_resumes_step_and_scene
+  def test_disconnect_cancels_named_gate_without_step_or_payoff
     $game_player.move_straight(6)
     start_wait
     $network = false
     $game_map.interpreter.update
-    assert_equal [90, 17], $game_map.interpreter.body_position
+    assert_nil $game_map.interpreter.body_position
+    assert_equal [89, 17], position
   end
 end

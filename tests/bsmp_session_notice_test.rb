@@ -55,7 +55,7 @@ class BSMPSessionNoticeTest < Minitest::Test
     S.instance_variable_set(:@detail, 'overwritten')
     S.flush_deferred
     U.update_session_notice
-    assert_includes $message_boxes.first, 'Your BSMP: 2.6'
+    assert_includes $message_boxes.first, 'Your BSMP: 2.7'
     assert_includes $message_boxes.first, 'Host BSMP: 1.4'
     refute_includes $message_boxes.first, 'overwritten'
   end
@@ -89,7 +89,7 @@ class BSMPSessionNoticeTest < Minitest::Test
       'bsmp.notice_versions' => "У вас: %s\nУ хоста: %s"
     }
     ModLoader::I18n.stub(:[], proc { |key| translations.fetch(key) }) do
-      assert_equal "Версии BSMP несовместимы.\n\nУ вас: 2.6\nУ хоста: 2.5",
+      assert_equal "Версии BSMP несовместимы.\n\nУ вас: 2.7\nУ хоста: 2.5",
         U.session_notice_text(:rejected, result)
     end
     assert_equal 'different game (obsolete wording)', result[:message]

@@ -129,6 +129,7 @@ class Game_Interpreter
   def update; end
   def execute_command; end
   def clear; end
+  def command_115; end
   def setup_choices(*); end
   def operate_variable(*); end
   [101, 111, 121, 122, 125, 126, 127, 128, 201, 301, 337, 402].each do |id|

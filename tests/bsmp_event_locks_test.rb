@@ -524,4 +524,19 @@ class BSMPEventLocksTest < Minitest::Test
     assert_equal [:command], interpreter.effects
     assert_empty L.scheduler.active
   end
+
+  def test_configured_choice_page_is_not_leased_so_everyone_can_reach_the_menu
+    interpreter = Game_Interpreter.new
+    pages = Array.new(4) { Struct.new(:list, :trigger, :condition).new([1, 2], 0, nil) }
+    event = Object.new
+    event.instance_variable_set(:@event, Struct.new(:pages).new(pages))
+    $game_map = Struct.new(:map_id, :events, :interpreter).new(108, {1 => event}, interpreter)
+    interpreter.instance_variable_set(:@depth, 0)
+    interpreter.instance_variable_set(:@map_id, 108)
+    interpreter.instance_variable_set(:@event_id, 1)
+    interpreter.instance_variable_set(:@list, pages[3].list)
+    assert_nil A.describe(interpreter)
+    interpreter.instance_variable_set(:@list, pages[2].list)
+    refute_nil A.describe(interpreter)
+  end
 end

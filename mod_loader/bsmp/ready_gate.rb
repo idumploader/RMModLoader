@@ -33,21 +33,12 @@ module BSMP
     BSMP.host?
   end
 
-  # The shared gate id for a configured gate event, or nil. Config::READY_GATE_EVENTS
-  # is { map_id => [entry, ...] } where an entry is a bare event_id (its own gate) or
-  # an ARRAY of event_ids that share ONE gate — e.g. the several tiles of a single fog
-  # wall, so confirming any tile counts toward the same consensus.
-  def self.ready_gate_id(map_id, event_id)
-    entries = Config::READY_GATE_EVENTS[map_id]
-    return nil unless entries
-    entries.each do |e|
-      if e.is_a?(Array)
-        return "#{map_id}:g#{e.min}" if e.include?(event_id)
-      elsif e == event_id
-        return "#{map_id}:#{event_id}"
-      end
+  # Entry gates only: choice profiles must not stop a player before the menu.
+  def self.ready_gate_id(map_id, event_id, page = nil)
+    profile = GateProfiles.for_event(map_id, event_id).find do |entry|
+      !entry[:choice] && (page.nil? || entry[:page].nil? || entry[:page] == page)
     end
-    nil
+    profile && profile[:id]
   end
 
   module ReadyGate
@@ -209,7 +200,8 @@ class Game_Player
     return nil if @move_route_forcing || $disable_player_move
     return nil if $game_map.interpreter.running?
     $game_map.events_xy(x, y).find do |event|
-      gid = BSMP.ready_gate_id($game_map.map_id, event.id)
+      page = BSMP::GateProfiles.page_index(event)
+      gid = BSMP.ready_gate_id($game_map.map_id, event.id, page) unless page.nil?
       gid && !BSMP::ReadyGate.completed?(gid) && !event.empty? &&
         event.trigger_in?([1, 2]) && !event.normal_priority?
     end
@@ -305,16 +297,11 @@ class Game_Interpreter
     true
   end
 
-  # --- auto-gate configured events (no map editing) ---------------------------
-  # Flag this interpreter when it's running a configured gate event whose active page
-  # is PLAYER-TRIGGERED (action / player-touch / event-touch — something you walk up
-  # to and activate). Autorun/parallel pages are NOT gated: they aren't "all players
-  # press" events, and a world-owned one is suppressed on guests so the host would
-  # wait forever. Covers boss fogs AND non-battle "all confirm" events (NG+ stone).
+  # Named profiles are executed by StoryGates. Keep the local approach step and
+  # menu entry points here so both named and legacy text gates can cancel safely.
   alias bsmp_gate_setup setup
   def setup(*args)
     bsmp_gate_setup(*args)
-    @bsmp_gate_id = nil
     @bsmp_gate_step = nil
     @bsmp_gate_choices = {}
     @bsmp_kill_gated = false  # re-arm the kill-choice consensus gate for this event run
@@ -323,33 +310,6 @@ class Game_Interpreter
     if @depth == 0
       @bsmp_gate_step = $game_player.bsmp_take_gate_step(@map_id, ev)
     end
-    gid = BSMP.ready_gate_id(@map_id, ev)
-    return unless gid
-    return if BSMP::ReadyGate.completed?(gid)  # wall already passed this map visit
-    e = $game_map.events[ev]
-    trig = e ? e.instance_variable_get(:@trigger) : nil
-    @bsmp_gate_id = gid if trig and trig <= 2  # 0 action / 1,2 touch (not autorun/parallel)
-  end
-
-  # Park at the gate before running a flagged event's body. After consensus EVERY peer
-  # runs the full body (open the fog, transfer into the arena, NG+ locally, ...). A
-  # battle inside is deduped by the normal host-authority path: the host runs the real
-  # fight, guests' command_301 joins via BATTLE_START (on_battle_request ignores the
-  # redundant requests once the host's session is live).
-  alias bsmp_gate_run run
-  def run
-    if @bsmp_gate_id
-      gid = @bsmp_gate_id
-      @bsmp_gate_id = nil
-      accepted = bsmp_ready_gate(gid)
-      step = @bsmp_gate_step
-      @bsmp_gate_step = nil
-      if accepted && step
-        $game_player.bsmp_finish_gate_step(step)
-        Fiber.yield while $game_player.moving?
-      end
-    end
-    bsmp_gate_run
   end
 end
 
@@ -382,7 +342,7 @@ class Game_Interpreter
   def command_402
     # @branch[@indent] == @params[0] => this is the SELECTED When-branch (stock's own
     # test); @params[1] is its choice text. Only the picked option can open the gate.
-    if not @bsmp_kill_gated and BSMP::Runtime.network_running? and @branch[@indent] == @params[0]
+    if !@bsmp_autorun_context && !@bsmp_kill_gated && BSMP::Runtime.network_running? && @branch[@indent] == @params[0]
       key = bsmp_gate_choice_key(@params[1])
       if key
         choice_index = (@bsmp_gate_choices || {})[@indent]

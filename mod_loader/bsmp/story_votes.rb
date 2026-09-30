@@ -64,7 +64,7 @@ module BSMP
       run[:author] = run[:source] || Session.local_id
       return if run[:mirror]
       peers = Runtime.players.bsmp_players.select { |id, player| player.map_id == run[:map] }.keys
-      run[:participants] = ([run[:author]] + peers).uniq - @departed
+      run[:participants] ||= ([run[:author]] + peers).uniq - @departed
       @runs[[run[:author], run[:token]]] = run
     end
 

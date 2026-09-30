@@ -161,6 +161,7 @@ module BSMP
       393,            # 鱼头马击破 — Fish-Horse-Head defeated
       396,            # 娜蒂雅解密卷轴 — Nadia scroll (cross-map; sibling of var272)
       338, 342,       # 薇拉死亡 / 薇拉存活 — Vera dead / alive (NPC fate pair, cross-map)
+      339, 340,       # Grau escape encounter complete / first defeat (Map323 autorun pages)
       341,            # 村庄教堂门开启 — village church door (cross-map geometry)
       394, 395,       # V1结局达成 / 南希未得救收尾 — V1 ending / Nancy-not-saved ending
       556,            # 塔米拉合作1 — Tamira cooperation 1 (quest gate)
@@ -407,7 +408,6 @@ module BSMP
     # ONLY group events that are genuinely the SAME one-shot battle (same troop, shared
     # win-switch) — never distinct fights that merely reuse a troop. { map_id => [[ev,...]] }
     BATTLE_EVENT_GROUPS = {
-      80 => [[99, 100, 123, 124, 125, 126]], # Same Klein cutscene, troop 502; completion variable 77
       # 54 => [[10, 43, 51]],  # Map54: three adjacent scarecrow-fight copies (troop 716)
     }
 
@@ -422,45 +422,49 @@ module BSMP
     BATTLE_SCALE_SPEED_PER_PLAYER = 0.5  # +50% enemy ATB charge per extra player
     BATTLE_SCALE_HP_PER_PLAYER    = 0.25 # +25% enemy max HP per extra player
 
-    # --- Co-op consensus gates ---
-    # Map events everyone must reach & confirm before they fire (boss fog, NG+ stone),
-    # auto-wrapped WITHOUT editing the map. { map_id => [entry, ...] } where an entry is
-    # a bare event_id, OR an ARRAY of event_ids that share ONE gate (e.g. several tiles
-    # of the same fog wall — confirming any tile counts for all). Only PLAYER-TRIGGERED
-    # pages gate (action / touch); autorun & parallel pages are never gated. When all
-    # players have confirmed, every peer resumes the event body; a battle inside is run
-    # by the host (others join via BATTLE_START). NOTE the gate fires at the START of the
-    # event (on interact). For a fog with a "pass? yes/no" prompt where the gate should
-    # come AFTER "yes", hand-place `bsmp_ready_gate("id")` in that branch instead.
-    READY_GATE_EVENTS = {
-      80 => [[99, 100, 123, 124, 125, 126]], # Klein cutscene: one gate across all six touch tiles
-      # 123 => [4, 7],      # map 123: events 4 and 7 are separate gates
-      # 181 => [[4, 5, 6]], # map 181: events 4,5,6 are ONE fog wall -> one shared gate
-      10  => [11],           # Boss fog
-      44  => [35],           # Boss: Celia
-      54  => [[32, 33, 34]], # Boss fog: Scarecrow
-      88  => [55],           # Boss: Bok
-      93  => [
-        [43, 75, 76, 77, 78] # Bridge cutscene: 5 tiles
-      ], 
-      111 => [13],           # Boss: Flower
-      153 => [15],           # Boss: Klein
-      181 => [[4, 5, 6]],    # Scarlet fog wall (3 tiles, shared gate)
-      211 => [
-        63,                  # Boss fog: Erick
-        43,                  # Boss fog: Socera
-      ],       
-      214 => [49],           # Boss: Fish
-      220 => [31],           # Boss: Horse
-      221 => [25],           # Boss: Firedick
-      238 => [12],           # Boss: Skeleton
-      243 => [3],            # Train: Evanora
-      326 => [12],           # Boss: Grey
-      323 => [12],           # Encounter: Grey
-      344 => [31],           # Boss: Hydra
-      393 => [89],           # Boss: Grey (2 phase)
-      395 => [9],            # Boss: Manchkin king
-      404 => [12],           # Boss: Frog
+    # --- Named consensus gates: map => { stable_name => options } ---
+    # :events is required (one event or sibling entrances to the same scene).
+    # :page defaults to all action/touch pages; all indices start at zero.
+    # :story defaults to true: run one shared scene after gathering the party.
+    # :choice => {:menu => N, :branch => M} gates that original choice branch;
+    # N counts every Show Choices command on the page, including hidden menus.
+    # :predicate => proc { |context| ... } is evaluated once by the host for a
+    # pending gathering. context contains :map, :event, :page and :choice.
+    # False bypasses this profile. Predicates must be read-only and must not yield.
+    READY_GATES = {
+      80 => {
+        :klein_intro => { :events => [99, 100, 123, 124, 125, 126], :page => 0 }
+      },
+      108 => {
+        :rose_covenant => { :events => [1], :page => 3,
+          :choice => { :menu => 1, :branch => 1 } }
+      },
+      10  => { :boss => { :events => [11] } },
+      44  => { :celia => { :events => [35] } },
+      54  => { :scarecrow => { :events => [32, 33, 34] } },
+      88  => { :bok => { :events => [55] } },
+      # This scene ends before the chase; the death sequence starts separately at EV48.
+      93  => { :bridge => { :events => [43, 75, 76, 77, 78] } },
+      111 => { :flower => { :events => [13] } },
+      153 => { :klein => { :events => [15] } },
+      181 => { :scarlet => { :events => [4, 5, 6] } },
+      211 => {
+        :erick => { :events => [63] },
+        :socera => { :events => [43] }
+      },
+      214 => { :fish => { :events => [49] } },
+      220 => { :horse => { :events => [31] } },
+      221 => { :firedick => { :events => [25] } },
+      238 => { :skeleton => { :events => [12] } },
+      243 => { :evanora => { :events => [3] } },
+      326 => { :grey => { :events => [12] } },
+      # All three tiles enter Map323; EV12 autoruns until the boss is defeated.
+      322 => { :grey_escape => { :events => [8, 9, 121], :page => 0,
+        :predicate => proc { |context| !$game_switches[339] } } },
+      344 => { :hydra => { :events => [31] } },
+      393 => { :grey_second => { :events => [89] } },
+      395 => { :manchkin => { :events => [9] } },
+      404 => { :frog => { :events => [12] } }
     }
 
     # --- Consensus gate on irreversible dialogue choices ---

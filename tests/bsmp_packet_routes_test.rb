@@ -221,4 +221,31 @@ class BSMPPacketRoutesTest < Minitest::Test
     from_guest(P::STORY_SEQUENCE, q.encode('intro', 'release', [42]))
     assert_empty @sent
   end
+
+  def test_named_gate_grant_authorizes_only_initiator_steps_and_never_relays_requests
+    g = BSMP::GateSessions
+    BSMP::Session.instance_variable_set(:@role, :host)
+    BSMP::Session.instance_variable_set(:@peers, {42 => true, 77 => true})
+    g.reset
+    data = g.encode('1-1', '80:klein_intro', 'enter', [99, 0, -1, -1])
+    from_guest(P::GATE_SESSION, data, 88) # Not admitted.
+    from_guest(P::GATE_SESSION, g.encode('1-1', '80:klein_intro', 'start', [42, 99, 0, [[42, '1-1']]]))
+    assert_empty @sent
+    from_guest(P::GATE_SESSION, data)
+    assert_equal [42], @sent.map(&:first)
+    assert_equal ['waiting'], @sent.map { |row| g.decode(BasicNetworkPacket.new(*row[1..-1]))[2] }
+    from_guest(P::GATE_SESSION, g.encode('1-1', '80:klein_intro', 'enter', [123, 0, -1, -1]), 77)
+    request = g.request(BSMP::GateProfiles.find('80:klein_intro'), :event => 100, :page => 0)
+    assert_equal :start, request[:status]
+    assert_equal 42, request[:run][:author]
+    token = request[:run][:token]
+    @sent.clear
+    step = BSMP::StoryInterpreter.encode(token, 'root:1:branch:1', 'branch', true)
+    from_guest(P::STORY_STEP, step, 77)
+    assert_empty @sent
+    from_guest(P::STORY_STEP, step, 42)
+    assert_equal [[77, P::STORY_STEP, 42, step]], @sent
+  ensure
+    g.reset
+  end
 end

@@ -333,6 +333,16 @@ class Game_Interpreter
     end
     bsmp_event_lock_ready_gate(gate_id, abort_on_cancel)
   end
+
+  alias bsmp_event_lock_profile_gate bsmp_profile_gate
+  def bsmp_profile_gate(profile, context)
+    if BSMP::EventLocks.current
+      BSMP::EventLocks.log('configured consensus choice encountered an event lease')
+      $game_message.add(BSMP.t('bsmp.event_lock_consensus'))
+      return { :status => :cancelled }
+    end
+    bsmp_event_lock_profile_gate(profile, context)
+  end
 end
 
 # A replaced Game_Map never resumes its old interpreter to release its lease.

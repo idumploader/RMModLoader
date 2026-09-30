@@ -3,13 +3,13 @@
 module BSMP
   module Protocol
     MAJOR_VERSION = 2
-    MINOR_VERSION = 6
+    MINOR_VERSION = 7
 
     # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire
     # changes bump it); a peer MINOR is accepted iff it falls in this range on BOTH
     # sides (mutual acceptance). Divergence inside the range is fine.
-    ACCEPTED_MINOR_MIN = 6
-    ACCEPTED_MINOR_MAX = 6
+    ACCEPTED_MINOR_MIN = 7
+    ACCEPTED_MINOR_MAX = 7
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -41,7 +41,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 68. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 69. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -289,6 +289,13 @@ module BSMP
     # [token, "", operation, payload]. Author->peers open: [member_id, ...];
     # participant->peers ready: [author_id]; author->peers release: [author_id].
     STORY_SEQUENCE = 67
+
+    # Named gates, typed StoryInterpreter envelope [request/run token, profile ID,
+    # operation, payload]. Peer->host enter [event,page,menu,branch], cancel/abandon [].
+    # Host->requester waiting [count,need], bypass/pass/cancelled/aborted [], or
+    # start [author,event,page,[[peer,request_token],...]]. Never peer-relayed.
+    # A start grants the same author, pinned page and participant set to everyone.
+    GATE_SESSION = 68
 
   end
 

@@ -101,11 +101,12 @@ module BSMP
       event_id = interpreter.instance_variable_get(:@event_id).to_i
       conditions = []
       if event_id > 0
-        return nil if WorldPolicy.shared_cutscene_event?(map, event_id) || BSMP.ready_gate_id(map, event_id)
+        return nil if WorldPolicy.shared_cutscene_event?(map, event_id)
         event = $game_map.events[event_id]
         return nil unless event
         pages = event.instance_variable_get(:@event).pages
         page = pages.index { |p| p.list.equal?(list) }
+        return nil if GateProfiles.for_event(map, event_id).any? { |gate| gate[:page].nil? || gate[:page] == page }
         return nil if page && pages[page].trigger >= 3
         id = "map:#{map}:event:#{event_id}:page:#{page || 999999}"
         conditions = pages.map { |p| p.condition }

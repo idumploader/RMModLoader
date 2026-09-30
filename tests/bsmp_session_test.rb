@@ -177,7 +177,7 @@ class BSMPSessionTest < Minitest::Test
       args = $sent.last
       assert_equal 20, args[0]
       assert_equal P::HANDSHAKE_REJECT, args[2].type
-      expected = format == 'reject_v1' ? 'reject_v1;major_mismatch;2;6;protocol major 1 != 2' : 'protocol major 1 != 2'
+      expected = format == 'reject_v1' ? 'reject_v1;major_mismatch;2;7;protocol major 1 != 2' : 'protocol major 1 != 2'
       assert_equal expected, BSMP::Wire.unpack(args[2].data)
       assert_empty BSMP::Runtime.server.clients
       assert_equal 0, S.peer_count
@@ -194,7 +194,7 @@ class BSMPSessionTest < Minitest::Test
       BSMP::Runtime.server.send(:on_packet_read, 20, packet)
       reply = $sent.last[2]
       assert_equal P::HANDSHAKE_REJECT, reply.type
-      expected = hello.end_with?('reject_v1') ? 'reject_v1;kicked;2;6;kicked' : 'kicked'
+      expected = hello.end_with?('reject_v1') ? 'reject_v1;kicked;2;7;kicked' : 'kicked'
       assert_equal expected, BSMP::Wire.unpack(reply.data)
       assert_empty BSMP::Runtime.server.clients
     end

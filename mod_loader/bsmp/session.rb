@@ -96,6 +96,7 @@ module BSMP
       end
 
       def peer_count; @peers.size; end
+      def peer_ids; @peers.keys; end
 
       def local_id
         BSMP.host? ? Runtime.server.server_user_id : @local_id

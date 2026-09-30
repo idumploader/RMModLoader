@@ -14,7 +14,7 @@ class BSMPHandshakeTest < Minitest::Test
   def test_hello_advertises_the_rejection_format_without_changing_legacy_fields
     H.stub(:game_title, 'Game') do
       H.stub(:data_hash, 123) do
-        assert_equal '2;6;6;6;Game;123;reject_v1', H.hello
+        assert_equal '2;7;7;7;Game;123;reject_v1', H.hello
       end
     end
     expected = {:major => 2, :minor => 6, :accept_min => 6, :accept_max => 6,
@@ -27,9 +27,9 @@ class BSMPHandshakeTest < Minitest::Test
     assert_equal({:accepted => true, :code => :ok}, H.validate(@peer))
     result = H.validate(@peer.merge(:major => 1))
     assert_equal({:accepted => false, :code => :major_mismatch,
-                  :host_major => 2, :host_minor => 6, :message => 'protocol major 1 != 2'}, result)
+                  :host_major => 2, :host_minor => 7, :message => 'protocol major 1 != 2'}, result)
     # Each direction of the mutual minor range check must still reject on its own.
-    [@peer.merge(:minor => 5), @peer.merge(:accept_min => 7, :accept_max => 9)].each do |peer|
+    [@peer.merge(:minor => 5), @peer.merge(:accept_min => 8, :accept_max => 9)].each do |peer|
       result = H.validate(peer)
       refute result[:accepted]
       assert_equal :minor_mismatch, result[:code]
@@ -48,8 +48,8 @@ class BSMPHandshakeTest < Minitest::Test
 
   def test_structured_encoder_matches_fixed_wire_bytes
     result = H.validate(@peer.merge(:major => 1))
-    assert_equal 'reject_v1;major_mismatch;2;6;protocol major 1 != 2', R.encode(result)
-    assert_equal 'reject_v1;kicked;2;6;kicked', R.encode(H.reject(:kicked, 'kicked'))
+    assert_equal 'reject_v1;major_mismatch;2;7;protocol major 1 != 2', R.encode(result)
+    assert_equal 'reject_v1;kicked;2;7;kicked', R.encode(H.reject(:kicked, 'kicked'))
     assert_raises(ArgumentError) { R.encode(H.validate(@peer)) }
   end
 
@@ -75,7 +75,7 @@ class BSMPHandshakeTest < Minitest::Test
   def test_legacy_encoder_preserves_existing_messages_for_unnegotiated_peers
     cases = [
       [@peer.merge(:major => 1), 'protocol major 1 != 2'],
-      [@peer.merge(:minor => 5), 'minor 5 not mutually accepted (ours 6)'],
+      [@peer.merge(:minor => 5), 'minor 5 not mutually accepted (ours 7)'],
       [@peer.merge(:game_title => 'Other'), "different game (peer 'Other' vs '#{@peer[:game_title]}')"],
       [@peer.merge(:data_hash => @peer[:data_hash] ^ 1), 'content/mod mismatch (data hash)']
     ]

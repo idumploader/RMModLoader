@@ -114,7 +114,7 @@ module BSMP
     def self.sender_owns_map?(*); true; end # Real route authority tested separately.
   end
 end
-%w[i18n config protocol session world_policy world_snapshot world_sync loot story_interpreter story_votes story_sequence autorun_mirror].each do |name|
+%w[i18n config protocol session world_policy world_snapshot world_sync loot gate_profiles ready_gate story_interpreter story_votes story_sequence autorun_mirror gate_sessions story_gates].each do |name|
   load File.expand_path("../../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 
@@ -123,6 +123,8 @@ class StoryWorldTest < Minitest::Test
   A = BSMP::AutorunMirror
   V = BSMP::StoryVotes
   Q = BSMP::StorySequence
+  G = BSMP::GateSessions
+  R = BSMP::ReadyGate
   P = BSMP::Protocol
   DATA = JSON.parse(File.read(File.expand_path('../fixtures/bsmp_story_map093.json', __dir__)))
 
@@ -147,6 +149,8 @@ class StoryWorldTest < Minitest::Test
       :battles => 0, :fadeouts => 0, :story => {}, :autorun => {},
       :message => Game_Message.new,
       :sequence_state => { :@states => {} },
+      :gate_state => { :@local => {}, :@host_requests => {}, :@rounds => {}, :@serial => 0 },
+      :ready_state => { :@host_sets => {}, :@progress => {}, :@completed => {} },
       :votes_state => { :@ballots => {}, :@runs => {}, :@departed => [] } }
     @peers << p
     select(p)
@@ -154,6 +158,8 @@ class StoryWorldTest < Minitest::Test
     A.reset
     V.reset
     Q.reset
+    G.reset
+    R.reset
     BSMP::WorldSync.apply_fact do
       {1 => 8, 2 => 9, 3 => 66, 4 => 3, 5 => 2, 15 => 4, 67 => 5}.each { |k,v| $game_variables[k] = v }
       $game_switches[1435] = true
@@ -163,7 +169,7 @@ class StoryWorldTest < Minitest::Test
   end
 
   def save(p)
-    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q]].each do |key, mod|
+    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R]].each do |key, mod|
       p[key] = Hash[mod.instance_variables.map { |name| [name, mod.instance_variable_get(name)] }]
     end
   end
@@ -176,11 +182,14 @@ class StoryWorldTest < Minitest::Test
     $game_message = p[:message]
     $game_temp = Struct.new(:fade_type).new
     BSMP::Runtime.server = Struct.new(:server_user_id).new(1)
+    BSMP::Session.instance_variable_set(:@role, p[:id] == 1 ? :host : :guest)
+    BSMP::Runtime.client = Struct.new(:server_user_id).new(1) unless BSMP.host?
     BSMP::Session.instance_variable_set(:@local_id, p[:id])
+    BSMP::Session.instance_variable_set(:@peers, Hash[@peers.reject { |other| other == p }.map { |other| [other[:id], true] }])
     players = Hash[@peers.reject { |other| other == p }.map { |other|
       [other[:id], Struct.new(:map_id).new(other[:map].map_id)] }]
     BSMP::Runtime.players = Struct.new(:bsmp_players).new(players)
-    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q]].each do |key, mod|
+    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R]].each do |key, mod|
       mod.instance_variables.each { |name| mod.remove_instance_variable(name) }
       p[key].each { |name, value| mod.instance_variable_set(name, value) }
     end

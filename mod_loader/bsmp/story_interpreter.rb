@@ -19,11 +19,21 @@ module BSMP
       fields = packet.data.to_s.split(';')
       return unless fields.size == 4 && fields[0, 3].all? { |s| s =~ /\A\d+\z/ }
       return unless profile?(*fields[0, 3].map { |s| s.to_i })
-      @origins[[packet.from_id, fields[3]]] ||= { :open => true, :seen => {} }
+      observe_run(packet.from_id, fields[3])
+    end
+
+    def self.observe_run(author, token)
+      @origins[[author, token]] ||= { :open => true, :seen => {} }
     end
 
     def self.attach(run, event, page)
       return unless profile?(run[:map], event, page)
+      start(run, event, page)
+    end
+
+    # The caller must authenticate the start: map ownership for autoruns, or the
+    # host's completed gathering for a named gate. Continuations share this run.
+    def self.start(run, event, page)
       origin = @origins[[run[:source], run[:token]]]
       return false if origin && origin[:attached]
       origin[:attached] = true if origin
@@ -318,14 +328,19 @@ class Game_Interpreter
   alias bsmp_story_execute_command execute_command
   def execute_command
     run = bsmp_story_run
-    return bsmp_story_execute_command unless run
-    BSMP::StoryInterpreter.check(run)
+    BSMP::StoryInterpreter.check(run) if run
     BSMP::StoryInterpreter.with_view(run) { bsmp_story_execute_command }
   end
 
   alias bsmp_story_command_111 command_111
   def command_111
-    return bsmp_story_command_111 unless bsmp_story_run && BSMP::StoryInterpreter.shared_branch?(@params)
+    run = bsmp_story_run
+    return bsmp_story_command_111 unless run
+    shared = BSMP::StoryInterpreter.shared_branch?(@params)
+    # In a shared choice the initiator pays. Everyone follows that payer's
+    # affordability check even when their own soul balances differ.
+    shared ||= run[:payer] && @params[0] == 7
+    return bsmp_story_command_111 unless shared
     result = bsmp_story_decision('branch') do
       bsmp_story_command_111
       !!@branch[@indent]
@@ -334,6 +349,13 @@ class Game_Interpreter
       @branch[@indent] = result
       command_skip unless result
     end
+  end
+
+  alias bsmp_story_command_125 command_125
+  def command_125
+    run = bsmp_story_run
+    return if run && run[:payer] && run[:mirror] && @params[0] == 1
+    bsmp_story_command_125
   end
 
   alias bsmp_story_command_122 command_122
