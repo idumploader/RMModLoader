@@ -2,7 +2,7 @@
 # clipping and disposal; feature windows only draw their own data.
 module BSMP
   module WindowTheme
-    PADDING = 8
+    PADDING = 6
     GAP = 6
     SCREEN_MARGIN = 12
     SMALL_FONT_SIZE = 18
@@ -12,6 +12,7 @@ module BSMP
     BORDER_LIGHT = Color.new(102, 128, 157, 255)
     TEXT = Color.new(235, 240, 246, 255)
     MUTED = Color.new(166, 183, 204, 255)
+    CHAT_CARET = Color.new(190, 200, 215, 255)
     ACCENT = Color.new(144, 190, 234, 255)
     SUCCESS = Color.new(120, 220, 140, 255)
     WARNING = Color.new(255, 205, 112, 255)

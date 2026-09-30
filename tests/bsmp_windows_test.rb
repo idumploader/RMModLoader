@@ -108,7 +108,7 @@ class BSMPWindowsTest < Minitest::Test
     Font.default_size = 32
     window = keep(BSMP::CaptionWindow.new('Waiting for the scene leader'))
     assert_equal 40, window.line_height
-    assert_equal 56, window.height
+    assert_equal 52, window.height
     bitmap = window.contents
     window.refresh_caption(window.caption)
     assert_same bitmap, window.contents

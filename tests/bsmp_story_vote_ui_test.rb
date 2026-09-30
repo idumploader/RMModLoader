@@ -178,9 +178,9 @@ class StoryVoteUITest < Minitest::Test
       @window.y = 0
       @window.start
       status = @window.instance_variable_get(:@bsmp_vote_status)
-      assert_equal status.text_size(status.caption).width + 28, status.width
+      assert_equal status.text_size(status.caption).width + 24, status.width
       assert_operator status.width, :<, 220
-      assert_equal 48, status.height
+      assert_equal 44, status.height
       assert_same BSMP::WindowTheme.windowskin, status.windowskin
       assert_same Cache.system('Window'), @window.windowskin
       assert_operator status.x, :>=, 0
@@ -201,7 +201,7 @@ class StoryVoteUITest < Minitest::Test
         status = scene.instance_variable_get(:@bsmp_story_wait)
         assert_includes status.caption, '1/2'
         status.refresh_caption('Short')
-        assert_equal 78, status.width
+        assert_equal 74, status.width
         status.refresh_caption('x' * 100)
         assert_equal Graphics.width, status.width
         state[:released] = true

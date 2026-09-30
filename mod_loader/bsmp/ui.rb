@@ -386,7 +386,8 @@ module BSMP
       draw_separator(rect.y - WindowTheme::GAP)
       change_color(normal_color)
       input_rect = Rect.new(rect.x, rect.y, rect.width, line_height)
-      ModLoader::TextInput.draw(self, input_rect, Chat.input, :prompt => '> ')
+      ModLoader::TextInput.draw(self, input_rect, Chat.input, :prompt => '> ',
+        :caret_width => 1, :caret_height => 16, :caret_color => WindowTheme::CHAT_CARET)
       change_color(WindowTheme::MUTED)
       draw_text(rect.x, rect.y + line_height + WindowTheme::GAP, rect.width, line_height, BSMP.t('bsmp.chat_hint'))
     end
