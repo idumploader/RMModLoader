@@ -30,6 +30,8 @@ module BSMP
       #                                       and pending sync cleared. Once per exit.
       # :peer_joined   steam_id, nickname     Remote peer added to Session's roster.
       # :peer_left     steam_id               Remote peer removed from that roster.
+      # :version_difference mod_major, mod_minor  Compatible peer with another
+      #                                       release; once per successful handshake.
       # :sync_frame    none                   Before snapshot apply, during blocking
       #                                       world sync and on exit;
       #                                       UI may repaint/dispose its overlay.
@@ -162,16 +164,29 @@ module BSMP
         BSMP::Runtime.client.send_packet(BasicNetworkPacket.new(Protocol::HANDSHAKE_HELLO, 0, Handshake.hello))
       end
 
-      def accepted(identity)
+      def accepted(data)
         return if @role != :guest || @accepted
-        return unless identity =~ /\A[1-9]\d{0,19}\z/
+        peer = Handshake::Welcome.decode(data)
+        return unless peer
+        result = Handshake.validate_host(peer)
+        return disconnect(:rejected, result) unless result[:accepted]
         # The transport authenticates this peer's Steam ID on the host. The
         # native Ruby API has no local-ID getter, so WELCOME returns that ID.
-        @local_id = identity.to_i
+        @local_id = peer[:identity]
         @accepted = true
         transition(:synchronizing)
         emit(:connected)
+        report_peer_version(peer)
         announce
+      end
+
+      def report_peer_version(peer)
+        return unless Handshake.mod_version_differs?(peer)
+        BSMP.debug_log do
+          "Compatible BSMP releases: peer #{peer[:mod_major]}.#{peer[:mod_minor]}, " +
+            "local #{BSMP::VERSION}, protocol #{Protocol::PROTOCOL_VERSION}"
+        end
+        emit(:version_difference, peer[:mod_major], peer[:mod_minor])
       end
 
       def announce
@@ -266,6 +281,7 @@ module BSMP
       def handle_hello(user_id, packet)
         server = BSMP::Runtime.server
         peer = Handshake.parse(packet.data)
+        return unless peer
         if server.banned?(user_id)
           result = Handshake.reject(:kicked, 'kicked')
         else
@@ -278,7 +294,7 @@ module BSMP
           return
         end
         BSMP.debug_log { "Accepting #{user_id}" }
-        server.send_control(user_id, Protocol::HANDSHAKE_WELCOME, user_id.to_s)
+        server.send_control(user_id, Protocol::HANDSHAKE_WELCOME, Handshake::Welcome.encode(user_id))
         existing = server.find_client(user_id)
         if existing
           # Re-HELLO from an already-onboarded guest: its earlier WELCOME or our join
@@ -292,6 +308,7 @@ module BSMP
           # Admit last: registers the client, announces the join to everyone and
           # pushes the host's own player data to the newcomer.
           server.add_client(ServerClient.new(user_id, server.channel_id))
+          report_peer_version(peer)
         end
       end
 

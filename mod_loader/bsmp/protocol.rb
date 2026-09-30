@@ -2,14 +2,11 @@
 
 module BSMP
   module Protocol
-    MAJOR_VERSION = 2
-    MINOR_VERSION = 7
-
-    # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire
-    # changes bump it); a peer MINOR is accepted iff it falls in this range on BOTH
-    # sides (mutual acceptance). Divergence inside the range is fine.
-    ACCEPTED_MINOR_MIN = 7
-    ACCEPTED_MINOR_MAX = 7
+    # Equal numbers promise compatible packets AND gameplay coordination.
+    # Bump for incompatible payloads, semantics or required exchanges; optional
+    # extensions may keep it only if older peers still work without them.
+    # 3 separates this handshake from the old major/minor protocol (1.x/2.x).
+    PROTOCOL_VERSION = 3
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -64,18 +61,18 @@ module BSMP
     SAVE_CONTENTS_PART = 10
 
     # Handshake / world-transfer control messages. Point-to-point host<->guest,
-    # registered as explicit Session routes, never relayed. WELCOME carries the
-    # recipient's authenticated Steam ID as decimal text (protocol 2.4+).
-    # HELLO guest -> host: major;minor;accept_min;accept_max;game_title;data_hash
-    # followed by optional ;reject_v1. Old hosts ignore the trailing capability.
+    # registered as explicit Session routes, never relayed.
+    # HELLO guest -> host: protocol;mod_major;mod_minor;game_title;data_hash
+    # WELCOME host -> guest: authenticated_guest_id;protocol;mod_major;mod_minor
+    # Version fields are a stable prefix; trailing extensions may be ignored.
+    # Release versions are informational; protocol must match on both sides.
     HANDSHAKE_HELLO   = 11
     HANDSHAKE_WELCOME = 12
-    # REJECT host -> guest: plain diagnostic text for legacy HELLO; with reject_v1:
-    # reject_v1;code;host_major;host_minor;message (split at the first 4 semicolons).
-    # Codes: major_mismatch, minor_mismatch, game_mismatch, content_mismatch, kicked.
-    # message is a diagnostic/legacy fallback, never a selector for translated UI.
-    # Both formats are handled by Handshake::Rejection. Negotiation preserves the
-    # existing compatibility range and packet ID, including across major mismatch.
+    # REJECT host -> guest: reject_v2;code;protocol;mod_major;mod_minor;message
+    # Split at the first 5 semicolons; the rest belong to diagnostic text.
+    # Codes: protocol_mismatch, game_mismatch, content_mismatch, kicked.
+    # Handshake::Rejection also reads legacy reject_v1/plain-text refusals and
+    # answers legacy HELLO in its understood format, without admitting the peer.
     HANDSHAKE_REJECT  = 13
     WORLD_SNAPSHOT    = 14
     # Guest -> host: "I'm in-game now, send me the current world." Lets a guest that

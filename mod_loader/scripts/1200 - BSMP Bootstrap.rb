@@ -2,7 +2,7 @@
 # Paths come from ModLoader: the native loader supplies only a basename as __FILE__.
 $imported ||= {}
 unless $imported["IDL-BSMP"]
-  $imported["IDL-BSMP"] = "2.1"
+  $imported["IDL-BSMP"] = true
 
   if defined?(SteamAPI)
     module BSMP
@@ -11,6 +11,7 @@ unless $imported["IDL-BSMP"]
     bsmp_directory = File.join(ModLoader.data_directory, "bsmp")
     # test_ghost.rb.disabled is an opt-in harness, excluded from normal startup.
     %w[
+      version.rb
       i18n.rb
       config.rb
       protocol.rb
@@ -61,6 +62,7 @@ unless $imported["IDL-BSMP"]
       path = File.join(bsmp_directory, filename)
       eval(File.read(path, :encoding => 'UTF-8'), TOPLEVEL_BINDING, path, 1)
     end
+    $imported["IDL-BSMP"] = BSMP::VERSION
   else
     p "Multiplayer isn't available"
   end

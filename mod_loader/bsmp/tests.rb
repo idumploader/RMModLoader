@@ -82,16 +82,9 @@ module BSMPTests
     base = H.parse(H.hello) # a peer identical to us
 
     expect("self hello accepts",        accepts?(base))
-    expect("major mismatch rejects",    rejects?(base.merge(:major => base[:major] + 1)))
-    expect("peer minor out of our range rejects", rejects?(base.merge(:minor => 99)))
-    expect("peer rejects our minor",    rejects?(base.merge(:accept_min => 5, :accept_max => 5)))
-
-    in_range = pick_in_range_minor(base)
-    if in_range
-      expect("minor differs but mutually accepted", accepts?(base.merge(:minor => in_range)))
-    else
-      p "  SKIP  minor-differs (accepted range has no value != ours)"
-    end
+    expect("protocol mismatch rejects", rejects?(base.merge(:protocol => base[:protocol] + 1)))
+    expect("mod major differs but accepts", accepts?(base.merge(:mod_major => base[:mod_major] + 1)))
+    expect("mod minor differs but accepts", accepts?(base.merge(:mod_minor => base[:mod_minor] + 1)))
 
     expect("game mismatch rejects", rejects?(base.merge(:game_title => base[:game_title].to_s + "X")))
 
@@ -102,10 +95,6 @@ module BSMPTests
 
   def self.accepts?(peer); H.validate(peer)[:accepted] == true;  end
   def self.rejects?(peer); H.validate(peer)[:accepted] == false; end
-
-  def self.pick_in_range_minor(base)
-    (BSMP::Protocol::ACCEPTED_MINOR_MIN..BSMP::Protocol::ACCEPTED_MINOR_MAX).find { |m| m != base[:minor] }
-  end
 
   # Flip the data-hash gate around a block, restoring it even if the block raises.
   # Now a plain Settings attribute (was a Config constant needing remove_const).

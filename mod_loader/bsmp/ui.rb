@@ -448,7 +448,7 @@ module BSMP
       :handshake_timeout => 'bsmp.notice_timeout'
     }
     REJECTION_NOTICE_KEYS = {
-      :major_mismatch => 'bsmp.notice_version', :minor_mismatch => 'bsmp.notice_version',
+      :protocol_mismatch => 'bsmp.notice_protocol',
       :game_mismatch => 'bsmp.notice_game', :content_mismatch => 'bsmp.notice_content',
       :kicked => 'bsmp.notice_kicked'
     }
@@ -466,10 +466,13 @@ module BSMP
       key = REJECTION_NOTICE_KEYS[result[:code]]
       text = BSMP.t(key || 'bsmp.notice_rejected')
       case result[:code]
-      when :major_mismatch, :minor_mismatch
-        version = "#{Protocol::MAJOR_VERSION}.#{Protocol::MINOR_VERSION}"
-        host_version = "#{result[:host_major]}.#{result[:host_minor] || 'x'}"
-        text += "\n\n" + (BSMP.t('bsmp.notice_versions') % [version, host_version])
+      when :protocol_mismatch
+        text += "\n\n" + (BSMP.t('bsmp.notice_protocols') %
+          [Protocol::PROTOCOL_VERSION, result[:host_protocol]])
+        if result[:host_mod_major] && result[:host_mod_minor]
+          host_version = "#{result[:host_mod_major]}.#{result[:host_mod_minor]}"
+          text += "\n\n" + (BSMP.t('bsmp.notice_versions') % [BSMP::VERSION, host_version])
+        end
       end
       unless key
         message = result[:message].to_s.gsub(/[[:cntrl:]]/, ' ')[0, 240].strip
@@ -485,6 +488,11 @@ module BSMP
       # No modal UI inside Steam callbacks. All deferred scene cleanup finishes
       # before Runtime presents the notice; a new connection invalidates old notices.
       Session.defer { @session_notice = [generation, text] }
+    end
+
+    def self.show_version_difference(major, minor)
+      Chat.append('BSMP', BSMP.t('bsmp.notice_version_difference') %
+        [BSMP::VERSION, "#{major}.#{minor}", Protocol::PROTOCOL_VERSION])
     end
 
     def self.update_session_notice
@@ -508,6 +516,7 @@ module BSMP
 end # module BSMP
 
 BSMP::Session.on(:sync_frame) { BSMP::UI.update_sync_overlay }
+BSMP::Session.on(:version_difference) { |major, minor| BSMP::UI.show_version_difference(major, minor) }
 BSMP::Session.on(:disconnected) do |reason|
   BSMP::Session.defer { BSMP::UI.update_sync_overlay }
   BSMP::UI.queue_session_notice(reason, BSMP::Session.detail)
