@@ -83,11 +83,12 @@ module BSMP
       @pending.delete(id)
       local = ContentFingerprint.entries
       changes = differences(local, remote)
-      lines = ["[ContentDiagnostics] #{changes.size} file differences with #{id}"]
+      # The console prints inspected strings, escaping embedded newlines.
+      # Emit each file as its own record so the report stays readable there.
+      BSMP.log("[ContentDiagnostics] #{changes.size} file differences with #{id}")
       changes.each do |name, kind|
-        lines << "[ContentDiagnostics] #{id} #{kind}: #{name}; local=#{local[name].inspect}; peer=#{remote[name].inspect}"
+        BSMP.log("[ContentDiagnostics] #{id} #{kind}: #{name}; local=#{local[name].inspect}; peer=#{remote[name].inspect}")
       end
-      BSMP.log(lines.join("\n"))
       UI.show_content_details(id, changes)
     end
 

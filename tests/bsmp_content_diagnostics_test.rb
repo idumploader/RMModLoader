@@ -75,8 +75,9 @@ class BSMPContentDiagnosticsTest < Minitest::Test
       assert_equal [[42, P::CONTENT_MANIFEST, D::Manifest.encode(@local)]], @sent
       2.times { D.receive(42, @payload) }
       assert_equal [[42, D.differences(@local, @remote)]], @shown
-      assert_equal 4, @logs.join("\n").lines.size
-      assert_includes @logs[0], 'changed: data/map001.rvdata2; local=[10, 123]; peer=[10, 789]'
+      assert_equal 4, @logs.size
+      assert @logs.all? { |line| !line.include?("\n") }, 'console records must not contain escaped newlines'
+      assert_includes @logs[1], 'changed: data/map001.rvdata2; local=[10, 123]; peer=[10, 789]'
     end
   end
 
