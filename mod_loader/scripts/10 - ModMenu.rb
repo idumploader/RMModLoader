@@ -593,7 +593,9 @@ class ModMenu_DescriptionWindow < ModMenu_PanelWindow
     contents.clear
     reset_font_settings
     contents.font.size = [contents.font.size, 20].min
-    lines = wrap(text)
+    # Only one overflow line is needed to decide whether to show an ellipsis.
+    # Measuring the rest of a long item description stalls held-key navigation.
+    lines = wrap(text, LINES + 1)
     if lines.size > LINES
       last = lines[LINES - 1]
       last = last[0...-1] while !last.empty? && text_size(last + '...').width > contents.width
@@ -604,26 +606,38 @@ class ModMenu_DescriptionWindow < ModMenu_PanelWindow
     end
   end
 
-  def wrap(text)
+  def wrap(text, limit = nil)
     lines = []
     text.split("\n", -1).each do |paragraph|
       line = ''
       paragraph.split.each do |word|
         candidate = line.empty? ? word : line + ' ' + word
-        if !line.empty? && text_size(candidate).width > contents.width
+        # Measure words together; RGSS text_size is a native font operation.
+        # Only an individual word wider than the panel needs character splitting.
+        if text_size(candidate).width <= contents.width
+          line = candidate
+          next
+        end
+        if !line.empty?
           lines << line
+          return lines if limit && lines.size >= limit
           line = ''
         end
-        line += ' ' unless line.empty?
+        if text_size(word).width <= contents.width
+          line = word
+          next
+        end
         word.each_char do |char|
           if !line.empty? && text_size(line + char).width > contents.width
             lines << line
+            return lines if limit && lines.size >= limit
             line = ''
           end
           line += char
         end
       end
       lines << line
+      return lines if limit && lines.size >= limit
     end
     lines
   end

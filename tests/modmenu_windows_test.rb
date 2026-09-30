@@ -279,6 +279,38 @@ class ModMenuWindowsTest < Minitest::Test
     description.dispose if description
   end
 
+  def test_description_only_measures_visible_words_and_keeps_overflow_ellipsis
+    description = ModMenu_DescriptionWindow.new(0, 0, 520)
+    draws, measurements = [], []
+    measure = description.method(:text_size)
+    description.define_singleton_method(:text_size) do |text|
+      measurements << text
+      measure.call(text)
+    end
+    description.define_singleton_method(:draw_text) { |*args| draws << args }
+    text = 'Подробное описание предмета с историей и свойствами. ' * 80
+    description.set(text)
+    assert_equal 3, draws.size
+    assert draws.last[4].end_with?('...')
+    assert_operator measurements.size, :<, 60
+    count = measurements.size
+    description.set(text)
+    assert_equal count, measurements.size
+    assert_equal 3, draws.size
+  ensure
+    description.dispose if description
+  end
+
+  def test_limited_description_wrap_keeps_same_visible_lines_for_unicode_and_newlines
+    description = ModMenu_DescriptionWindow.new(0, 0, 144)
+    description.set('')
+    ["Первое слово\n\nВторая строка\nТретья строка\nЕщё строка", '界' * 100].each do |text|
+      assert_equal description.wrap(text).first(4), description.wrap(text, 4)
+    end
+  ensure
+    description.dispose if description
+  end
+
   def test_description_and_long_submenus_fit_a_small_screen
     Graphics.stub(:height, 416) do
       item = M.submenu('Long list') { |m| 50.times { |i| m.action(i.to_s) {} } }
