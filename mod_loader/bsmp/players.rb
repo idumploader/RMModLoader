@@ -92,10 +92,10 @@ module BSMP
     # Authoritative position: glide for small corrections (the common case, e.g.
     # the on-stop anchor), hard-snap for big jumps.
     def network_moveto(x, y)
-      # No loaded map yet (a peer's position arrived while we're on the title /
-      # loading): store it directly. moveto does `x % $game_map.width`, and at the
-      # title $game_map.@map is nil -> width crashes. We re-snap once on the map.
-      if not $game_map or $game_map.map_id == 0
+      # Only use local geometry/interpolation for a peer on our loaded map.
+      # moveto wraps coordinates to our map size; elsewhere (or before the
+      # initial map announcement) keep the exact position for later teleports.
+      if not $game_map or $game_map.map_id == 0 or @map_id != $game_map.map_id
         @x = x; @y = y; @real_x = x; @real_y = y
         return
       end
@@ -291,12 +291,9 @@ module BSMP
       Session.peer_left(packet.from_id)
     end
 
-    # True when we're on a real map and this peer is on a DIFFERENT real map, so its
-    # movement must NOT be simulated against our geometry: network_move/network_moveto
-    # run on $game_map (passability, width-wrap), so applying an off-map peer's steps
-    # here corrupts its stored position — it reappears "standing in the wrong spot"
-    # when we follow it over. With either side still map-less (title/load, map_id 0)
-    # we apply, so a joiner's initial position isn't dropped.
+    # Off-map steps must not be simulated against our passability/looping rules.
+    # Absolute positions are accepted separately: network_moveto stores them
+    # without consulting local geometry unless the peer is on our loaded map.
     def self.peer_elsewhere?(from_id)
       pl = BSMP::Runtime.players[from_id]
       return false if pl.nil? or $game_map.nil? or $game_map.map_id == 0 or pl.map_id == 0
@@ -311,10 +308,8 @@ module BSMP
     end
 
     def self.on_player_changed_pos(packet)
-      # No scene guard: positioning is plain data (network_moveto handles the no-map
-      # case), so a joiner's initial position isn't dropped off-map. But skip a peer
-      # on a DIFFERENT map — moveto would wrap its coords to our width and misplace it.
-      return if peer_elsewhere?(packet.from_id)
+      # Keep absolute positions even off-map: the roster's teleport uses them.
+      # network_moveto handles unknown/different maps without local geometry.
       pos = Position.decode(packet.data)
       return unless pos
       BSMP::Runtime.players.player_moveto(packet.from_id, *pos)
