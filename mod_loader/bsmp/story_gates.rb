@@ -9,10 +9,11 @@ module BSMP
       interpreter.instance_variable_set(:@bsmp_autorun_context, run)
       BSMP.debug_log { "story gate #{profile[:id]} run=#{run[:token]} author=#{run[:author]} members=#{run[:participants].inspect} mirror=#{run[:mirror]}" }
       child = nil
-      StorySequence.play(run) do
+      StorySequence.play(run, profile[:autorun]) do
         event = $game_map.events[run[:event]]
         definition = AutorunMirror.pages(event)[run[:page]]
-        raise StoryInterpreter::Cancelled, 'missing gated page' unless definition && definition.trigger <= 2
+        triggers = profile[:autorun] ? [3] : [0, 1, 2]
+        raise StoryInterpreter::Cancelled, 'missing gated page' unless definition && triggers.include?(definition.trigger)
         list = definition.list
         if profile[:choice]
           range = GateProfiles.branch_range(list, profile[:choice])
@@ -49,9 +50,9 @@ module BSMP
       context = GateProfiles.context(interpreter)
       return unless context
       event = $game_map.events[context[:event]]
-      return unless event.trigger_in?([0, 1, 2])
       profile = GateProfiles.match(context[:map], context[:event], context[:page])
-      return unless profile && !ReadyGate.completed?(profile[:id])
+      return unless profile && event.trigger_in?(profile[:autorun] ? [3] : [0, 1, 2])
+      return if !profile[:autorun] && ReadyGate.completed?(profile[:id])
       [profile, context]
     end
 
@@ -108,7 +109,7 @@ class Game_Interpreter
     end
     if request[:status] == :start
       completed = BSMP::StoryGates.play(self, request[:run], profile)
-      if completed && $game_map.map_id == context[:map]
+      if completed && !profile[:autorun] && $game_map.map_id == context[:map]
         BSMP::ReadyGate.mark_completed(profile[:id])
       end
       @fiber = nil

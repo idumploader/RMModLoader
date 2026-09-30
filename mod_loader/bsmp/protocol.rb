@@ -6,7 +6,8 @@ module BSMP
     # Bump for incompatible payloads, semantics or required exchanges; optional
     # extensions may keep it only if older peers still work without them.
     # 3 separates this handshake from the old major/minor protocol (1.x/2.x).
-    PROTOCOL_VERSION = 5
+    # 6 requires local readiness before gated autoruns and personal starting kits.
+    PROTOCOL_VERSION = 6
 
     # Lobby title/content checks are translation-sensitive and configurable via
     # Settings (check_game / check_data_hash). The data hash defaults off because
@@ -255,6 +256,7 @@ module BSMP
     BATTLE_LOG            = 51
 
     # Map-owner autorun start (map;event;page;run) and per-run battle outcome.
+    # Explicit autorun gates use GATE_SESSION instead; this start cannot open them.
     AUTORUN_START         = 57
     AUTORUN_BATTLE_RESULT = 58
 
@@ -293,6 +295,8 @@ module BSMP
     # Host->requester waiting [count,need], bypass/pass/cancelled/aborted [], or
     # start [author,event,page,[[peer,request_token],...]]. Never peer-relayed.
     # A start grants the same author, pinned page and participant set to everyone.
+    # Autorun entries require each peer's local page condition; cancel is ignored
+    # for them, while lifecycle abandon retains the same cleanup semantics.
     GATE_SESSION = 68
 
     # Required check before each coordinated story page. Typed envelope:

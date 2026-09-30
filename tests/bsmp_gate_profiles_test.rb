@@ -31,6 +31,11 @@ class BSMPGateProfilesTest < Minitest::Test
      {:events => [1], :predicate => true}, {:events => [1], :choice => false},
      {:events => [1], :choice => {:branch => 0}},
      {:events => [1], :choice => {:menu => 0, :branch => -1}},
+     {:events => [1], :autorun => nil}, {:events => [1], :autorun => true},
+     {:events => [1], :page => 2, :autorun => true, :story => false},
+     {:events => [1], :page => 2, :autorun => true, :predicate => proc { true }},
+     {:events => [1], :page => 2, :autorun => true, :choice => {:menu => 0, :branch => 0}},
+     {:region => 1, :autorun => true},
      {:events => [1], :region => 1}, {:region => 0}, {:region => 64},
      {:region => 1, :page => 0}, {:region => 1, :story => true},
      {:region => 1, :choice => {:menu => 0, :branch => 0}},
@@ -48,6 +53,15 @@ class BSMPGateProfilesTest < Minitest::Test
     # Entry and selected-branch profiles can coexist on the same page.
     G.build_index(5 => {:entry => {:events => [1]}, :choice => {:events => [1], :choice => {:menu => 0, :branch => 0}}})
     assert_equal 2, G.for_event(5, 1).size
+  end
+
+  def test_map002_autorun_gate_is_limited_to_the_post_selection_page
+    assert G.autorun?(2, 1, 2)
+    assert G.match(2, 1, 2)[:story]
+    refute G.autorun?(2, 1, 0)
+    refute G.autorun?(2, 1, 1)
+    refute G.autorun?(2, 2, 2)
+    refute G.autorun?(80, 99, 0)
   end
 
   def test_spatial_profiles_are_separate_from_event_pages

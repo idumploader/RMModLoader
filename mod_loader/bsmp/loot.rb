@@ -158,13 +158,12 @@ class Game_Interpreter
     bsmp_broadcast_loot(2, @params[0], amount)
   end
 
-  # A fresh command list starts non-local; command_117 (or an explicit caller)
-  # re-marks it. Clearing here stops the flag leaking onto the next event a reused
-  # interpreter (e.g. $game_map.interpreter) runs after a local CE finishes.
+  # Recompute locality for every new list; command_117 also inherits it from the
+  # caller. Never leak a personal grant onto the next event of this interpreter.
   alias bsmp_orig_setup_loot setup
   def setup(*args)
     bsmp_orig_setup_loot(*args)
-    @bsmp_local_ce = false
+    @bsmp_local_ce = BSMP::WorldPolicy.local_map_loot?(@map_id, @event_id)
   end
 
   # Full override of BS2's command_117 (39 - Game_Interpreter): it runs the called

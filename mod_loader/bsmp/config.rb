@@ -345,6 +345,12 @@ module BSMP
       12,  # Death
     ]
 
+    # Loot granted directly by these map events belongs only to the acting peer,
+    # including explicit common events called from them. No shared chest claim.
+    PERSONAL_LOOT_MAP_EVENTS = {
+      2 => (2..11).to_a,  # Character selection: each player receives their own kit.
+    }
+
     # --- Co-op shared story cutscenes (watched by EVERY peer, not only the owner) ---
     # By default a guest does NOT run an autorun/parallel page gated on a synced flag:
     # the map owner runs it once and the result flags sync (see world_events.rb). That is right
@@ -439,7 +445,13 @@ module BSMP
     # pending gathering. context contains :map plus :event/:page/:choice for
     # events, or destination :x/:y/:region for spatial gates.
     # False bypasses this profile. Predicates must be read-only and must not yield.
+    # :autorun => true requires an explicit :page and story=true, with no choice
+    # or predicate. Each peer enters on its own page condition; waiting cannot be
+    # cancelled. This replaces AUTORUN_START only for that independent entry.
     READY_GATES = {
+      2 => {
+        :character_selected => { :events => [1], :page => 2, :autorun => true }
+      },
       92 => {
         :origin_keeper => { :region => 1,
           :predicate => proc { |context| $game_variables[56] == 0 && !$game_switches[37] } },

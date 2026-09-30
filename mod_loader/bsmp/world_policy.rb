@@ -10,6 +10,11 @@ module BSMP
         Config::SHARED_COMMON_EVENT_IDS.include?(id)
     end
 
+    def self.local_map_loot?(map_id, event_id)
+      events = Config::PERSONAL_LOOT_MAP_EVENTS[map_id]
+      !!(events && events.include?(event_id))
+    end
+
     # A common event mirrored to every peer on a co-op battle loss (death). A subset of
     # local_ce? — mirrored CEs also run loot-local on each peer. Drives MIRROR_CE.
     def self.shared_ce?(id)

@@ -33,6 +33,10 @@ class Game_Event < Game_Character
     return false unless BSMP::Runtime.network_running?
     return false if BSMP::MapAuthority.map_owner_here?  # map owner runs its world events
     return false if @trigger != 3 and @trigger != 4 # != autorun && != parallel
+    # A gated autorun gathers locally before any shared scene starts. Other pages
+    # of this event still use normal ownership and mirroring.
+    return false if @trigger == 3 && BSMP::GateProfiles.autorun?(
+      $game_map.map_id, @id, BSMP::GateProfiles.page_index(self))
     return false if bsmp_shared_cutscene_event?  # story scene every peer watches
     bsmp_world_owned_event? || (@trigger == 3 && bsmp_profiled_story_event?)
   end

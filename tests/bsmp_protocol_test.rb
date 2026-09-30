@@ -107,13 +107,13 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
     assert_equal '2.7', BSMP::VERSION
     assert_equal BSMP::VERSION, $imported['IDL-BSMP']
-    assert_equal 5, P::PROTOCOL_VERSION
+    assert_equal 6, P::PROTOCOL_VERSION
     peer = BSMP::Handshake.parse(BSMP::Handshake.hello)
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     assert_equal({:accepted => true, :code => :ok}, BSMP::Handshake.validate(peer))
-    assert_equal ['5', '2', '7'], BSMP::Handshake.hello.split(';')[0, 3]
+    assert_equal ['6', '2', '7'], BSMP::Handshake.hello.split(';')[0, 3]
     assert BSMP::Handshake.validate(peer.merge(:mod_major => 9, :mod_minor => 99))[:accepted]
-    [1, 2, 3, 4].each do |protocol|
+    [1, 2, 3, 4, 5].each do |protocol|
       result = BSMP::Handshake.validate(peer.merge(:protocol => protocol))
       refute result[:accepted]
       assert_equal :protocol_mismatch, result[:code]

@@ -37,6 +37,7 @@ module BSMP
       return unless eligible?(event)
       page = pages(event).index { |p| p.list.equal?(list) && p.trigger == 3 }
       return unless page
+      return if GateProfiles.autorun?($game_map.map_id, event_id, page)
       @serial = (@serial || 0) + 1
       @epoch ||= (Time.now.to_f * 1000000).to_i
       token = "#{@epoch}-#{@serial}"
@@ -50,12 +51,13 @@ module BSMP
 
     def self.receive(packet)
       return unless BSMP::Runtime.network_running?
-      StoryInterpreter.observe_start(packet)
-      return unless $game_map
-      prepare
       fields = packet.data.to_s.split(';')
       return unless fields.size == 4 && fields[0, 3].all? { |s| s =~ /\A\d+\z/ }
       map, event_id, page = fields[0, 3].map { |s| s.to_i }
+      return if GateProfiles.autorun?(map, event_id, page)
+      StoryInterpreter.observe_start(packet)
+      return unless $game_map
+      prepare
       return unless map == $game_map.map_id && !MapAuthority.map_owner_here?
       event = $game_map.events[event_id]
       profiled = StoryInterpreter.profile?(map, event_id, page)

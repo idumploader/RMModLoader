@@ -71,6 +71,7 @@ module BSMP
 
     def self.cancel(request)
       return unless request[:status] == :waiting
+      return if GateProfiles.find(request[:key])[:autorun]
       # Wait for the host's answer. If start won the race with Cancel, everyone
       # must consume that same start rather than abandoning one member's Fiber.
       request[:status] = :cancelling
@@ -99,6 +100,12 @@ module BSMP
       previous = @host_requests[packet.from_id]
       if operation == 'cancel' || operation == 'abandon'
         return unless previous && previous[:token] == token && previous[:key] == key
+        # Autorun resumes as soon as its interpreter becomes free. Only lifecycle
+        # abandonment (map/save replacement, disconnect) may withdraw this wait.
+        if operation == 'cancel' && GateProfiles.find(key)[:autorun]
+          send_reply(previous) if previous[:reply]
+          return
+        end
         if previous[:round]
           withdraw(previous)
           reply(previous, 'cancelled')

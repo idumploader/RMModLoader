@@ -187,9 +187,10 @@ module BSMP
 
     # Also used by a gated branch nested inside a still-running map event. Its
     # parent Fiber stays alive after the shared branch and must not be cleared.
-    def self.play(run)
+    # The entry type controls the admission refusal UI, not continuation selection.
+    def self.play(run, autorun = true)
       begin_run(run)
-      StoryAdmission.verify(run, run[:entry], 0, !run[:gate])
+      StoryAdmission.verify(run, run[:entry], 0, autorun)
       transfers = run[:story][:transfers]
       yield
       entry, ordinal = run[:entry], 0

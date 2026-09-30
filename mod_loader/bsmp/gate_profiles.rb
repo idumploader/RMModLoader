@@ -2,7 +2,7 @@
 # while matching a local touch tile or looking up an event-lock exclusion.
 module BSMP
   module GateProfiles
-    FIELDS = [:events, :region, :tiles, :page, :story, :predicate, :choice]
+    FIELDS = [:events, :region, :tiles, :page, :story, :predicate, :choice, :autorun]
 
     def self.build_index(definitions = Config::READY_GATES)
       by_id, by_event, by_region, by_tile = {}, {}, {}, {}
@@ -43,7 +43,14 @@ module BSMP
           raise ArgumentError, "invalid gate story flag #{id}" unless story == true || story == false
           predicate = options[:predicate]
           raise ArgumentError, "invalid gate predicate #{id}" unless predicate.nil? || predicate.is_a?(Proc)
-          profile = options.merge(:id => id, :map => map, :story => story, :kind => kind)
+          autorun = options.fetch(:autorun, false)
+          raise ArgumentError, "invalid gate autorun flag #{id}" unless autorun == true || autorun == false
+          # A local autorun condition is the admission rule. Bypassing gathering
+          # would execute the page independently on every peer, outside mirroring.
+          if autorun && (kind != :events || page.nil? || choice || predicate || !story)
+            raise ArgumentError, "autorun gate #{id} requires :events, :page, story=true and no :choice/:predicate"
+          end
+          profile = options.merge(:id => id, :map => map, :story => story, :kind => kind, :autorun => autorun)
           by_id[id] = profile
           positions = kind == :tiles ? tiles : (kind == :region ? [options[:region]] : [])
           index = kind == :tiles ? by_tile : by_region
@@ -77,6 +84,13 @@ module BSMP
       for_event(map, event).find do |profile|
         (profile[:page].nil? || profile[:page] == page) && profile[:choice] == choice
       end
+    end
+
+    # These pages enter locally, then receive a single GateSessions start.
+    # AUTORUN_START must not bypass the local page condition, even off-map.
+    def self.autorun?(map, event, page)
+      profile = match(map, event, page)
+      !!(profile && profile[:autorun])
     end
 
     def self.at_position(map, x, y, region)

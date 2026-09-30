@@ -13,6 +13,7 @@ require_relative 'support/bsmp_rgss'
 load File.expand_path('../mod_loader/bsmp/config.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/protocol.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/session.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/gate_profiles.rb', __dir__)
 Page = Struct.new(:trigger, :list)
 EventData = Struct.new(:pages)
 module BSMP
@@ -32,6 +33,7 @@ class Game_Event < Game_Character
   def initialize(pages, trigger = 3)
     @event = EventData.new(pages)
     @trigger = trigger
+    @page = pages.first
     @bsmp_world_owned = true
     @id = 7
   end
@@ -82,6 +84,7 @@ load File.expand_path('../mod_loader/bsmp/autorun_mirror.rb', __dir__)
 class AutorunMirrorTest < Minitest::Test
   M = BSMP::AutorunMirror
   def setup
+    BSMP::GateProfiles.build_index
     $network, $owner, $host = true, false, false
     $sent, $battle_result = [], 0
     $game_map, $game_party, $game_player = Game_Map.new, Party.new, Player.new
@@ -89,6 +92,39 @@ class AutorunMirrorTest < Minitest::Test
     @pages = [Page.new(3, @list), Page.new(0, [])]
     $game_map.events[7] = Game_Event.new(@pages)
     M.reset
+  end
+  def teardown; BSMP::GateProfiles.build_index; end
+
+  def test_gated_autorun_enters_locally_but_never_announces_or_accepts_a_mirror
+    BSMP::GateProfiles.build_index(80 => {:test => {:events => [7], :page => 0, :autorun => true}})
+    event = $game_map.events[7]
+    refute event.bsmp_suppress_world_event?
+    event.check_event_trigger_auto
+    assert event.instance_variable_get(:@starting)
+    $owner = true
+    assert_nil M.announce(@list, 7)
+    assert_empty $sent
+    $owner = false
+    # Reject even if this is also a StoryInterpreter entry, including while the
+    # host observes another map. No origin may authorize later STORY_STEPs.
+    profiles = BSMP::Config::STORY_INTERPRETER_PAGES.dup
+    BSMP::Config::STORY_INTERPRETER_PAGES << [80, 7, 0]
+    [80, 93].each do |local_map|
+      $game_map.setup(local_map)
+      start('blocked')
+      refute BSMP::StoryInterpreter.author_active?(111, 'blocked')
+      assert_nil M.next_run
+    end
+    # Other autorun pages of the same event retain owner suppression/mirroring.
+    $game_map.setup(80)
+    sequel = Page.new(3, [proc {}])
+    @pages << sequel
+    event.instance_variable_set(:@page, sequel)
+    assert event.bsmp_suppress_world_event?
+    start('sequel', 2)
+    refute_nil M.next_run
+  ensure
+    BSMP::Config::STORY_INTERPRETER_PAGES.replace(profiles) if profiles
   end
   def start(token = 'run1', page = 0, map = 80)
     M.receive(BasicNetworkPacket.new(57, 111, "#{map};7;#{page};#{token}"))
