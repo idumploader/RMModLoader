@@ -48,6 +48,7 @@ module BSMP
                   :close_after => :all) { teleport_to(id) }
               if BSMP.host?
                 actions.action("bsmp.menu_kick", :id => :kick,
+                               :color => :destructive,
                                :description => "bsmp.help_kick",
                                :close_after => true) { kick(id) }
               end

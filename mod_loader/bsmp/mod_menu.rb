@@ -51,7 +51,7 @@ module BSMP
         menu.header("Session")
         menu.action("Host lobby", :description => "bsmp.help_host",
                     :close_after => true) { host! }
-        menu.action("Leave session", :close_after => true,
+        menu.action("Leave session", :close_after => true, :color => :destructive,
                     :description => proc { BSMP.host? ? "bsmp.help_close_lobby" : "bsmp.help_leave" }) { leave! }
         # The roster builder is loaded by Bootstrap before the menu is opened.
         menu.submenu("Players",
