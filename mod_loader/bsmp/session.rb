@@ -32,6 +32,8 @@ module BSMP
       # :peer_left     steam_id               Remote peer removed from that roster.
       # :version_difference mod_major, mod_minor  Compatible peer with another
       #                                       release; once per successful handshake.
+      # :content_difference steam_id, issue, peer_hash  Different/unverified files; once per
+      #                                       accepted handshake, even without strict checking.
       # :sync_frame    none                   Before snapshot apply, during blocking
       #                                       world sync and on exit;
       #                                       UI may repaint/dispose its overlay.
@@ -177,6 +179,7 @@ module BSMP
         transition(:synchronizing)
         emit(:connected)
         report_peer_version(peer)
+        report_peer_content(peer, Runtime.client.server_user_id)
         announce
       end
 
@@ -187,6 +190,13 @@ module BSMP
             "local #{BSMP::VERSION}, protocol #{Protocol::PROTOCOL_VERSION}"
         end
         emit(:version_difference, peer[:mod_major], peer[:mod_minor])
+      end
+
+      def report_peer_content(peer, id)
+        issue = Handshake.content_issue(peer)
+        return unless issue
+        BSMP.log("[Handshake] Content #{issue} with #{id}: local=#{Handshake.data_hash.inspect}, peer=#{peer[:data_hash].inspect}; connection accepted")
+        emit(:content_difference, id, issue, peer[:data_hash])
       end
 
       def announce
@@ -309,6 +319,7 @@ module BSMP
           # pushes the host's own player data to the newcomer.
           server.add_client(ServerClient.new(user_id, server.channel_id))
           report_peer_version(peer)
+          report_peer_content(peer, user_id)
         end
       end
 

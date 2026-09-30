@@ -71,6 +71,18 @@ class BSMPPacketRoutesTest < Minitest::Test
     assert_equal [42], calls
     assert_empty @sent
   end
+
+  def test_content_details_are_authenticated_admitted_and_never_relayed
+    calls = []
+    BSMP::ContentDiagnostics.stub(:receive, proc { |id, data| calls << [id, data] }) do
+      from_guest(P::CONTENT_MANIFEST, 'guest files')
+      from_guest(P::CONTENT_MANIFEST, 'unadmitted', 88)
+      from_host(P::CONTENT_MANIFEST, 'host files')
+      from_host(P::CONTENT_MANIFEST, 'forged host', 77)
+    end
+    assert_equal [[42, 'guest files'], [1, 'host files']], calls
+    assert_empty @sent
+  end
   def test_guest_cannot_inject_host_only_control_or_roster_events
     calls = []
     BSMP::Session.stub(:disconnect, proc { |*args| calls << args }) do
@@ -110,7 +122,7 @@ class BSMPPacketRoutesTest < Minitest::Test
       assert E::HANDLERS[type][:client], type
       assert_nil E::HANDLERS[type][:server], type
     end
-    (server_only + client_only + [P::CHAT, P::HEARTBEAT]).each do |type|
+    (server_only + client_only + [P::CHAT, P::HEARTBEAT, P::CONTENT_MANIFEST]).each do |type|
       assert_equal :none, E::HANDLERS[type][:relay], type
     end
     assert_equal [P::HANDSHAKE_HELLO], E::HANDLERS.keys.select { |id| E::HANDLERS[id][:admission] == :handshake }

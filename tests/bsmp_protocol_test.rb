@@ -57,7 +57,7 @@ class BSMPProtocolTest < Minitest::Test
       BATTLE_MSG_CLOSE BATTLE_LOG SPIRIT_GAIN BATTLE_BACK STORY_TRANSFER LOOT_CLAIM KICK
       AUTORUN_START AUTORUN_BATTLE_RESULT HEARTBEAT CHAT
       EVENT_LOCK_REQUEST EVENT_LOCK_REPLY EVENT_LOCK_RELEASE EVENT_LOCK_CANCEL
-      STORY_STEP STORY_VOTE STORY_SEQUENCE GATE_SESSION STORY_ADMISSION
+      STORY_STEP STORY_VOTE STORY_SEQUENCE GATE_SESSION STORY_ADMISSION CONTENT_MANIFEST
     ]
     names.each_with_index do |name, id|
       next if name == 'RESERVED'
@@ -68,7 +68,7 @@ class BSMPProtocolTest < Minitest::Test
   end
 
   def test_registered_packet_set_and_single_registration
-    expected = (1..69).to_a - [4, 36, 37, 38, 39]
+    expected = (1..70).to_a - [4, 36, 37, 38, 39]
     assert_equal expected, BSMP::Events::HANDLERS.keys.sort
     assert_equal({}, REGISTRATION_WRITES.select { |id, count| count != 1 })
     assert_same BSMP::Players, BSMP::Events::HANDLERS[1][:client].receiver
@@ -107,13 +107,13 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
     assert_equal '2.7', BSMP::VERSION
     assert_equal BSMP::VERSION, $imported['IDL-BSMP']
-    assert_equal 6, P::PROTOCOL_VERSION
+    assert_equal 7, P::PROTOCOL_VERSION
     peer = BSMP::Handshake.parse(BSMP::Handshake.hello)
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     assert_equal({:accepted => true, :code => :ok}, BSMP::Handshake.validate(peer))
-    assert_equal ['6', '2', '7'], BSMP::Handshake.hello.split(';')[0, 3]
+    assert_equal ['7', '2', '7'], BSMP::Handshake.hello.split(';')[0, 3]
     assert BSMP::Handshake.validate(peer.merge(:mod_major => 9, :mod_minor => 99))[:accepted]
-    [1, 2, 3, 4, 5].each do |protocol|
+    [1, 2, 3, 4, 5, 6].each do |protocol|
       result = BSMP::Handshake.validate(peer.merge(:protocol => protocol))
       refute result[:accepted]
       assert_equal :protocol_mismatch, result[:code]

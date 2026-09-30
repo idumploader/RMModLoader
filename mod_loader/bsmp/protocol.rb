@@ -6,14 +6,12 @@ module BSMP
     # Bump for incompatible payloads, semantics or required exchanges; optional
     # extensions may keep it only if older peers still work without them.
     # 3 separates this handshake from the old major/minor protocol (1.x/2.x).
-    # 6 requires local readiness before gated autoruns and personal starting kits.
-    PROTOCOL_VERSION = 6
+    # 7 replaces the runtime database CRC with a file CRC and adds it to WELCOME.
+    PROTOCOL_VERSION = 7
 
-    # Lobby title/content checks are translation-sensitive and configurable via
-    # Settings (check_game / check_data_hash). The data hash defaults off because
-    # BS2 patches $data_* at runtime. Neither check guarantees matching map events:
-    # shared story pages require a separate StoryAdmission exchange, even with
-    # these settings disabled. That check includes command text and comments.
+    # Lobby title/content rejection is configurable via Settings. File checking
+    # always runs: non-strict sessions warn on differences or unavailable hashes.
+    # StoryAdmission still checks shared command lists before executing a page.
 
     DEFAULT_SERVER_CHANNEL_ID = 0
     DEFAULT_SERVER_CLIENT_ID = 1
@@ -39,7 +37,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 70. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 71. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -64,7 +62,8 @@ module BSMP
     # Handshake / world-transfer control messages. Point-to-point host<->guest,
     # registered as explicit Session routes, never relayed.
     # HELLO guest -> host: protocol;mod_major;mod_minor;game_title;data_hash
-    # WELCOME host -> guest: authenticated_guest_id;protocol;mod_major;mod_minor
+    # WELCOME host -> guest: authenticated_guest_id;protocol;mod_major;mod_minor;data_hash
+    # data_hash: decimal uint32 CRC of installed files, or '-' if unreadable.
     # Version fields are a stable prefix; trailing extensions may be ignored.
     # Release versions are informational; protocol must match on both sides.
     HANDSHAKE_HELLO   = 11
@@ -306,6 +305,13 @@ module BSMP
     # (nil means match, 0 means root page); author->peers result:
     # [author,failed_peer,differing_id], or [author,0,0] when everyone matched.
     STORY_ADMISSION = 69
+
+    # Optional file-mismatch diagnostics, admitted guest <-> host, no relay.
+    # UTF-8: "files_v1" then newline-separated "logical_path\tbyte_size\tcrc32".
+    # Paths are lowercase and relative; size/CRC are decimal uint32. No file data.
+    # Each side sends once on an accepted mismatch. Older protocol-7 builds can
+    # ignore this packet: no response, admission or gameplay depends on it.
+    CONTENT_MANIFEST = 70
 
   end
 

@@ -57,6 +57,8 @@ module ModLoader
     def self.category(*); yield Builder.new; end
   end
   def self.data_directory; File.expand_path('../../mod_loader', __dir__); end
+  def self.list_files; ['Data/System.rvdata2', 'Data/Scripts.rvdata2']; end
+  def self.read_file(path); "fixture:#{path}"; end
   module Keyboard
     TAB = 9
     F6 = 117

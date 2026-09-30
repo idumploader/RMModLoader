@@ -87,7 +87,7 @@ module BSMP
 
     module Welcome
       def self.encode(identity)
-        ([identity] + Handshake.version_fields).join(DELIM)
+        ([identity] + Handshake.version_fields + [Handshake.data_hash_field]).join(DELIM)
       end
 
       def self.decode(data)
@@ -96,12 +96,19 @@ module BSMP
         fields = text.split(DELIM, -1)
         return nil unless fields.size >= 4 && fields[0] =~ /\A[1-9]\d{0,19}\z/
         version = Handshake.decode_version(fields[1, 3])
-        version && version.merge(:identity => fields[0].to_i)
+        return nil unless version
+        # Old hosts have no fingerprint here; still decode their protocol so
+        # Session can explain the incompatibility instead of timing out.
+        if version[:protocol] == Protocol::PROTOCOL_VERSION
+          return nil unless Handshake.valid_data_hash_field?(fields[4])
+        end
+        version.merge(:identity => fields[0].to_i,
+                      :data_hash => fields[4] == '-' || fields[4].nil? ? nil : fields[4].to_i)
       end
     end
 
     def self.hello
-      (version_fields + [game_title, data_hash]).join(DELIM)
+      (version_fields + [game_title, data_hash_field]).join(DELIM)
     end
 
     def self.parse(data)
@@ -116,8 +123,8 @@ module BSMP
         return {:protocol => fields[0].to_i, :legacy => true, :reject_format => fields[6]}
       end
       version = decode_version(fields[0, 3])
-      return nil unless version && fields[4] =~ /\A\d+\z/
-      version.merge(:game_title => fields[3], :data_hash => fields[4].to_i,
+      return nil unless version && valid_data_hash_field?(fields[4])
+      version.merge(:game_title => fields[3], :data_hash => fields[4] == '-' ? nil : fields[4].to_i,
                     :reject_format => Rejection::FORMAT)
     end
 
@@ -141,8 +148,8 @@ module BSMP
       if BSMP.settings.check_game and peer[:game_title] != game_title
         return reject(:game_mismatch, "different game (peer '#{peer[:game_title]}' vs '#{game_title}')")
       end
-      if BSMP.settings.check_data_hash and peer[:data_hash] != data_hash
-        return reject(:content_mismatch, "content/mod mismatch (data hash)")
+      if BSMP.settings.check_data_hash && content_issue(peer)
+        return reject(:content_mismatch, "game/mod files differ or could not be checked")
       end
       result
     end
@@ -167,19 +174,23 @@ module BSMP
       $data_system ? $data_system.game_title.to_s : ""
     end
 
-    # crc32 of a local Marshal.dump of the gameplay-relevant database. Marshal is
-    # used ONLY locally here (never load()ed from a peer); the wire carries just the
-    # resulting integer. Cached — the database is constant for the session.
     def self.data_hash
-      # NOT cached: some games (incl. BS2) patch $data_* at runtime on save-load /
-      # new-game, so the fingerprint changes with game state. Caching it would make
-      # a stale (e.g. title-screen) hash sticky and wrongly reject a later in-game
-      # join.
-      Zlib.crc32(Marshal.dump([
-        $data_actors, $data_classes, $data_skills, $data_items,
-        $data_weapons, $data_armors, $data_enemies, $data_troops,
-        $data_states, $data_system, $data_common_events,
-      ]))
+      ContentFingerprint.value
+    end
+
+    def self.data_hash_field
+      value = data_hash
+      value.nil? ? '-' : value.to_s
+    end
+
+    def self.valid_data_hash_field?(field)
+      field == '-' || (field && field =~ /\A\d{1,10}\z/ && field.to_i <= 0xffffffff)
+    end
+
+    def self.content_issue(peer)
+      local = data_hash
+      return :unverified if local.nil? || peer[:data_hash].nil?
+      :different if local != peer[:data_hash]
     end
 
   end

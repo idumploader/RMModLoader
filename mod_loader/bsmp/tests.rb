@@ -88,7 +88,7 @@ module BSMPTests
 
     expect("game mismatch rejects", rejects?(base.merge(:game_title => base[:game_title].to_s + "X")))
 
-    bad_hash = base.merge(:data_hash => base[:data_hash] ^ 1)
+    bad_hash = base.merge(:data_hash => (base[:data_hash] || 0) ^ 1)
     with_data_hash_check(true)  { expect("hash mismatch rejects (gate on)",  rejects?(bad_hash)) }
     with_data_hash_check(false) { expect("hash mismatch passes (gate off)", accepts?(bad_hash)) }
   end

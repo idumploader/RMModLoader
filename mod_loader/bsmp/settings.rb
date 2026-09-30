@@ -16,7 +16,7 @@ module BSMP
   class Settings
     DEFAULTS = {
       :check_game      => true,                       # reject a peer whose game (title) differs
-      :check_data_hash => false,                      # strict gameplay-database fingerprint gate
+      :check_data_hash => false,                      # reject differing/unverified files; otherwise warn
       :lobby_type      => Protocol::LOBBY_ONLY_FRIENDS, # Steam ELobbyType used when hosting
       :max_players     => 10,                         # lobby capacity when hosting
       :roster_key      => ModLoader::Keyboard::TAB,   # key (ModLoader VK) for the roster overlay

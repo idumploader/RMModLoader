@@ -18,6 +18,7 @@ unless $imported["IDL-BSMP"]
       settings.rb
       logging.rb
       wire.rb
+      content_fingerprint.rb
       handshake.rb
       session.rb
       heartbeat.rb
@@ -31,6 +32,7 @@ unless $imported["IDL-BSMP"]
       ui.rb
       runtime.rb
       chat.rb
+      content_diagnostics.rb
       world_events.rb
       loot.rb
       mobs.rb

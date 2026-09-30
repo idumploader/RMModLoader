@@ -57,7 +57,7 @@ class BSMPSessionNoticeTest < Minitest::Test
     U.update_session_notice
     assert_includes $message_boxes.first, 'Your BSMP: 2.7'
     assert_includes $message_boxes.first, 'Host BSMP: 1.4'
-    assert_includes $message_boxes.first, 'Your protocol: 6'
+    assert_includes $message_boxes.first, 'Your protocol: 7'
     assert_includes $message_boxes.first, 'Host protocol: 3'
     refute_includes $message_boxes.first, 'overwritten'
   end
@@ -95,7 +95,7 @@ class BSMPSessionNoticeTest < Minitest::Test
       'bsmp.notice_versions' => "У вас: %s\nУ хоста: %s"
     }
     ModLoader::I18n.stub(:[], proc { |key| translations.fetch(key) }) do
-      assert_equal "Сетевые протоколы несовместимы.\n\nВаш протокол: 6\nПротокол хоста: 3\n\nУ вас: 2.7\nУ хоста: 2.5",
+      assert_equal "Сетевые протоколы несовместимы.\n\nВаш протокол: 7\nПротокол хоста: 3\n\nУ вас: 2.7\nУ хоста: 2.5",
         U.session_notice_text(:rejected, result)
     end
     assert_equal 'different game (obsolete wording)', result[:message]
@@ -105,7 +105,7 @@ class BSMPSessionNoticeTest < Minitest::Test
     BSMP::Chat.reset
     S.prepare(:guest)
     S.emit(:version_difference, 9, 12)
-    assert_equal [['BSMP', BSMP.t('bsmp.notice_version_difference') % ['2.7', '9.12', 6]]],
+    assert_equal [['BSMP', BSMP.t('bsmp.notice_version_difference') % ['2.7', '9.12', 7]]],
       BSMP::Chat.history
     assert BSMP::Chat.visible?
     U.update_session_notice
@@ -121,5 +121,21 @@ class BSMPSessionNoticeTest < Minitest::Test
     result = H::Rejection.decode("Custom\n" + 'a' * 300)
     assert_equal BSMP.t('bsmp.notice_rejected') + "\n\nReason: Custom " + 'a' * 233,
       U.session_notice_text(:rejected, result)
+  end
+
+  def test_content_warning_is_local_nonblocking_and_uses_translated_text
+    BSMP::Chat.reset
+    S.prepare(:guest)
+    [:different, :unverified].each do |issue|
+      S.emit(:content_difference, 42, issue)
+    end
+    assert_equal [
+      ['BSMP', BSMP.t('bsmp.notice_content_difference') % '42'],
+      ['BSMP', BSMP.t('bsmp.notice_content_unverified') % '42']
+    ], BSMP::Chat.history
+    U.update_session_notice
+    assert_empty $message_boxes
+    S.disconnect(:left)
+    assert_empty BSMP::Chat.history
   end
 end

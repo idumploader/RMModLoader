@@ -507,6 +507,20 @@ module BSMP
         [BSMP::VERSION, "#{major}.#{minor}", Protocol::PROTOCOL_VERSION])
     end
 
+    def self.show_content_difference(id, issue)
+      key = issue == :different ? 'bsmp.notice_content_difference' : 'bsmp.notice_content_unverified'
+      Chat.append('BSMP', BSMP.t(key) % id.to_s)
+    end
+
+    def self.show_content_details(id, changes)
+      Chat.append('BSMP', BSMP.t('bsmp.notice_content_files') % [id.to_s, changes.size])
+      changes.first(4).each do |name, kind|
+        Chat.append('BSMP', BSMP.t("bsmp.notice_content_#{kind}") % name)
+      end
+      remaining = changes.size - 4
+      Chat.append('BSMP', BSMP.t('bsmp.notice_content_more') % remaining) if remaining > 0
+    end
+
     def self.update_session_notice
       notice, @session_notice = @session_notice, nil
       return unless notice && notice[0] == Session.generation && Session.state == :disconnected
@@ -536,6 +550,7 @@ end # module BSMP
 
 BSMP::Session.on(:sync_frame) { BSMP::UI.update_sync_overlay }
 BSMP::Session.on(:version_difference) { |major, minor| BSMP::UI.show_version_difference(major, minor) }
+BSMP::Session.on(:content_difference) { |id, issue| BSMP::UI.show_content_difference(id, issue) }
 BSMP::Session.on(:disconnected) do |reason|
   BSMP::Session.defer { BSMP::UI.update_sync_overlay }
   BSMP::UI.queue_session_notice(reason, BSMP::Session.detail)
