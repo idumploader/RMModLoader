@@ -6,28 +6,35 @@ module BSMP
       previous = interpreter.instance_variable_get(:@bsmp_autorun_context)
       GateSessions.playing(run)
       raise StoryInterpreter::Cancelled, 'gate map changed while waiting' unless $game_map.map_id == run[:map]
-      event = $game_map.events[run[:event]]
-      definition = AutorunMirror.pages(event)[run[:page]]
-      raise StoryInterpreter::Cancelled, 'missing gated page' unless definition && definition.trigger <= 2
-      list = definition.list
-      if profile[:choice]
-        range = GateProfiles.branch_range(list, profile[:choice])
-        raise StoryInterpreter::Cancelled, 'missing gated choice branch' unless range
-        list = list[range[0]...range[1]] + [RPG::EventCommand.new]
-      end
-      child = Game_Interpreter.new(1)
-      child.setup(list, run[:event])
-      child.instance_variable_set(:@bsmp_autorun_context, run)
-      child.instance_variable_set(:@bsmp_story_path, 'root')
-      child.instance_variable_set(:@bsmp_local_ce, true)
-      child.instance_variable_set(:@bsmp_gate_branch, !!profile[:choice])
       interpreter.instance_variable_set(:@bsmp_autorun_context, run)
       BSMP.debug_log { "story gate #{profile[:id]} run=#{run[:token]} author=#{run[:author]} members=#{run[:participants].inspect} mirror=#{run[:mirror]}" }
-      StorySequence.play(run) { child.run }
+      child = nil
+      StorySequence.play(run) do
+        event = $game_map.events[run[:event]]
+        definition = AutorunMirror.pages(event)[run[:page]]
+        raise StoryInterpreter::Cancelled, 'missing gated page' unless definition && definition.trigger <= 2
+        list = definition.list
+        if profile[:choice]
+          range = GateProfiles.branch_range(list, profile[:choice])
+          raise StoryInterpreter::Cancelled, 'missing gated choice branch' unless range
+          list = list[range[0]...range[1]] + [RPG::EventCommand.new]
+        end
+        child = Game_Interpreter.new(1)
+        child.setup(list, run[:event])
+        child.instance_variable_set(:@bsmp_autorun_context, run)
+        child.instance_variable_set(:@bsmp_story_path, 'root')
+        child.instance_variable_set(:@bsmp_local_ce, true)
+        child.instance_variable_set(:@bsmp_gate_branch, !!profile[:choice])
+        child.run
+      end
       child.instance_variable_get(:@bsmp_gate_exit) ? :exit : true
     rescue StoryInterpreter::Cancelled => error
       run[:cancelled] = true
-      GateSessions.abort(run)
+      if error.is_a?(StoryAdmission::Rejected)
+        interpreter.instance_variable_set(:@bsmp_admission_rejected, true)
+      else
+        GateSessions.abort(run)
+      end
       BSMP.log("[Story] cancelled gate #{profile[:id]}: #{error.message}\n")
       false
     ensure
@@ -108,6 +115,11 @@ class Game_Interpreter
     else
       BSMP::ReadyGate.mark_completed(profile[:id]) if request[:status] == :pass
       bsmp_story_gate_run
+    end
+  ensure
+    if @bsmp_admission_rejected
+      @bsmp_admission_rejected = nil
+      clear
     end
   end
 

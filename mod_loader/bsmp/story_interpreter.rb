@@ -146,6 +146,7 @@ module BSMP
       token, key, kind, value = decode(packet)
       origin = @origins[[packet.from_id, token]]
       run = @runs[[packet.from_id, token]]
+      BSMP.debug_log { "story step recv run=#{token} author=#{packet.from_id} key=#{key.inspect} kind=#{kind} attached=#{!!run}" }
       if kind == 'end' || kind == 'cancel'
         origin[:open] = false
         if run
@@ -160,6 +161,7 @@ module BSMP
     end
 
     def self.publish(run, key, kind, value)
+      BSMP.debug_log { "story step send run=#{run[:token]} key=#{key.inspect} kind=#{kind}" }
       Runtime.send_packet(BasicNetworkPacket.new(Protocol::STORY_STEP, 0,
         encode(run[:token], key, kind, value)))
     end
@@ -199,12 +201,20 @@ module BSMP
     # author. Keep this state on the run so UI survives map changes and can
     # stop displaying it even if a cancelled interpreter never resumes.
     def self.await_author(run, missing)
+      waited = false
       until yield
         check(run)
         raise Cancelled, missing if run[:story][:ended]
+        unless waited
+          BSMP.debug_log do
+            "story wait run=#{run[:token]} author=#{run[:author]} reason=#{missing} buffered=#{run[:story][:steps].keys.first(8).inspect}"
+          end
+          waited = true
+        end
         run[:story][:waiting_for_author] = true
         Fiber.yield
       end
+      BSMP.debug_log { "story resume run=#{run[:token]} reason=#{missing}" } if waited
     ensure
       run[:story][:waiting_for_author] = false
     end
@@ -217,7 +227,10 @@ module BSMP
     end
 
     def self.finish(run)
-      if !run[:mirror] && Runtime.network_running?
+      # Admission already sent one shared rejection. A generic cancel would
+      # interrupt slower peers on the preceding page before they reach the same
+      # checked boundary and can park a clean interpreter there.
+      if !run[:mirror] && !run[:admission_rejected] && Runtime.network_running?
         publish(run, '', run[:cancelled] ? 'cancel' : 'end', nil)
       end
       discard(run)
@@ -225,6 +238,10 @@ module BSMP
     end
 
     def self.discard(run)
+      if run[:admission_rejected]
+        origin = @origins[[run[:source], run[:token]]]
+        origin[:open] = false if origin
+      end
       @runs.delete([run[:source], run[:token]])
       StoryVotes.finish(run)
     end

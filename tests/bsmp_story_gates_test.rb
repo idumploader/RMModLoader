@@ -1,10 +1,5 @@
 require_relative 'support/bsmp_story_world'
 
-module RPG
-  class EventCommand < StoryCommand
-    def initialize; super(0, 0, []); end
-  end
-end
 module BSMP
   class Progress_Window
     attr_accessor :text, :progress, :waiting
@@ -63,27 +58,6 @@ class StoryGatesTest < StoryWorldTest
     select(p)
     p[:map].interpreter.setup(p[:list], p[:event])
     tick(p)
-  end
-
-  def flush
-    @peers.each do |from|
-      packets = from[:packets][@offsets[from[:id]]..-1]
-      @offsets[from[:id]] = from[:packets].size
-      packets.each do |packet|
-        @peers.each do |to|
-          next if to == from
-          recipient = packet.instance_variable_get(:@recipient)
-          next if recipient && recipient != to[:id]
-          next if packet.type == P::GATE_SESSION && !recipient && to[:id] != 1
-          select(to)
-          if packet.type == P::GATE_SESSION
-            recipient ? G.receive_reply(packet) : G.receive_request(packet)
-          else
-            BSMP::Events.on_packet(packet)
-          end
-        end
-      end
-    end
   end
 
   def advance(p, choice = 0)
@@ -146,6 +120,79 @@ class StoryGatesTest < StoryWorldTest
     p[:message].choice_proc.call(index)
     p[:message].clear
     tick(p)
+  end
+
+  def test_map92_distortion_finishes_for_both_reading_speeds_and_authors
+    fixture = JSON.parse(File.read(File.expand_path('fixtures/bsmp_story_map092.json', __dir__)))
+    [1, 2].product([1, 2], [:blacklist, :whitelist]).each do |author_id, fast_id, mode|
+      setup
+      BSMP.settings.world_sync_mode = mode
+      host, guest = peer(1, true), peer(2, false)
+      @peers.each do |p|
+        install(p, 92, 86, commands(fixture['92/86/0']), 0, 1)
+        pages = [StoryPage.new(1, p[:list]), StoryPage.new(0, commands(fixture['92/86/1']))]
+        p[:map].events[86] = GateStoryEvent.new(86, pages) { $game_switches[56] ? 1 : 0 }
+      end
+      author, viewer = @peers.partition { |p| p[:id] == author_id }.map(&:first)
+      enter(author)
+      flush
+      enter(viewer)
+      fast, slow = @peers.partition { |p| p[:id] == fast_id }.map(&:first)
+      1600.times do |frame|
+        flush
+        tick(fast)
+        tick(slow) if frame % 5 == 0
+        flush
+        break unless @peers.any? { |p| p[:map].interpreter.running? }
+      end
+      assert_equal host[:messages], guest[:messages]
+      @peers.each do |p|
+        select(p)
+        assert p[:switches][56], "peer #{p[:id]} must reach Rose's death"
+        assert_equal 6, p[:variables][66]
+        refute p[:map].interpreter.running?, "peer #{p[:id]} must leave the scene"
+        assert_empty S.instance_variable_get(:@runs)
+        assert_nil Q.waiting
+      end
+    end
+  end
+
+  def test_map92_different_comments_reject_touch_before_any_scene_command
+    fixture = JSON.parse(File.read(File.expand_path('fixtures/bsmp_story_map092.json', __dir__)))
+    original = fixture['92/86/0']
+    # These three name-window comments distinguish the two reported map files.
+    [79, 84, 91].each { |index| assert_equal 108, original[index][0] }
+    older = original.each_with_index.reject { |row, index| [79, 84, 91].include?(index) }.map(&:first)
+    host, guest = peer(1, true), peer(2, false)
+    install(host, 92, 86, commands(original), 0, 1)
+    install(guest, 92, 86, commands(older), 0, 1)
+    enter(host)
+    flush
+    enter(guest)
+    drain
+    @peers.each do |p|
+      select(p)
+      assert_empty p[:messages]
+      assert_empty p[:routes]
+      assert_equal 0, p[:variables][66]
+      refute p[:switches][56]
+      refute p[:map].interpreter.running?
+      assert_nil p[:map].interpreter.instance_variable_get(:@list)
+      refute BSMP::StoryAdmission.blocked?
+      assert p[:player].movable?
+      refute R.completed?('92:rose_distortion')
+      assert_equal [92, 86, 0], BSMP::StoryAdmission.notice[:target]
+      event = p[:map].events[86]
+      event.start
+      refute event.starting
+      previous_x = p[:player].x
+      p[:player].define_singleton_method(:x) { 23 }
+      assert_nil BSMP::StoryAdmission.notice
+      p[:player].define_singleton_method(:x) { previous_x }
+      assert_nil BSMP::StoryAdmission.notice, 'returning to the same tile must allow retry'
+      event.start
+      assert event.starting
+    end
   end
 
   def test_covenant_costs_only_initiator_and_insufficient_payer_rejects_for_everyone
@@ -372,6 +419,31 @@ class StoryGatesTest < StoryWorldTest
     choose_local(host, 0)
     finish(host)
     assert_equal 0, host[:variables][102]
+  end
+
+  def test_choice_mismatch_stops_parent_without_running_branch_or_following_commands
+    GP.build_index(80 => {:choice => {:events => [99], :choice => {:menu => 0, :branch => 0}}})
+    host, guest = peer(1, true), peer(2, false)
+    rows = [[101, 0, []], [401, 0, ['prefix']], [102, 0, [['Enter'], 0]],
+      [402, 0, [0, 'Enter']], [122, 1, [102, 102, 1, 0, 1]], [404, 0, []],
+      [101, 0, []], [401, 0, ['after']], [0, 0, []]]
+    @peers.each do |p|
+      list = commands(rows)
+      list.insert(4, StoryCommand.new(108, 1, ['extra comment'])) if p == guest
+      install(p, 80, 99, list)
+      enter(p)
+      choose_local(p, 0)
+    end
+    drain
+    @peers.each do |p|
+      select(p)
+      assert_equal ['prefix'], p[:messages]
+      assert_equal 0, p[:variables][102]
+      refute p[:map].interpreter.running?
+      assert_nil p[:map].interpreter.instance_variable_get(:@list)
+      assert BSMP::StoryAdmission.notice
+      refute BSMP::StoryAdmission.blocked?
+    end
   end
 
   def test_missing_canonical_page_cancels_other_participants_instead_of_leaving_them_waiting

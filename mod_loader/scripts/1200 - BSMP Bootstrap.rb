@@ -51,6 +51,8 @@ unless $imported["IDL-BSMP"]
       spatial_gates.rb
       story_gates.rb
       event_access.rb
+      story_admission.rb
+      story_admission_ui.rb
       event_locks.rb
       mod_menu.rb
       players_menu.rb

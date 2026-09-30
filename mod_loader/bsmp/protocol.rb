@@ -6,13 +6,13 @@ module BSMP
     # Bump for incompatible payloads, semantics or required exchanges; optional
     # extensions may keep it only if older peers still work without them.
     # 3 separates this handshake from the old major/minor protocol (1.x/2.x).
-    PROTOCOL_VERSION = 4
+    PROTOCOL_VERSION = 5
 
-    # NB both game_title and the content hash are translation-sensitive: a translated
-    # vs original copy of the SAME game differs in display strings but is structurally
-    # identical (sync is by id), so it's co-op-compatible. The enforcement toggles for
-    # both live in Settings (check_game / check_data_hash) so a menu can flip them; see
-    # there for why the data-hash gate defaults off (BS2 patches $data_* at runtime).
+    # Lobby title/content checks are translation-sensitive and configurable via
+    # Settings (check_game / check_data_hash). The data hash defaults off because
+    # BS2 patches $data_* at runtime. Neither check guarantees matching map events:
+    # shared story pages require a separate StoryAdmission exchange, even with
+    # these settings disabled. That check includes command text and comments.
 
     DEFAULT_SERVER_CHANNEL_ID = 0
     DEFAULT_SERVER_CLIENT_ID = 1
@@ -38,7 +38,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 69. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 70. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -294,6 +294,14 @@ module BSMP
     # start [author,event,page,[[peer,request_token],...]]. Never peer-relayed.
     # A start grants the same author, pinned page and participant set to everyone.
     GATE_SESSION = 68
+
+    # Required check before each coordinated story page. Typed envelope:
+    # [run_token, page_ordinal_string, operation, payload]. Author->peers open:
+    # [[map,event,page], autorun, [[0,page_crc], [common_event_id,crc],...]].
+    # Missing content has crc=nil. Participant->peers report: [author,differing_id]
+    # (nil means match, 0 means root page); author->peers result:
+    # [author,failed_peer,differing_id], or [author,0,0] when everyone matched.
+    STORY_ADMISSION = 69
 
   end
 

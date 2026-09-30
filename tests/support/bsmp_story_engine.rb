@@ -30,6 +30,13 @@ class Game_Interpreter
   def create_fiber
     @fiber = Fiber.new { run } if @list
   end
+  def marshal_dump
+    [@depth, @map_id, @event_id, @list, @index + 1, @branch]
+  end
+  def marshal_load(obj)
+    @depth, @map_id, @event_id, @list, @index, @branch = obj
+    create_fiber
+  end
   def same_map?
     @map_id == $game_map.map_id
   end

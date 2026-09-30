@@ -58,13 +58,15 @@ module BSMP
       map, event_id, page = fields[0, 3].map { |s| s.to_i }
       return unless map == $game_map.map_id && !MapAuthority.map_owner_here?
       event = $game_map.events[event_id]
-      return unless eligible?(event)
+      profiled = StoryInterpreter.profile?(map, event_id, page)
+      return unless eligible?(event) || profiled
       definition = pages(event)[page]
-      return unless definition && definition.trigger == 3
+      return unless profiled || (definition && definition.trigger == 3)
       key = [packet.from_id, fields[3]]
       return if @runs.key?(key)
       run = { :token => fields[3], :source => packet.from_id, :map => map, :event => event_id,
-        :list => definition.list, :mirror => true, :battle => 0, :results => {} }
+        :list => definition ? definition.list : [RPG::EventCommand.new],
+        :mirror => true, :battle => 0, :results => {} }
       return if StoryInterpreter.attach(run, event_id, page) == false
       @runs[key] = run
       @queue << run
@@ -157,7 +159,11 @@ class Game_Interpreter
         raise if @depth > 0
         run[:cancelled] = true
         BSMP.log("[Story] cancelled #{run[:token]}: #{error.message}\n")
-        @fiber = nil
+        if error.is_a?(BSMP::StoryAdmission::Rejected)
+          clear
+        else
+          @fiber = nil
+        end
       ensure
         BSMP::StorySequence.finish(run) if @depth == 0
         BSMP::StoryInterpreter.finish(run) if @depth == 0

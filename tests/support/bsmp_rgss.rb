@@ -78,6 +78,9 @@ class Window_ChoiceList < Window_Base
   def dispose; end
 end
 class Window_Selectable < Window_Base; end
+class Window_MenuCommand < Window_Selectable
+  def save_enabled; !$game_system.save_disabled; end
+end
 class Window_BattleEnemy < Window_Selectable; end
 class Window_Message < Window_Base
   def update_fiber; end
@@ -100,12 +103,16 @@ class Game_Character
 end
 class Game_Player < Game_Character
   def movable?; true; end
+  def encounter; false; end
+  def moving?; false; end
   def refresh; end
   def move_straight(*); end
   def move_diagonal(*); end
   def update_nonmoving(*); end
 end
 class Game_Event < Game_Character
+  attr_reader :id
+  def start; @starting = true; end
   def update_self_movement; end
   def trigger_in?(*); end
   def erase; @erased = true; end
@@ -119,6 +126,7 @@ class Game_Map
   def setup_starting_event; end
   def setup_starting_map_event; end
   def change_battleback(*); end
+  def update_events; end
 end
 class Game_Interpreter
   def operate_value(operation, operand_type, operand)

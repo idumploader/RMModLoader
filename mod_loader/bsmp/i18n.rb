@@ -19,6 +19,14 @@
 module BSMP
   # key => source-language (English) default. Keep keys namespaced "bsmp.*".
   STRINGS = {
+    'bsmp.story_rejected_title' => 'Scene not started',
+    'bsmp.story_rejected_event' => 'Map%03d / EV%03d / page %d',
+    'bsmp.story_rejected_page' => 'Event commands differ between players.',
+    'bsmp.story_rejected_ce' => 'Common event %d is missing or differs.',
+    'bsmp.story_rejected_peer' => 'Mismatch with player %s.',
+    'bsmp.story_rejected_menu' => 'Open the game menu to save or exit.',
+    'bsmp.story_rejected_touch' => 'Move away to dismiss this notice.',
+    'bsmp.story_rejected_modmenu' => 'You can leave the session through ModMenu.',
     # --- status plate (top-right) ---
     "bsmp.role_host"          => "HOST",
     "bsmp.role_client"        => "CLIENT",

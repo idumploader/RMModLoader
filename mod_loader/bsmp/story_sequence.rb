@@ -55,6 +55,11 @@ module BSMP
         :released => false, :cancelled => false }
     end
 
+    def self.members_for(author, token)
+      state = @states[[author, token]]
+      state && !state[:cancelled] && !state[:released] ? state[:members] : nil
+    end
+
     def self.receive(packet)
       return unless Runtime.network_running? && allowed?(packet)
       token, key, operation, payload = decode(packet)
@@ -184,6 +189,7 @@ module BSMP
     # parent Fiber stays alive after the shared branch and must not be cleared.
     def self.play(run)
       begin_run(run)
+      StoryAdmission.verify(run, run[:entry], 0, !run[:gate])
       transfers = run[:story][:transfers]
       yield
       entry, ordinal = run[:entry], 0
@@ -194,6 +200,7 @@ module BSMP
         break unless target
         ordinal += 1
         transfers = run[:story][:transfers]
+        StoryAdmission.verify(run, target, ordinal, true)
         run_page(run, target, ordinal)
         entry = target
       end
@@ -202,6 +209,7 @@ module BSMP
 
     def self.finish(run)
       @states.delete([run[:author], run[:token]])
+      StoryAdmission.finish(run)
     end
 
     def self.peer_left(id)

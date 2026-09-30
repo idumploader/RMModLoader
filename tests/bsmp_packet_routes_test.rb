@@ -19,6 +19,7 @@ class BSMPPacketRoutesTest < Minitest::Test
     BSMP::StoryInterpreter.reset
     BSMP::StoryVotes.reset
     BSMP::StorySequence.reset
+    BSMP::StoryAdmission.reset
     @sent = []
   end
   def from_guest(type, data = '', sender = 42)
@@ -219,6 +220,70 @@ class BSMPPacketRoutesTest < Minitest::Test
     @sent.clear
     from_guest(P::STORY_SEQUENCE, q.encode('intro', 'ready', [42]))
     from_guest(P::STORY_SEQUENCE, q.encode('intro', 'release', [42]))
+    assert_empty @sent
+  end
+
+  def assert_admission_relay(recipient, sender, data)
+    assert_equal [[recipient, P::STORY_ADMISSION, sender, data.bytes]],
+      @sent.map { |peer, type, author, bytes| [peer, type, author, bytes.bytes] }
+  end
+
+  def test_admission_rejects_early_success_forged_results_and_duplicate_reports
+    $game_map = nil # Relay must validate peers without having their map loaded.
+    a = BSMP::StoryAdmission
+    open = a.encode('check', '0', 'open', [[93, 48, 1], true, [[0, 12345]]])
+    from_guest(P::STORY_ADMISSION, open)
+    assert_empty @sent
+    BSMP::MapAuthority.server_map_owners[93] = 42
+    from_guest(P::AUTORUN_START, '93;48;1;check')
+    from_guest(P::STORY_SEQUENCE, BSMP::StorySequence.encode('check', 'open', [42, 77]))
+    @sent.clear
+    from_guest(P::STORY_ADMISSION, open, 77)
+    assert_empty @sent
+    from_guest(P::STORY_ADMISSION, open)
+    assert_admission_relay(77, 42, open)
+    @sent.clear
+    success = a.encode('check', '0', 'result', [42, 0, 0])
+    from_guest(P::STORY_ADMISSION, success)
+    from_guest(P::STORY_ADMISSION, open)
+    from_guest(P::STORY_ADMISSION, a.encode('check', '0', 'report', [42, nil]), 42)
+    assert_empty @sent
+    R.server.clients << BSMP::ServerClient.new(88, 0)
+    from_guest(P::STORY_ADMISSION, a.encode('check', '0', 'report', [42, nil]), 88)
+    assert_empty @sent
+    R.server.clients.pop
+    report = a.encode('check', '0', 'report', [42, 155])
+    from_guest(P::STORY_ADMISSION, report, 77)
+    assert_admission_relay(42, 77, report)
+    @sent.clear
+    failure = a.encode('check', '0', 'result', [42, 77, 155])
+    from_guest(P::STORY_ADMISSION, report, 77)
+    from_guest(P::STORY_ADMISSION, success)
+    from_guest(P::STORY_ADMISSION, failure, 77)
+    from_guest(P::STORY_ADMISSION, a.encode('check', '0', 'result', [42, 77, 0]))
+    assert_empty @sent
+    from_guest(P::STORY_ADMISSION, failure)
+    assert_admission_relay(77, 42, failure)
+    @sent.clear
+    from_guest(P::STORY_ADMISSION, failure)
+    assert_empty @sent
+  end
+
+  def test_admission_success_requires_all_members_and_cannot_reopen_after_end
+    $game_map = nil
+    a = BSMP::StoryAdmission
+    BSMP::MapAuthority.server_map_owners[93] = 42
+    from_guest(P::AUTORUN_START, '93;48;1;check')
+    from_guest(P::STORY_SEQUENCE, BSMP::StorySequence.encode('check', 'open', [42, 77]))
+    from_guest(P::STORY_ADMISSION, a.encode('check', '0', 'open', [[93, 48, 1], true, [[0, 12345]]]))
+    from_guest(P::STORY_ADMISSION, a.encode('check', '0', 'report', [42, nil]), 77)
+    @sent.clear
+    success = a.encode('check', '0', 'result', [42, 0, 0])
+    from_guest(P::STORY_ADMISSION, success)
+    assert_admission_relay(77, 42, success)
+    from_guest(P::STORY_STEP, BSMP::StoryInterpreter.encode('check', '', 'end', nil))
+    @sent.clear
+    from_guest(P::STORY_ADMISSION, a.encode('check', '1', 'open', [[93, 48, 2], true, [[0, 54321]]]))
     assert_empty @sent
   end
 

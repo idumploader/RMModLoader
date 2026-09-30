@@ -7,6 +7,11 @@ require_relative 'bsmp_story_choices'
 # Run actual event command lists with the extracted game's control/data methods.
 # Rendering and battle are observations; transfer completion is driven by tick.
 StoryCommand = Struct.new(:code, :indent, :parameters)
+module RPG
+  class EventCommand < StoryCommand
+    def initialize; super(0, 0, []); end
+  end
+end
 StoryPage = Struct.new(:trigger, :list)
 StoryEventData = Struct.new(:pages)
 StoryCommon = Struct.new(:list)
@@ -114,7 +119,7 @@ module BSMP
     def self.sender_owns_map?(*); true; end # Real route authority tested separately.
   end
 end
-%w[i18n config protocol session world_policy world_snapshot world_sync loot gate_profiles ready_gate story_interpreter story_votes story_sequence autorun_mirror gate_sessions spatial_gates story_gates].each do |name|
+%w[i18n config protocol session world_policy world_snapshot world_sync loot gate_profiles ready_gate story_interpreter story_votes story_sequence autorun_mirror gate_sessions spatial_gates story_gates event_access story_admission].each do |name|
   load File.expand_path("../../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 
@@ -150,6 +155,7 @@ class StoryWorldTest < Minitest::Test
       :message => Game_Message.new,
       :sequence_state => { :@states => {} },
       :spatial_state => {},
+      :admission_state => { :@checks => {} },
       :gate_state => { :@local => {}, :@host_requests => {}, :@rounds => {}, :@serial => 0 },
       :ready_state => { :@host_sets => {}, :@progress => {}, :@completed => {} },
       :votes_state => { :@ballots => {}, :@runs => {}, :@departed => [] } }
@@ -161,6 +167,7 @@ class StoryWorldTest < Minitest::Test
     Q.reset
     G.reset
     R.reset
+    BSMP::StoryAdmission.reset
     BSMP::WorldSync.apply_fact do
       {1 => 8, 2 => 9, 3 => 66, 4 => 3, 5 => 2, 15 => 4, 67 => 5}.each { |k,v| $game_variables[k] = v }
       $game_switches[1435] = true
@@ -170,7 +177,7 @@ class StoryWorldTest < Minitest::Test
   end
 
   def save(p)
-    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R], [:spatial_state, BSMP::SpatialGates]].each do |key, mod|
+    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R], [:spatial_state, BSMP::SpatialGates], [:admission_state, BSMP::StoryAdmission]].each do |key, mod|
       p[key] = Hash[mod.instance_variables.map { |name| [name, mod.instance_variable_get(name)] }]
     end
   end
@@ -190,7 +197,7 @@ class StoryWorldTest < Minitest::Test
     players = Hash[@peers.reject { |other| other == p }.map { |other|
       [other[:id], Struct.new(:map_id).new(other[:map].map_id)] }]
     BSMP::Runtime.players = Struct.new(:bsmp_players).new(players)
-    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R], [:spatial_state, BSMP::SpatialGates]].each do |key, mod|
+    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R], [:spatial_state, BSMP::SpatialGates], [:admission_state, BSMP::StoryAdmission]].each do |key, mod|
       mod.instance_variables.each { |name| mod.remove_instance_variable(name) }
       p[key].each { |name, value| mod.instance_variable_set(name, value) }
     end
@@ -217,6 +224,28 @@ class StoryWorldTest < Minitest::Test
       return unless p[:map].interpreter.running?
     end
     flunk "peer #{p[:id]} did not finish"
+  end
+
+  def flush
+    @offsets ||= Hash.new(0)
+    @peers.each do |from|
+      packets = from[:packets][@offsets[from[:id]]..-1]
+      @offsets[from[:id]] = from[:packets].size
+      packets.each do |packet|
+        @peers.each do |to|
+          next if to == from
+          recipient = packet.instance_variable_get(:@recipient)
+          next if recipient && recipient != to[:id]
+          next if packet.type == P::GATE_SESSION && !recipient && to[:id] != 1
+          select(to)
+          if packet.type == P::GATE_SESSION
+            recipient ? G.receive_reply(packet) : G.receive_request(packet)
+          else
+            BSMP::Events.on_packet(packet)
+          end
+        end
+      end
+    end
   end
 
   def deliver(from, to, packets = from[:packets])
