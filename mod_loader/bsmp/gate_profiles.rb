@@ -2,10 +2,10 @@
 # while matching a local touch tile or looking up an event-lock exclusion.
 module BSMP
   module GateProfiles
-    FIELDS = [:events, :page, :story, :predicate, :choice]
+    FIELDS = [:events, :region, :tiles, :page, :story, :predicate, :choice]
 
     def self.build_index(definitions = Config::READY_GATES)
-      by_id, by_event = {}, {}
+      by_id, by_event, by_region, by_tile = {}, {}, {}, {}
       definitions.each do |map, entries|
         raise ArgumentError, 'gate map must be a positive integer' unless map.is_a?(Integer) && map > 0
         entries.each do |name, options|
@@ -14,10 +14,24 @@ module BSMP
           unless name.to_s =~ /\A[a-zA-Z0-9_]+\z/ && options.is_a?(Hash) && (options.keys - FIELDS).empty?
             raise ArgumentError, "invalid gate profile #{id}"
           end
-          events = options[:events]
-          unless events.is_a?(Array) && !events.empty? && events.uniq == events &&
-              events.all? { |event| event.is_a?(Integer) && event > 0 }
+          addresses = [:events, :region, :tiles].select { |key| options.key?(key) }
+          raise ArgumentError, "gate #{id} requires one of :events, :region, :tiles" unless addresses.size == 1
+          kind = addresses.first
+          events = kind == :events ? options[:events] : []
+          if kind == :events && !(events.is_a?(Array) && !events.empty? && events.uniq == events &&
+              events.all? { |event| event.is_a?(Integer) && event > 0 })
             raise ArgumentError, "gate #{id} requires unique positive :events"
+          end
+          if kind == :region && !(options[:region].is_a?(Integer) && options[:region].between?(1, 63))
+            raise ArgumentError, "invalid gate region #{id}"
+          end
+          tiles = options[:tiles]
+          if kind == :tiles && !(tiles.is_a?(Array) && !tiles.empty? && tiles.uniq == tiles &&
+              tiles.all? { |xy| xy.is_a?(Array) && xy.size == 2 && xy.all? { |n| n.is_a?(Integer) && n >= 0 } })
+            raise ArgumentError, "invalid gate tiles #{id}"
+          end
+          if kind != :events && (options.keys & [:page, :story, :choice]).any?
+            raise ArgumentError, "gate #{id}: :page, :story and :choice require :events"
           end
           page, choice = options[:page], options[:choice]
           raise ArgumentError, "invalid gate page #{id}" unless page.nil? || (page.is_a?(Integer) && page >= 0)
@@ -25,12 +39,19 @@ module BSMP
               !choice.values.all? { |value| value.is_a?(Integer) && value >= 0 })
             raise ArgumentError, "invalid gate choice #{id}"
           end
-          story = options.fetch(:story, true)
+          story = options.fetch(:story, kind == :events)
           raise ArgumentError, "invalid gate story flag #{id}" unless story == true || story == false
           predicate = options[:predicate]
           raise ArgumentError, "invalid gate predicate #{id}" unless predicate.nil? || predicate.is_a?(Proc)
-          profile = options.merge(:id => id, :map => map, :story => story)
+          profile = options.merge(:id => id, :map => map, :story => story, :kind => kind)
           by_id[id] = profile
+          positions = kind == :tiles ? tiles : (kind == :region ? [options[:region]] : [])
+          index = kind == :tiles ? by_tile : by_region
+          positions.each do |position|
+            key = [map, position]
+            raise ArgumentError, "overlapping gate profiles at #{key.inspect}" if index.key?(key)
+            index[key] = profile
+          end
           events.each do |event|
             siblings = (by_event[[map, event]] ||= [])
             if siblings.any? { |other| other[:choice] == choice &&
@@ -41,7 +62,7 @@ module BSMP
           end
         end
       end
-      @by_id, @by_event = by_id, by_event
+      @by_id, @by_event, @by_region, @by_tile = by_id, by_event, by_region, by_tile
     end
 
     def self.find(id)
@@ -55,6 +76,18 @@ module BSMP
     def self.match(map, event, page, choice = nil)
       for_event(map, event).find do |profile|
         (profile[:page].nil? || profile[:page] == page) && profile[:choice] == choice
+      end
+    end
+
+    def self.at_position(map, x, y, region)
+      [@by_tile[[map, [x, y]]], @by_region[[map, region]]].compact
+    end
+
+    def self.includes_position?(profile, x, y, region)
+      case profile[:kind]
+      when :region then profile[:region] == region
+      when :tiles then profile[:tiles].include?([x, y])
+      else false
       end
     end
 

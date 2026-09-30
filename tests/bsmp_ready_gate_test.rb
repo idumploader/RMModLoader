@@ -141,6 +141,7 @@ class Game_Map
   def display_name; 'Test map'; end
   def setup(map_id); @map_id = map_id; end
   def events_xy(x, y); @events.values.select { |e| e.x == x && e.y == y }; end
+  def region_id(*); 0; end
   def round_x_with_direction(x, d); (x + {4 => -1, 6 => 1}.fetch(d, 0)) % 100; end
   def round_y_with_direction(y, d); (y + {8 => -1, 2 => 1}.fetch(d, 0)) % 100; end
 end
@@ -182,7 +183,7 @@ module DataManager
   def self.setup_new_game; end
 end
 load File.expand_path('../mod_loader/bsmp/players.rb', __dir__)
-%w[gate_profiles ready_gate world_snapshot story_interpreter gate_sessions story_gates].each do |name|
+%w[gate_profiles ready_gate world_snapshot story_interpreter gate_sessions spatial_gates story_gates].each do |name|
   load File.expand_path("../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 class MovementGateServer

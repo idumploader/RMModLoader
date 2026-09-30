@@ -99,6 +99,7 @@ class Game_Character
   def update_position; end
 end
 class Game_Player < Game_Character
+  def movable?; true; end
   def refresh; end
   def move_straight(*); end
   def move_diagonal(*); end
@@ -191,6 +192,7 @@ class Scene_Base
   def terminate; end
 end
 class Scene_Map < Scene_Base
+  def update_call_menu; end
   def post_transfer; end
 end
 class Scene_Battle < Scene_Base

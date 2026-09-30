@@ -31,6 +31,11 @@ class BSMPGateProfilesTest < Minitest::Test
      {:events => [1], :predicate => true}, {:events => [1], :choice => false},
      {:events => [1], :choice => {:branch => 0}},
      {:events => [1], :choice => {:menu => 0, :branch => -1}},
+     {:events => [1], :region => 1}, {:region => 0}, {:region => 64},
+     {:region => 1, :page => 0}, {:region => 1, :story => true},
+     {:region => 1, :choice => {:menu => 0, :branch => 0}},
+     {:tiles => []}, {:tiles => [[1, -1]]}, {:tiles => [[1, 2, 3]]},
+     {:tiles => [[1, 2], [1, 2]]}, {:tiles => [[1, 2]], :region => 1},
      {:events => [1], :typo => true}].each do |options|
       assert_raises(ArgumentError, options.inspect) { G.build_index(5 => {:bad => options}) }
     end
@@ -43,6 +48,17 @@ class BSMPGateProfilesTest < Minitest::Test
     # Entry and selected-branch profiles can coexist on the same page.
     G.build_index(5 => {:entry => {:events => [1]}, :choice => {:events => [1], :choice => {:menu => 0, :branch => 0}}})
     assert_equal 2, G.for_event(5, 1).size
+  end
+
+  def test_spatial_profiles_are_separate_from_event_pages
+    G.build_index(92 => {:region_gate => {:region => 1}, :tile_gate => {:tiles => [[76, 14], [76, 15]]}})
+    assert_empty G.for_event(92, 1)
+    assert_nil G.match(92, 1, 0)
+    assert_equal ['92:tile_gate', '92:region_gate'], G.at_position(92, 76, 14, 1).map { |p| p[:id] }
+    assert_equal false, G.find('92:region_gate')[:story]
+    assert_empty G.at_position(93, 76, 14, 1)
+    assert_raises(ArgumentError) { G.build_index(92 => {:a => {:region => 1}, :b => {:region => 1}}) }
+    assert_raises(ArgumentError) { G.build_index(92 => {:a => {:tiles => [[1, 2]]}, :b => {:tiles => [[1, 2]]}}) }
   end
 
   def test_original_menu_addresses_survive_nested_and_merged_choice_layout

@@ -48,6 +48,7 @@ unless $imported["IDL-BSMP"]
       story_vote_ui.rb
       autorun_mirror.rb
       gate_sessions.rb
+      spatial_gates.rb
       story_gates.rb
       event_access.rb
       event_locks.rb

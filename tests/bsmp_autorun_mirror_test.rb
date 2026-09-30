@@ -225,4 +225,17 @@ class AutorunMirrorTest < Minitest::Test
     $owner, $network = false, false
     refute $game_map.events[7].bsmp_suppress_world_event?
   end
+
+  def test_host_parallel_obeys_the_same_owner_rule_as_a_guest
+    event = $game_map.events[7]
+    event.instance_variable_set(:@trigger, 4)
+    [true, false].each do |host|
+      $host, $owner = host, false
+      assert event.bsmp_suppress_world_event?
+      $owner = true
+      refute event.bsmp_suppress_world_event?
+    end
+    $host, $owner, $network = true, false, false
+    refute event.bsmp_suppress_world_event?
+  end
 end

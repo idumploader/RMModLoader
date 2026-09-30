@@ -16,6 +16,9 @@ module BSMP
       return unless token =~ /\A\d+-\d+\z/ && token.size <= 64 && GateProfiles.find(key)
       return unless payload.is_a?(Array)
       valid = case operation
+      when 'walk'
+        payload.size == 3 && payload.all? { |v| v.is_a?(Integer) } &&
+          payload[0] >= 0 && payload[1] >= 0 && payload[2].between?(0, 63)
       when 'enter'
         payload.size == 4 && payload.all? { |v| v.is_a?(Integer) } &&
           payload[0] > 0 && payload[1] >= 0 &&
@@ -56,9 +59,13 @@ module BSMP
       request = { :token => token, :key => profile[:id], :generation => Session.generation,
         :status => :waiting, :count => 0, :need => 1 + Session.peer_count }
       @local[token] = request
-      choice = context[:choice]
-      send_request(request, 'enter', [context[:event], context[:page],
-        choice ? choice[:menu] : -1, choice ? choice[:branch] : -1])
+      if profile[:kind] == :events
+        choice = context[:choice]
+        send_request(request, 'enter', [context[:event], context[:page],
+          choice ? choice[:menu] : -1, choice ? choice[:branch] : -1])
+      else
+        send_request(request, 'walk', context.values_at(:x, :y, :region))
+      end
       request
     end
 
@@ -87,7 +94,7 @@ module BSMP
     def self.receive_request(packet)
       return unless BSMP.host? && Runtime.network_running? && members.include?(packet.from_id)
       message = decode(packet)
-      return unless message && ['enter', 'cancel', 'abandon'].include?(message[2])
+      return unless message && ['enter', 'walk', 'cancel', 'abandon'].include?(message[2])
       token, key, operation, payload = message
       previous = @host_requests[packet.from_id]
       if operation == 'cancel' || operation == 'abandon'
@@ -112,12 +119,19 @@ module BSMP
         return unless (token.split('-').map { |v| v.to_i } <=> previous[:token].split('-').map { |v| v.to_i }) == 1
       end
       profile = GateProfiles.find(key)
-      event, page, menu, branch = payload
-      choice = menu < 0 ? nil : { :menu => menu, :branch => branch }
-      return unless GateProfiles.match(profile[:map], event, page, choice) == profile
+      if operation == 'walk'
+        x, y, region = payload
+        return unless GateProfiles.includes_position?(profile, x, y, region)
+        context = { :map => profile[:map], :x => x, :y => y, :region => region }
+      else
+        event, page, menu, branch = payload
+        choice = menu < 0 ? nil : { :menu => menu, :branch => branch }
+        return unless GateProfiles.match(profile[:map], event, page, choice) == profile
+        context = { :map => profile[:map], :event => event, :page => page, :choice => choice }
+      end
       withdraw(previous) if previous && previous[:round]
       request = { :peer => packet.from_id, :token => token, :key => key,
-        :context => { :map => profile[:map], :event => event, :page => page, :choice => choice } }
+        :context => context }
       @host_requests[packet.from_id] = request
       round = @rounds[key]
       unless round
@@ -224,19 +238,23 @@ module BSMP
       window.dispose if window && !window.disposed?
     end
 
-    def self.await(request)
-      while [:waiting, :cancelling].include?(request[:status])
-        unless Runtime.network_running? && request[:generation] == Session.generation
-          request[:status] = :cancelled
-          break
-        end
-        window = request[:window] ||= Progress_Window.new
-        window.text = BSMP.t('bsmp.ready_gate_wait') % [request[:count], request[:need]]
-        window.progress = request[:count].to_f / request[:need]
-        window.update
-        cancel(request) if Input.trigger?(:B)
-        Fiber.yield if [:waiting, :cancelling].include?(request[:status])
+    # Both an event Fiber and a spatial gate's frame update use the same wait UI.
+    def self.update_wait(request)
+      return false unless [:waiting, :cancelling].include?(request[:status])
+      unless Runtime.network_running? && request[:generation] == Session.generation
+        request[:status] = :cancelled
+        return false
       end
+      window = request[:window] ||= Progress_Window.new
+      window.text = BSMP.t('bsmp.ready_gate_wait') % [request[:count], request[:need]]
+      window.progress = request[:count].to_f / request[:need]
+      window.update
+      cancel(request) if Input.trigger?(:B)
+      [:waiting, :cancelling].include?(request[:status])
+    end
+
+    def self.await(request)
+      Fiber.yield while update_wait(request)
       request
     ensure
       request[:status] == :start ? close_window(request) : discard_request(request)
@@ -271,11 +289,15 @@ module BSMP
     def self.abandon_local(include_playing = false)
       @local.values.each do |request|
         next if request[:playing] && !include_playing
-        send_request(request, 'abandon', []) if Runtime.network_running?
-        request[:status] = :cancelled
-        request[:run][:cancelled] = true if request[:run]
-        discard_request(request)
+        abandon(request)
       end
+    end
+
+    def self.abandon(request)
+      send_request(request, 'abandon', []) if Runtime.network_running?
+      request[:status] = :cancelled
+      request[:run][:cancelled] = true if request[:run]
+      discard_request(request)
     end
 
     def self.peer_left(peer)

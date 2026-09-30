@@ -59,7 +59,7 @@ class BSMPSessionTest < Minitest::Test
   def guest(accepted = true)
     BSMP::Runtime.client.join_lobby(77)
     BSMP::Runtime.client.send(:on_lobby_enter, 1, 77, false)
-    receive(P::HANDSHAKE_WELCOME, '20;3;2;7') if accepted
+    receive(P::HANDSHAKE_WELCOME, '20;4;2;7') if accepted
   end
 
   def host
@@ -82,7 +82,7 @@ class BSMPSessionTest < Minitest::Test
     assert_equal 0, $announcements
     30.times { S.update }
     assert_equal [P::HANDSHAKE_HELLO] * 2, sent_types
-    receive(P::HANDSHAKE_WELCOME, '20;3;2;7')
+    receive(P::HANDSHAKE_WELCOME, '20;4;2;7')
     assert_equal :synchronizing, S.state
     assert_equal 20, S.local_id
     assert_equal 1, $announcements
@@ -177,7 +177,7 @@ class BSMPSessionTest < Minitest::Test
       args = $sent.last
       assert_equal 20, args[0]
       assert_equal P::HANDSHAKE_REJECT, args[2].type
-      expected = format == 'reject_v1' ? 'reject_v1;major_mismatch;3;0;protocol major 1 != 3' : 'protocol major 1 != 3'
+      expected = format == 'reject_v1' ? 'reject_v1;major_mismatch;4;0;protocol major 1 != 4' : 'protocol major 1 != 4'
       assert_equal expected, BSMP::Wire.unpack(args[2].data)
       assert_empty BSMP::Runtime.server.clients
       assert_equal 0, S.peer_count
@@ -189,13 +189,13 @@ class BSMPSessionTest < Minitest::Test
   def test_host_rejects_other_protocols_before_welcome_or_world_transfer
     host
     BSMP::WorldSnapshot.stub(:ready?, true) do
-      ['4;2;7;Game;123', '99;2;7;Game;123'].each do |hello|
+      ['3;2;7;Game;123', '99;2;7;Game;123'].each do |hello|
         packet = BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 999, BSMP::Wire.pack(hello))
         BSMP::Runtime.server.send(:on_packet_read, 20, packet)
         reply = $sent.last[2]
         assert_equal P::HANDSHAKE_REJECT, reply.type
         protocol = hello.split(';')[0]
-        assert_equal "reject_v2;protocol_mismatch;3;2;7;protocol #{protocol} != 3",
+        assert_equal "reject_v2;protocol_mismatch;4;2;7;protocol #{protocol} != 4",
           BSMP::Wire.unpack(reply.data)
         assert_empty BSMP::Runtime.server.clients
       end
@@ -206,7 +206,7 @@ class BSMPSessionTest < Minitest::Test
 
   def test_malformed_hello_is_not_admitted_even_with_optional_checks_disabled
     host
-    ['3;2;7;Game', '3;bad;7;Game;123', '3;2;7;Game;bad'].each do |hello|
+    ['4;2;7;Game', '4;bad;7;Game;123', '4;2;7;Game;bad'].each do |hello|
       packet = BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 0, BSMP::Wire.pack(hello))
       BSMP::Runtime.server.send(:on_packet_read, 20, packet)
     end
@@ -216,11 +216,11 @@ class BSMPSessionTest < Minitest::Test
 
   def test_guest_rejects_mismatched_welcome_before_announcement_or_snapshot
     guest(false)
-    receive(P::HANDSHAKE_WELCOME, '20;4;2;7')
+    receive(P::HANDSHAKE_WELCOME, '20;3;2;7')
     assert_equal :disconnected, S.state
     assert_equal :rejected, S.reason
     assert_equal :protocol_mismatch, S.detail[:code]
-    assert_equal 4, S.detail[:host_protocol]
+    assert_equal 3, S.detail[:host_protocol]
     assert_equal [2, 7], S.detail.values_at(:host_mod_major, :host_mod_minor)
     assert_nil S.local_id
     assert_equal 0, $announcements
@@ -240,7 +240,7 @@ class BSMPSessionTest < Minitest::Test
   def test_different_release_is_accepted_once_on_guest_and_host
     [[1, 0], [2, 8], [9, 12]].each do |major, minor|
       guest(false)
-      2.times { receive(P::HANDSHAKE_WELCOME, "20;3;#{major};#{minor}") }
+      2.times { receive(P::HANDSHAKE_WELCOME, "20;4;#{major};#{minor}") }
       assert_equal :synchronizing, S.state
       assert_equal 20, S.local_id
       assert_equal 1, BSMP::Chat.history.size
@@ -251,7 +251,7 @@ class BSMPSessionTest < Minitest::Test
       host
       BSMP::WorldSnapshot.stub(:ready?, false) do
         2.times do
-          hello = "3;#{major};#{minor};Game;123"
+          hello = "4;#{major};#{minor};Game;123"
           packet = BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 0, BSMP::Wire.pack(hello))
           BSMP::Runtime.server.send(:on_packet_read, 20, packet)
         end
@@ -267,13 +267,13 @@ class BSMPSessionTest < Minitest::Test
   def test_banned_guest_receives_kicked_code_in_its_supported_format
     host
     BSMP::Runtime.server.kick_player(20)
-    ['2;6;6;6;Game;123;reject_v1', '2;6;6;6;Game;123', '3;2;7;Game;123'].each do |hello|
+    ['2;6;6;6;Game;123;reject_v1', '2;6;6;6;Game;123', '4;2;7;Game;123'].each do |hello|
       packet = BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 0, BSMP::Wire.pack(hello))
       BSMP::Runtime.server.send(:on_packet_read, 20, packet)
       reply = $sent.last[2]
       assert_equal P::HANDSHAKE_REJECT, reply.type
-      expected = hello.end_with?('reject_v1') ? 'reject_v1;kicked;3;0;kicked' : 'kicked'
-      expected = 'reject_v2;kicked;3;2;7;kicked' if hello.start_with?('3;')
+      expected = hello.end_with?('reject_v1') ? 'reject_v1;kicked;4;0;kicked' : 'kicked'
+      expected = 'reject_v2;kicked;4;2;7;kicked' if hello.start_with?('4;')
       assert_equal expected, BSMP::Wire.unpack(reply.data)
       assert_empty BSMP::Runtime.server.clients
     end
@@ -488,20 +488,20 @@ class BSMPSessionTest < Minitest::Test
     assert_equal 1, sent_types.count(P::WORLD_SNAPSHOT)
     assert_equal 2, sent_types.count(P::HANDSHAKE_WELCOME)
     welcomes = $sent.select { |args| args[2].type == P::HANDSHAKE_WELCOME }
-    assert_equal ['20;3;2;7', '20;3;2;7'], welcomes.map { |args| BSMP::Wire.unpack(args[2].data) }
+    assert_equal ['20;4;2;7', '20;4;2;7'], welcomes.map { |args| BSMP::Wire.unpack(args[2].data) }
     assert_empty BSMP::Chat.history
   end
 
   def test_local_identity_is_authenticated_by_welcome_and_cleared_on_exit
     guest(false)
-    ['', '20', '0;3;2;7', '-20;3;2;7', '20garbage;3;2;7', '20;3;2;bad'].each { |data| receive(P::HANDSHAKE_WELCOME, data) }
+    ['', '20', '0;4;2;7', '-20;4;2;7', '20garbage;4;2;7', '20;4;2;bad'].each { |data| receive(P::HANDSHAKE_WELCOME, data) }
     assert_nil S.local_id
     assert_equal :connecting, S.state
-    receive(P::HANDSHAKE_WELCOME, '20;3;2;7', 777) # A non-host cannot assign our ID.
+    receive(P::HANDSHAKE_WELCOME, '20;4;2;7', 777) # A non-host cannot assign our ID.
     assert_nil S.local_id
-    receive(P::HANDSHAKE_WELCOME, '20;3;2;7')
+    receive(P::HANDSHAKE_WELCOME, '20;4;2;7')
     assert_equal 20, S.local_id
-    receive(P::HANDSHAKE_WELCOME, '30;3;2;7') # Duplicate WELCOME cannot reassign it.
+    receive(P::HANDSHAKE_WELCOME, '30;4;2;7') # Duplicate WELCOME cannot reassign it.
     assert_equal 20, S.local_id
     S.disconnect
     assert_nil S.local_id

@@ -92,6 +92,7 @@ module BSMP
     # simply never fire, so listing the full roster is harmless and future-proof.
     SHARED_SWITCH_IDS      = [
       # --- World/story flags (non-kill) ---
+      37,             # Map092 Guardian encounter completed (win or defeat)
       20,             # "时间重叠开启" — Map358 time-overlap beacon ON/OFF (CE55).
                       # Gates the map's "special items" event pages, so the toggle
                       # state must agree for everyone. CE55's set_tone/fog/noise are
@@ -236,6 +237,7 @@ module BSMP
       # shape as var272). See docs/bsmp-coop-sync-scout-report.md §3. ===
       36,     # ☆主线流程 — main-story progress (central counter, gates NPC dialogue)
       59,     # ☆世界探索进度 — world-exploration progress
+      56,     # Map092 Guardian arrival stage; region gate / EV001 autorun
       78, 79, 80,       # 克莱因演出 2-4 — Klein scenes (pure abs sets). 77 REMOVED:
                         #  live cutscene step-sequencer (+= interleaved with animation) -> LOCAL
       82, 84, 85, 86,   # 南希演出 1 / 2 / 3 / 2.5 — Nancy scenes
@@ -360,7 +362,7 @@ module BSMP
     # These are independent entry points, not a list of every continuation.
     # Explicit common events and automatically selected autoruns inherit the run.
     # Keep the later intro pages as entry points for starts outside the full chain.
-    STORY_INTERPRETER_PAGES = [[93, 48, 1], [169, 5, 0], [108, 1, 0], [108, 1, 1], [108, 1, 2]]
+    STORY_INTERPRETER_PAGES = [[92, 1, 0], [92, 1, 1], [93, 48, 1], [169, 5, 0], [108, 1, 0], [108, 1, 1], [108, 1, 2]]
 
     # Automatic continuation: after a transfer, the first active map autorun in
     # engine event order; otherwise, the current autorun page of the same event.
@@ -423,15 +425,21 @@ module BSMP
     BATTLE_SCALE_HP_PER_PLAYER    = 0.25 # +25% enemy max HP per extra player
 
     # --- Named consensus gates: map => { stable_name => options } ---
-    # :events is required (one event or sibling entrances to the same scene).
+    # Exactly one address: :events (one event or sibling entrances), :region
+    # (1..63), or :tiles ([[x,y], ...]). Spatial gates only gather before a step;
+    # their autorun scene is a separate STORY_INTERPRETER_PAGES entry.
+    # :page, :story and :choice apply only to :events.
     # :page defaults to all action/touch pages; all indices start at zero.
     # :story defaults to true: run one shared scene after gathering the party.
     # :choice => {:menu => N, :branch => M} gates that original choice branch;
     # N counts every Show Choices command on the page, including hidden menus.
     # :predicate => proc { |context| ... } is evaluated once by the host for a
-    # pending gathering. context contains :map, :event, :page and :choice.
+    # pending gathering. context contains :map plus :event/:page/:choice for
+    # events, or destination :x/:y/:region for spatial gates.
     # False bypasses this profile. Predicates must be read-only and must not yield.
     READY_GATES = {
+      92 => { :origin_keeper => { :region => 1,
+        :predicate => proc { |context| $game_variables[56] == 0 && !$game_switches[37] } } },
       80 => {
         :klein_intro => { :events => [99, 100, 123, 124, 125, 126], :page => 0 }
       },

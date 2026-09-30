@@ -196,15 +196,27 @@ class Game_Player
   # approach side; accepting performs that step before the cutscene, preserving
   # the coordinates expected by its move routes. Solid events already stop entry.
   def bsmp_touch_gate_at(x, y)
-    return nil unless BSMP::Runtime.network_running?
-    return nil if @move_route_forcing || $disable_player_move
-    return nil if $game_map.interpreter.running?
+    return nil unless bsmp_gate_movement?
     $game_map.events_xy(x, y).find do |event|
       page = BSMP::GateProfiles.page_index(event)
       gid = BSMP.ready_gate_id($game_map.map_id, event.id, page) unless page.nil?
       gid && !BSMP::ReadyGate.completed?(gid) && !event.empty? &&
         event.trigger_in?([1, 2]) && !event.normal_priority?
     end
+  end
+
+  def bsmp_gate_movement?
+    BSMP::Runtime.network_running? && !@move_route_forcing && !$disable_player_move &&
+      !$game_map.interpreter.running?
+  end
+
+  # Shared interception point for touch events and spatial gates. Called only
+  # after normal passage checks; the original move still owns actual movement.
+  def bsmp_gate_before_step(x, y, method, args)
+    event = bsmp_touch_gate_at(x, y)
+    return false unless event
+    bsmp_stop_at_touch_gate(event, method, args)
+    true
   end
 
   def bsmp_stop_at_touch_gate(event, method, args)
@@ -231,10 +243,8 @@ class Game_Player
   def move_straight(d, turn_ok = true)
     x2 = $game_map.round_x_with_direction(@x, d)
     y2 = $game_map.round_y_with_direction(@y, d)
-    event = bsmp_touch_gate_at(x2, y2)
-    if event && passable?(@x, @y, d)
+    if passable?(@x, @y, d) && bsmp_gate_before_step(x2, y2, :move_straight, [d, turn_ok])
       set_direction(d) if turn_ok
-      bsmp_stop_at_touch_gate(event, :move_straight, [d, turn_ok])
       return
     end
     bsmp_gate_move_straight(d, turn_ok)
@@ -244,11 +254,9 @@ class Game_Player
   def move_diagonal(horz, vert)
     x2 = $game_map.round_x_with_direction(@x, horz)
     y2 = $game_map.round_y_with_direction(@y, vert)
-    event = bsmp_touch_gate_at(x2, y2)
-    if event && diagonal_passable?(@x, @y, horz, vert)
+    if diagonal_passable?(@x, @y, horz, vert) && bsmp_gate_before_step(x2, y2, :move_diagonal, [horz, vert])
       set_direction(horz) if @direction == reverse_dir(horz)
       set_direction(vert) if @direction == reverse_dir(vert)
-      bsmp_stop_at_touch_gate(event, :move_diagonal, [horz, vert])
       return
     end
     bsmp_gate_move_diagonal(horz, vert)

@@ -114,7 +114,7 @@ module BSMP
     def self.sender_owns_map?(*); true; end # Real route authority tested separately.
   end
 end
-%w[i18n config protocol session world_policy world_snapshot world_sync loot gate_profiles ready_gate story_interpreter story_votes story_sequence autorun_mirror gate_sessions story_gates].each do |name|
+%w[i18n config protocol session world_policy world_snapshot world_sync loot gate_profiles ready_gate story_interpreter story_votes story_sequence autorun_mirror gate_sessions spatial_gates story_gates].each do |name|
   load File.expand_path("../../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 
@@ -149,6 +149,7 @@ class StoryWorldTest < Minitest::Test
       :battles => 0, :fadeouts => 0, :story => {}, :autorun => {},
       :message => Game_Message.new,
       :sequence_state => { :@states => {} },
+      :spatial_state => {},
       :gate_state => { :@local => {}, :@host_requests => {}, :@rounds => {}, :@serial => 0 },
       :ready_state => { :@host_sets => {}, :@progress => {}, :@completed => {} },
       :votes_state => { :@ballots => {}, :@runs => {}, :@departed => [] } }
@@ -169,7 +170,7 @@ class StoryWorldTest < Minitest::Test
   end
 
   def save(p)
-    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R]].each do |key, mod|
+    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R], [:spatial_state, BSMP::SpatialGates]].each do |key, mod|
       p[key] = Hash[mod.instance_variables.map { |name| [name, mod.instance_variable_get(name)] }]
     end
   end
@@ -189,7 +190,7 @@ class StoryWorldTest < Minitest::Test
     players = Hash[@peers.reject { |other| other == p }.map { |other|
       [other[:id], Struct.new(:map_id).new(other[:map].map_id)] }]
     BSMP::Runtime.players = Struct.new(:bsmp_players).new(players)
-    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R]].each do |key, mod|
+    [[:story, S], [:autorun, A], [:votes_state, V], [:sequence_state, Q], [:gate_state, G], [:ready_state, R], [:spatial_state, BSMP::SpatialGates]].each do |key, mod|
       mod.instance_variables.each { |name| mod.remove_instance_variable(name) }
       p[key].each { |name, value| mod.instance_variable_set(name, value) }
     end

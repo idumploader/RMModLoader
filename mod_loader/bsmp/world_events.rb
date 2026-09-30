@@ -24,16 +24,13 @@ class Game_Event < Game_Character
     BSMP::Config::STORY_INTERPRETER_PAGES.any? { |row| row[0, 2] == [$game_map.map_id, @id] }
   end
 
-  # A non-owner guest skips running the map-owner's autorun/parallel pages. The map
+  # A non-owner skips running the map-owner's autorun/parallel pages. The map
   # owner (host or guest who was granted the map) keeps them running — that's how a
   # guest-owner's BS2 mob respawn page (parallel, gated on a synced self-switch)
   # ticks down its 600-frame timer and reapplies the world fact when it elapses,
   # instead of getting stuck "dead forever" until the host drops by.
   def bsmp_suppress_world_event?
     return false unless BSMP::Runtime.network_running?
-    # Autoruns now have a single source even when the lobby host is visiting a
-    # guest-owned map. Parallel ownership keeps its existing behaviour.
-    return false if not BSMP.guest? and @trigger != 3
     return false if BSMP::MapAuthority.map_owner_here?  # map owner runs its world events
     return false if @trigger != 3 and @trigger != 4 # != autorun && != parallel
     return false if bsmp_shared_cutscene_event?  # story scene every peer watches

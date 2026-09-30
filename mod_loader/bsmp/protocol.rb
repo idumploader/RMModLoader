@@ -6,7 +6,7 @@ module BSMP
     # Bump for incompatible payloads, semantics or required exchanges; optional
     # extensions may keep it only if older peers still work without them.
     # 3 separates this handshake from the old major/minor protocol (1.x/2.x).
-    PROTOCOL_VERSION = 3
+    PROTOCOL_VERSION = 4
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -288,7 +288,8 @@ module BSMP
     STORY_SEQUENCE = 67
 
     # Named gates, typed StoryInterpreter envelope [request/run token, profile ID,
-    # operation, payload]. Peer->host enter [event,page,menu,branch], cancel/abandon [].
+    # operation, payload]. Peer->host enter [event,page,menu,branch],
+    # walk [destination_x,destination_y,region_id], cancel/abandon [].
     # Host->requester waiting [count,need], bypass/pass/cancelled/aborted [], or
     # start [author,event,page,[[peer,request_token],...]]. Never peer-relayed.
     # A start grants the same author, pinned page and participant set to everyone.
