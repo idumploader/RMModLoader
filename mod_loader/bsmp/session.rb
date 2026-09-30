@@ -3,83 +3,6 @@ module BSMP
   def self.host?; Session.role == :host && Session.state != :connecting; end
   def self.guest?; Session.role == :guest && BSMP::Runtime.client.connected?; end
 
-  # Handshake payloads + validation. The HELLO is a small ';'-delimited string the
-  # guest sends right after entering the lobby; the host validates it (mutual
-  # version acceptance + game + content hash) and answers WELCOME (+ world snapshot)
-  # or REJECT. See spec section 4.
-  module Handshake
-
-    DELIM = ';'
-
-    # Our HELLO: own version, the peer-version range we accept, game title, and a
-    # local fingerprint of the gameplay database.
-    def self.hello
-      [
-        Protocol::MAJOR_VERSION,
-        Protocol::MINOR_VERSION,
-        Protocol::ACCEPTED_MINOR_MIN,
-        Protocol::ACCEPTED_MINOR_MAX,
-        game_title,
-        data_hash,
-      ].join(DELIM)
-    end
-
-    def self.parse(data)
-      a = data.dup.force_encoding("UTF-8").split(DELIM)
-      {
-        :major      => a[0].to_i,
-        :minor      => a[1].to_i,
-        :accept_min => a[2].to_i,
-        :accept_max => a[3].to_i,
-        :game_title => a[4].to_s,
-        :data_hash  => a[5].to_i,
-      }
-    end
-
-    # => [accepted(bool), reason(String)]
-    def self.validate(peer)
-      if peer[:major] != Protocol::MAJOR_VERSION
-        return [false, "protocol major #{peer[:major]} != #{Protocol::MAJOR_VERSION}"]
-      end
-      # Mutual MINOR acceptance: peer must accept our minor AND we must accept theirs.
-      peer_accepts_us = peer[:accept_min] <= Protocol::MINOR_VERSION && Protocol::MINOR_VERSION <= peer[:accept_max]
-      we_accept_peer  = Protocol::ACCEPTED_MINOR_MIN <= peer[:minor] && peer[:minor] <= Protocol::ACCEPTED_MINOR_MAX
-      if not (peer_accepts_us and we_accept_peer)
-        return [false, "minor #{peer[:minor]} not mutually accepted (ours #{Protocol::MINOR_VERSION})"]
-      end
-      if peer[:major] != Protocol::MAJOR_VERSION || peer[:minor] != Protocol::MINOR_VERSION
-        BSMP.debug_log { "BSMP handshake: minor differs (peer #{peer[:major]}.#{peer[:minor]}, us #{Protocol::MAJOR_VERSION}.#{Protocol::MINOR_VERSION}) but mutually accepted" }
-      end
-      if BSMP.settings.check_game and peer[:game_title] != game_title
-        return [false, "different game (peer '#{peer[:game_title]}' vs '#{game_title}')"]
-      end
-      if BSMP.settings.check_data_hash and peer[:data_hash] != data_hash
-        return [false, "content/mod mismatch (data hash)"]
-      end
-      [true, "ok"]
-    end
-
-    def self.game_title
-      $data_system ? $data_system.game_title.to_s : ""
-    end
-
-    # crc32 of a local Marshal.dump of the gameplay-relevant database. Marshal is
-    # used ONLY locally here (never load()ed from a peer); the wire carries just the
-    # resulting integer. Cached — the database is constant for the session.
-    def self.data_hash
-      # NOT cached: some games (incl. BS2) patch $data_* at runtime on save-load /
-      # new-game, so the fingerprint changes with game state. Caching it would make
-      # a stale (e.g. title-screen) hash sticky and wrongly reject a later in-game
-      # join.
-      Zlib.crc32(Marshal.dump([
-        $data_actors, $data_classes, $data_skills, $data_items,
-        $data_weapons, $data_armors, $data_enemies, $data_troops,
-        $data_states, $data_system, $data_common_events,
-      ]))
-    end
-
-  end
-
   module Session
     HELLO_RETRY_INTERVAL = 30
     HANDSHAKE_GIVEUP = 1800
@@ -118,7 +41,8 @@ module BSMP
       # skipped incompatible format, preserving the existing snapshot policy).
       #
       # Exit reasons: :left, :replaced, :rejected, :kicked, :host_left,
-      # :join_failed, :create_failed, :handshake_timeout. Rejection text is detail.
+      # :join_failed, :create_failed, :handshake_timeout. For :rejected, detail is
+      # a decoded Handshake result (code, host version, diagnostic message).
       #
       # Subscribe ONCE at module load, through Bootstrap. Do not subscribe
       # scenes or per-connection objects: subscriptions survive reconnects.
@@ -340,16 +264,16 @@ module BSMP
       # normal join) or reject it with a reason. Never relayed to other clients.
       def handle_hello(user_id, packet)
         server = BSMP::Runtime.server
-        if server.banned?(user_id)
-          BSMP.debug_log { "Rejecting kicked #{user_id}" }
-          server.send_control(user_id, Protocol::HANDSHAKE_REJECT, "kicked")
-          return
-        end
         peer = Handshake.parse(packet.data)
-        ok, reason = Handshake.validate(peer)
-        if not ok
-          BSMP.debug_log { "Rejecting #{user_id}: #{reason}" }
-          server.send_control(user_id, Protocol::HANDSHAKE_REJECT, reason)
+        if server.banned?(user_id)
+          result = Handshake.reject(:kicked, 'kicked')
+        else
+          result = Handshake.validate(peer)
+        end
+        unless result[:accepted]
+          BSMP.debug_log { "Rejecting #{user_id}: #{result[:code]} (#{result[:message]})" }
+          payload = Handshake::Rejection.encode(result, peer[:reject_format])
+          server.send_control(user_id, Protocol::HANDSHAKE_REJECT, payload)
           return
         end
         BSMP.debug_log { "Accepting #{user_id}" }
@@ -404,7 +328,9 @@ BSMP::Events.register(BSMP::Protocol::HANDSHAKE_HELLO,
 BSMP::Events.register(BSMP::Protocol::HANDSHAKE_WELCOME,
   :client => proc { |packet| BSMP::Session.accepted(packet.data) })
 BSMP::Events.register(BSMP::Protocol::HANDSHAKE_REJECT,
-  :client => proc { |packet| BSMP::Session.disconnect(:rejected, packet.data) })
+  :client => proc { |packet|
+    BSMP::Session.disconnect(:rejected, BSMP::Handshake::Rejection.decode(packet.data))
+  })
 BSMP::Events.register(BSMP::Protocol::WORLD_SNAPSHOT,
   :client => proc { |packet| BSMP::Session.receive_world(packet.data) })
 BSMP::Events.register(BSMP::Protocol::WORLD_REQUEST,

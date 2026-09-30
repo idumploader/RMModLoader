@@ -66,8 +66,16 @@ module BSMP
     # Handshake / world-transfer control messages. Point-to-point host<->guest,
     # registered as explicit Session routes, never relayed. WELCOME carries the
     # recipient's authenticated Steam ID as decimal text (protocol 2.4+).
+    # HELLO guest -> host: major;minor;accept_min;accept_max;game_title;data_hash
+    # followed by optional ;reject_v1. Old hosts ignore the trailing capability.
     HANDSHAKE_HELLO   = 11
     HANDSHAKE_WELCOME = 12
+    # REJECT host -> guest: plain diagnostic text for legacy HELLO; with reject_v1:
+    # reject_v1;code;host_major;host_minor;message (split at the first 4 semicolons).
+    # Codes: major_mismatch, minor_mismatch, game_mismatch, content_mismatch, kicked.
+    # message is a diagnostic/legacy fallback, never a selector for translated UI.
+    # Both formats are handled by Handshake::Rejection. Negotiation preserves the
+    # existing compatibility range and packet ID, including across major mismatch.
     HANDSHAKE_REJECT  = 13
     WORLD_SNAPSHOT    = 14
     # Guest -> host: "I'm in-game now, send me the current world." Lets a guest that

@@ -107,17 +107,19 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
     peer = {:major => 2, :minor => 6, :accept_min => 6, :accept_max => 6}
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
-    assert BSMP::Handshake.validate(peer)[0]
+    assert_equal({:accepted => true, :code => :ok}, BSMP::Handshake.validate(peer))
     assert_equal ['2', '6', '6', '6'], BSMP::Handshake.hello.split(';')[0, 4]
-    refute BSMP::Handshake.validate(peer.merge(:minor => 5, :accept_min => 5, :accept_max => 5))[0]
-    refute BSMP::Handshake.validate(peer.merge(:minor => 4, :accept_min => 4, :accept_max => 4))[0]
-    refute BSMP::Handshake.validate(peer.merge(:minor => 3, :accept_min => 3, :accept_max => 3))[0]
-    refute BSMP::Handshake.validate(peer.merge(:minor => 2, :accept_min => 2, :accept_max => 2))[0]
-    refute BSMP::Handshake.validate(peer.merge(:minor => 1, :accept_min => 1, :accept_max => 1))[0]
-    assert_equal [false, 'protocol major 1 != 2'], BSMP::Handshake.validate(peer.merge(:major => 1))
-    refute BSMP::Handshake.validate(peer.merge(:major => 3))[0]
-    refute BSMP::Handshake.validate(peer.merge(:minor => 0))[0]
-    refute BSMP::Handshake.validate(peer.merge(:accept_min => 0, :accept_max => 0))[0]
+    (0..5).each do |minor|
+      result = BSMP::Handshake.validate(peer.merge(:minor => minor, :accept_min => minor, :accept_max => minor))
+      refute result[:accepted]
+      assert_equal :minor_mismatch, result[:code]
+    end
+    [1, 3].each do |major|
+      result = BSMP::Handshake.validate(peer.merge(:major => major))
+      refute result[:accepted]
+      assert_equal :major_mismatch, result[:code]
+    end
+    refute BSMP::Handshake.validate(peer.merge(:accept_min => 0, :accept_max => 0))[:accepted]
   end
 
   def test_world_facts_and_guard_cleanup_on_exception

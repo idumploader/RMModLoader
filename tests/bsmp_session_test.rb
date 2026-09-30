@@ -154,6 +154,52 @@ class BSMPSessionTest < Minitest::Test
     end
   end
 
+  def test_reject_route_decodes_structured_and_legacy_results_from_the_host_only
+    ['reject_v1;minor_mismatch;2;5;diagnostic', 'minor 6 not mutually accepted (ours 5)'].each do |payload|
+      guest(false)
+      receive(P::HANDSHAKE_REJECT, payload, 777)
+      assert_equal :connecting, S.state
+      receive(P::HANDSHAKE_REJECT, payload)
+      assert_equal :disconnected, S.state
+      assert_equal :rejected, S.reason
+      assert_equal :minor_mismatch, S.detail[:code]
+      assert_equal [2, 5], S.detail.values_at(:host_major, :host_minor)
+      S.flush_deferred
+    end
+  end
+
+  def test_host_negotiates_rejection_format_without_admitting_the_guest
+    host
+    ['reject_v1', nil, 'reject_v99'].each do |format|
+      hello = ['1', '0', '0', '0', 'Game', '123', format].compact.join(';')
+      packet = BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 999, BSMP::Wire.pack(hello))
+      BSMP::Runtime.server.send(:on_packet_read, 20, packet)
+      args = $sent.last
+      assert_equal 20, args[0]
+      assert_equal P::HANDSHAKE_REJECT, args[2].type
+      expected = format == 'reject_v1' ? 'reject_v1;major_mismatch;2;6;protocol major 1 != 2' : 'protocol major 1 != 2'
+      assert_equal expected, BSMP::Wire.unpack(args[2].data)
+      assert_empty BSMP::Runtime.server.clients
+      assert_equal 0, S.peer_count
+    end
+    refute_includes sent_types, P::HANDSHAKE_WELCOME
+    refute_includes sent_types, P::WORLD_SNAPSHOT
+  end
+
+  def test_banned_guest_receives_kicked_code_in_its_supported_format
+    host
+    BSMP::Runtime.server.kick_player(20)
+    ['2;6;6;6;Game;123;reject_v1', '2;6;6;6;Game;123'].each do |hello|
+      packet = BasicNetworkPacket.new(P::HANDSHAKE_HELLO, 0, BSMP::Wire.pack(hello))
+      BSMP::Runtime.server.send(:on_packet_read, 20, packet)
+      reply = $sent.last[2]
+      assert_equal P::HANDSHAKE_REJECT, reply.type
+      expected = hello.end_with?('reject_v1') ? 'reject_v1;kicked;2;6;kicked' : 'kicked'
+      assert_equal expected, BSMP::Wire.unpack(reply.data)
+      assert_empty BSMP::Runtime.server.clients
+    end
+  end
+
   def test_callbacks_for_cancelled_lobbies_cannot_revive_session
     BSMP::Runtime.client.join_lobby(77)
     S.disconnect

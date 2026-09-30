@@ -100,8 +100,8 @@ module BSMPTests
     with_data_hash_check(false) { expect("hash mismatch passes (gate off)", accepts?(bad_hash)) }
   end
 
-  def self.accepts?(peer); H.validate(peer)[0] == true;  end
-  def self.rejects?(peer); H.validate(peer)[0] == false; end
+  def self.accepts?(peer); H.validate(peer)[:accepted] == true;  end
+  def self.rejects?(peer); H.validate(peer)[:accepted] == false; end
 
   def self.pick_in_range_minor(base)
     (BSMP::Protocol::ACCEPTED_MINOR_MIN..BSMP::Protocol::ACCEPTED_MINOR_MAX).find { |m| m != base[:minor] }

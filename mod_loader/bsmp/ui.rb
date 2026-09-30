@@ -442,34 +442,39 @@ module BSMP
       @connection_window.visible = (Heartbeat.now * 2).to_i.even?
     end
 
-    # Translate the known handshake verdicts without changing their wire format.
-    # Unknown host messages remain readable as plain text in the native dialog.
+    SESSION_NOTICE_KEYS = {
+      :kicked => 'bsmp.notice_kicked', :host_left => 'bsmp.notice_host_left',
+      :join_failed => 'bsmp.notice_join_failed', :create_failed => 'bsmp.notice_create_failed',
+      :handshake_timeout => 'bsmp.notice_timeout'
+    }
+    REJECTION_NOTICE_KEYS = {
+      :major_mismatch => 'bsmp.notice_version', :minor_mismatch => 'bsmp.notice_version',
+      :game_mismatch => 'bsmp.notice_game', :content_mismatch => 'bsmp.notice_content',
+      :kicked => 'bsmp.notice_kicked'
+    }
+
+    # Session supplies decoded results; only the receiving client's language
+    # determines the display text. Diagnostic wording never selects a translation.
     def self.session_notice_text(reason, detail)
-      keys = {
-        :kicked => 'kicked', :host_left => 'host_left',
-        :join_failed => 'join_failed', :create_failed => 'create_failed',
-        :handshake_timeout => 'timeout'
-      }
-      return BSMP.t("bsmp.notice_#{keys[reason]}") if keys[reason]
+      key = SESSION_NOTICE_KEYS[reason]
+      return BSMP.t(key) if key
       return nil unless reason == :rejected
-      detail = detail.to_s
-      return BSMP.t('bsmp.notice_kicked') if detail == 'kicked'
-      if detail =~ /\Aprotocol major (\d+) != (\d+)\z/
-        host_major = $2
+      rejection_notice_text(detail || {})
+    end
+
+    def self.rejection_notice_text(result)
+      key = REJECTION_NOTICE_KEYS[result[:code]]
+      text = BSMP.t(key || 'bsmp.notice_rejected')
+      case result[:code]
+      when :major_mismatch, :minor_mismatch
         version = "#{Protocol::MAJOR_VERSION}.#{Protocol::MINOR_VERSION}"
-        return BSMP.t('bsmp.notice_version') + "\n\n" +
-          (BSMP.t('bsmp.notice_major') % [version, host_major])
+        host_version = "#{result[:host_major]}.#{result[:host_minor] || 'x'}"
+        text += "\n\n" + (BSMP.t('bsmp.notice_versions') % [version, host_version])
       end
-      if detail.start_with?('minor ')
-        version = "#{Protocol::MAJOR_VERSION}.#{Protocol::MINOR_VERSION}"
-        return BSMP.t('bsmp.notice_version') + "\n\n" +
-          (BSMP.t('bsmp.notice_minor') % version)
+      unless key
+        message = result[:message].to_s.gsub(/[[:cntrl:]]/, ' ')[0, 240].strip
+        text += "\n\n" + (BSMP.t('bsmp.notice_reason') % message) unless message.empty?
       end
-      return BSMP.t('bsmp.notice_game') if detail.start_with?('different game ')
-      return BSMP.t('bsmp.notice_content') if detail.start_with?('content/mod mismatch')
-      text = BSMP.t('bsmp.notice_rejected')
-      detail = detail.gsub(/[[:cntrl:]]/, ' ')[0, 240].strip
-      text += "\n\n" + (BSMP.t('bsmp.notice_reason') % detail) unless detail.empty?
       text
     end
 

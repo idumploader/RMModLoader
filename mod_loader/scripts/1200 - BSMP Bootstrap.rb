@@ -17,6 +17,7 @@ unless $imported["IDL-BSMP"]
       settings.rb
       logging.rb
       wire.rb
+      handshake.rb
       session.rb
       heartbeat.rb
       world_policy.rb
