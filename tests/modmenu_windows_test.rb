@@ -6,6 +6,7 @@ class ModMenuWindowsTest < Minitest::Test
   def setup
     ModLoader.held = ModLoader.triggered = []
     M.on_close
+    M.section.delete(:navigation)
     M.instance_variable_set(:@release_guard, false)
     M.instance_variable_set(:@items, {})
     M.instance_variable_set(:@categories, [])
@@ -193,6 +194,122 @@ class ModMenuWindowsTest < Minitest::Test
     M.category('Shared', :id => :first) { |m| m.submenu('New') { |child| child.header('Inner') } }
     assert_equal ['B', 'Legacy', 'New'], M.items_for('Shared').map(&:label)
     assert_equal 1, M.categories.count('Shared')
+  end
+
+  def backdrop_parts(window)
+    backdrop = window.instance_variable_get(:@backdrop)
+    [:panel, :shade, :pixel].map { |name| backdrop.instance_variable_get("@#{name}") }
+  end
+
+  def test_nested_backdrops_cover_parents_and_are_released_with_their_owners
+    menu = open_root
+    child = menu.open_child(TestChildWindow.new)
+    grandchild = child.open_child(TestChildWindow.new)
+    child_parts = backdrop_parts(child)
+    grandchild_parts = backdrop_parts(grandchild)
+    [[menu, child, child_parts], [child, grandchild, grandchild_parts]].each do |parent, window, parts|
+      panel, shade, pixel = parts
+      assert_operator shade.z, :>, parent.z
+      assert_operator panel.z, :>, shade.z
+      assert_operator window.z, :>, panel.z
+      assert_same pixel, panel.bitmap
+      assert_same pixel, shade.bitmap
+    end
+    grandchild.x += 20
+    grandchild.width += 30
+    tick
+    panel = grandchild_parts.first
+    assert_operator panel.x, :>, grandchild.x
+    assert_operator panel.x + panel.zoom_x, :<=, grandchild.x + grandchild.width
+    child.close_child
+    assert grandchild_parts.all?(&:disposed?)
+    refute child_parts.any?(&:disposed?)
+    assert child.active
+    resources = [menu, child, menu.instance_variable_get(:@header),
+                 menu.instance_variable_get(:@description_window)].flat_map { |w| backdrop_parts(w).compact }
+    @scene.terminate
+    assert resources.all?(&:disposed?)
+  end
+
+  def test_description_follows_focused_window_and_live_text_without_repainting_every_frame
+    text = 'Before'
+    item = M.submenu('Settings', :description => 'Open settings') do |m|
+      m.action('Live', :description => proc { text }) {}
+      m.action('No description') {}
+    end
+    sub = open_definition(item)
+    description = root.instance_variable_get(:@description_window)
+    assert_equal 'Before', description.instance_variable_get(:@text)
+    clears = description.contents.clears
+    3.times { tick }
+    assert_equal clears, description.contents.clears
+    text = 'После изменения'
+    tick
+    assert_equal text, description.instance_variable_get(:@text)
+    select_item(sub, 'No description')
+    tick
+    assert_equal '', description.instance_variable_get(:@text)
+    sub.open_child(TestChildWindow.new)
+    tick
+    assert_equal '', description.instance_variable_get(:@text)
+    assert_operator description.z, :>, sub.child_window.z
+    sub.close_child
+    root.close_child
+    tick
+    assert_equal root.description_text, description.instance_variable_get(:@text)
+  end
+
+  def test_description_translates_independently_of_player_name
+    item = M::Item.new('Player', :translate => false, :description => 'help.player')
+    M.stub(:tr, proc { |key| key == 'help.player' ? 'Действия игрока' : 'wrong' }) do
+      assert_equal 'Player', item.label_text
+      assert_equal 'Действия игрока', item.description_text
+    end
+  end
+
+  def test_description_wraps_words_newlines_and_long_unicode_tokens
+    description = ModMenu_DescriptionWindow.new(0, 0, 144)
+    description.set('') # apply the description font size
+    assert_equal ['Первое слово', 'Вторая', 'строка'], description.wrap("Первое слово\nВторая строка")
+    token = '界' * 30
+    lines = description.wrap(token)
+    assert_equal token, lines.join
+    assert lines.all? { |line| description.text_size(line).width <= description.contents.width }
+  ensure
+    description.dispose if description
+  end
+
+  def test_description_and_long_submenus_fit_a_small_screen
+    Graphics.stub(:height, 416) do
+      item = M.submenu('Long list') { |m| 50.times { |i| m.action(i.to_s) {} } }
+      sub = open_definition(item)
+      description = root.instance_variable_get(:@description_window)
+      assert_operator root.instance_variable_get(:@header).y, :>=, 0
+      assert_operator description.y + description.height, :<=, Graphics.height
+      assert_operator sub.y, :>=, 0
+      assert_operator sub.y + sub.height, :<, description.y
+      assert_operator sub.visible_line_number, :<, sub.item_max
+    end
+  end
+
+  def test_adjusting_a_slider_redraws_its_siblings_without_resetting_scroll
+    M.header('First section', :category => 'Co-op')
+    first = M.slider('First', :category => 'Co-op', :default => 0, :max => 10)
+    M.slider('Second', :category => 'Co-op', :default => 0, :max => 10)
+    M.header('Other section', :category => 'Co-op')
+    M.slider('Unrelated', :category => 'Co-op', :default => 0, :max => 10)
+    menu = open_root
+    menu.select(2)
+    menu.top_row = 1
+    redrawn = []
+    menu.define_singleton_method(:redraw_item) { |index| redrawn << index }
+
+    tick(K::RIGHT)
+
+    assert_equal 1, first.value
+    assert_equal [2, 3], redrawn
+    assert_equal 2, menu.index
+    assert_equal 1, menu.top_row
   end
 
 end

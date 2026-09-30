@@ -20,6 +20,7 @@ module ModMenu
   if langs.size > 1
     header("Language", :category => DEFAULT_CATEGORY)
     choice("Language", :category => DEFAULT_CATEGORY,
+           :description => "Language for ModLoader menus and mods that support translations. Applies immediately.",
            :values => langs,
            :labels => langs.map { |l| l.to_s.upcase },
            :get => proc { I18n.language },

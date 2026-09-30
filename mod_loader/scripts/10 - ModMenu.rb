@@ -45,6 +45,8 @@
 #   # Their builder runs on open and when the key/language changes. Use :id for
 #   # stable selection and :get/:set or :key for values across rebuilds.
 #   # :enabled accepts a Boolean or proc. :translate => false is for user names.
+#   # :description is an optional I18n key/literal (or proc returning one), shown
+#   # below the menu for the focused item. Keep it to three short lines.
 #   # Actions: :close_after => true closes this window; :all closes the menu.
 #   # Returning false from an action signals failure and keeps the window open.
 #   # M.window remains available for custom ModMenu_CommandWindow subclasses.
@@ -56,6 +58,8 @@
 # tab, Enter activates, Esc closes. Game input is blocked while open;
 # the scene and network keep updating.
 # Child windows share that input capture and return to their parent on Escape.
+# The root remembers its last category and each category's selection/scroll.
+# Navigation is persisted with settings on close; item :id survives renaming.
 #
 # Dependencies: ModLoader::Keyboard (7), ModLoaderNVRAM (9), ModLoader input API
 #               (input_trigger?/input_repeat?). Loads after them (index 10), so
@@ -84,6 +88,8 @@ module ModMenu
       @label = label.to_s
       @opts  = opts
       ModMenu.register_text(@label) unless @opts[:translate] == false
+      description = @opts[:description]
+      ModMenu.register_text(description) if description.is_a?(String)
     end
 
     def selectable?
@@ -95,6 +101,13 @@ module ModMenu
     # The label resolved through I18n (the literal doubles as the key; an
     # untranslated label comes back unchanged).
     def label_text; @opts[:translate] == false ? @label : ModMenu.tr(@label); end
+
+    # Descriptions remain translatable even when the label is a player's name.
+    def description_text
+      text = @opts[:description]
+      text = text.call if text.respond_to?(:call)
+      text ? ModMenu.tr(text.to_s) : ''
+    end
 
     # Draw one row. +window+ is the ModMenu_ListWindow, +rect+ its text rect.
     def draw(window, rect)
@@ -180,10 +193,22 @@ module ModMenu
 
     def draw(window, rect)
       window.reset_font_settings
-      window.draw_text(rect, label_text, 0)
+      label = label_text
+      # Measure the translated title in the active font. Keep a gap and reserve
+      # space for the value even when a translation is longer than the row.
+      title_width = [label_width(window), (rect.width * 0.6).to_i].min
+      value_offset = title_width + 12
+      lrect = rect.clone
+      lrect.width = value_offset - 12
+      window.draw_text(lrect, label, 0)
       vrect = rect.clone
-      vrect.width -= 4
+      vrect.x += value_offset
+      vrect.width = [rect.width - value_offset - 4, 1].max
       draw_value(window, vrect)
+    end
+
+    def label_width(window)
+      window.text_size(label_text).width
     end
 
     # Override per kind. Default: plain right-aligned string.
@@ -233,8 +258,19 @@ module ModMenu
     def on_left(window);  step(-1); end
     def on_right(window); step(+1); end
 
+    def label_width(window)
+      window.slider_group(self).map { |item| window.text_size(item.label_text).width }.max
+    end
+
     def draw_value(window, rect)
-      window.draw_slider(rect, rate, gauge_colors(window), formatted)
+      width = window.slider_group(self).map { |item| item.value_width(window) }.max
+      window.draw_slider(rect, rate, gauge_colors(window), formatted, width)
+    end
+
+    # Reserve endpoints too, so ordinary digit changes and an "off" label do
+    # not move the gauge. The current value covers custom intermediate formats.
+    def value_width(window)
+      [min, max, value].map { |number| window.text_size(formatted(number)).width }.max
     end
 
     private
@@ -263,8 +299,8 @@ module ModMenu
       end
     end
 
-    def formatted
-      @opts[:format] ? @opts[:format].call(value) : value.to_s
+    def formatted(number = value)
+      @opts[:format] ? @opts[:format].call(number) : number.to_s
     end
   end
 
@@ -369,6 +405,16 @@ module ModMenu
       @section ||= ModLoader.nvram.section(:modmenu, {})
     end
 
+    def navigation; section[:navigation] || {}; end
+
+    def remember_position(category, item_id, top_row)
+      positions = (navigation[:positions] || {}).merge(
+        category => { :item => item_id, :top_row => top_row })
+      # Section tracks changes against a shallow snapshot. Replace the nested
+      # hashes instead of mutating the stored object, so commit sees navigation.
+      section[:navigation] = { :category => category, :positions => positions }
+    end
+
     # Read a persisted entry value by its :key (nil if never set).
     def [](key); section[key]; end
 
@@ -459,6 +505,7 @@ module ModMenu
 
     def on_close
       return unless @active
+      @root_window.remember_position if @root_window && !@root_window.disposed?
       @active = false
       @root_window = nil
       ModLoader::InputCapture.release(:menu)
@@ -468,11 +515,125 @@ module ModMenu
 end # module ModMenu
 end # module ModLoader
 
+# A solid backing prevents transparent pixels in the game's skin from revealing
+# other menu text. A child's shade sits between parent and child, including at
+# deeper nesting levels. Each owner releases its sprites and the shared pixel.
+class ModMenu_Backdrop
+  def initialize(window)
+    @window = window
+    @pixel = Bitmap.new(1, 1)
+    @pixel.fill_rect(0, 0, 1, 1, Color.new(0, 0, 0, 255))
+    @panel = Sprite.new
+    @panel.bitmap = @pixel
+    update
+  end
+
+  def dim_parent
+    @shade = Sprite.new
+    @shade.bitmap = @pixel
+    @shade.opacity = 144
+    update
+  end
+
+  def update
+    visible = @window.visible && @window.openness > 0
+    inset = 4
+    @panel.x = @window.x + inset
+    panel_height = [@window.height - inset * 2, 1].max * @window.openness / 255
+    @panel.y = @window.y + (@window.height - panel_height) / 2
+    @panel.zoom_x = [@window.width - inset * 2, 1].max
+    @panel.zoom_y = panel_height
+    @panel.z = @window.z - 1
+    @panel.opacity = @window.opacity
+    @panel.visible = visible
+    if @shade
+      @shade.zoom_x, @shade.zoom_y = Graphics.width, Graphics.height
+      @shade.z = @window.z - 2
+      @shade.visible = visible
+    end
+  end
+
+  def dispose
+    @shade.dispose if @shade
+    @panel.dispose
+    @pixel.dispose
+  end
+end
+
+# Passive menu panels keep their backing with them; the root owns their lifetime.
+class ModMenu_PanelWindow < Window_Base
+  def initialize(*args)
+    super
+    self.back_opacity = 255
+    @backdrop = ModMenu_Backdrop.new(self)
+  end
+
+  def update
+    super
+    @backdrop.update
+  end
+
+  def dispose
+    return if disposed?
+    @backdrop.dispose
+    super
+  end
+end
+
+class ModMenu_DescriptionWindow < ModMenu_PanelWindow
+  LINES = 3
+
+  def initialize(x, y, width)
+    super(x, y, width, fitting_height(LINES))
+  end
+
+  def set(text)
+    return if @text == text
+    @text = text
+    contents.clear
+    reset_font_settings
+    contents.font.size = [contents.font.size, 20].min
+    lines = wrap(text)
+    if lines.size > LINES
+      last = lines[LINES - 1]
+      last = last[0...-1] while !last.empty? && text_size(last + '...').width > contents.width
+      lines[LINES - 1] = last.rstrip + '...'
+    end
+    lines.first(LINES).each_with_index do |line, index|
+      draw_text(0, index * line_height, contents.width, line_height, line)
+    end
+  end
+
+  def wrap(text)
+    lines = []
+    text.split("\n", -1).each do |paragraph|
+      line = ''
+      paragraph.split.each do |word|
+        candidate = line.empty? ? word : line + ' ' + word
+        if !line.empty? && text_size(candidate).width > contents.width
+          lines << line
+          line = ''
+        end
+        line += ' ' unless line.empty?
+        word.each_char do |char|
+          if !line.empty? && text_size(line + char).width > contents.width
+            lines << line
+            line = ''
+          end
+          line += char
+        end
+      end
+      lines << line
+    end
+    lines
+  end
+end
+
 #==============================================================================
 # Header window - the category tab line plus a one-line key hint. Passive: it
 # never reads input, the list window just calls #set on it.
 #==============================================================================
-class ModMenu_HeaderWindow < Window_Base
+class ModMenu_HeaderWindow < ModMenu_PanelWindow
   def initialize(x, y, width)
     super(x, y, width, fitting_height(2))
   end
@@ -512,6 +673,8 @@ class ModMenu_CommandWindow < Window_Command
     @closing = false
     @input_armed = false
     super(x, y)
+    self.back_opacity = 255
+    @backdrop = ModMenu_Backdrop.new(self)
   end
 
   def input_ready?
@@ -538,6 +701,7 @@ class ModMenu_CommandWindow < Window_Command
       child.update unless child.disposed? || child.closing
       close_child if child.disposed? || child.closing
     end
+    @backdrop.update unless disposed?
   end
 
   def open_child(window)
@@ -560,8 +724,20 @@ class ModMenu_CommandWindow < Window_Command
   def attach_to(parent)
     @parent_window = parent
     self.z = parent.z + 100
+    @backdrop.dim_parent
     arm_input
   end
+
+  def menu_bottom
+    @parent_window ? @parent_window.menu_bottom : Graphics.height - 12
+  end
+
+  def focused_window
+    @child_window ? @child_window.focused_window : self
+  end
+
+  # Custom command windows can override this without using ModMenu::Item.
+  def description_text; ''; end
 
   def close_child
     child, @child_window = @child_window, nil
@@ -586,6 +762,7 @@ class ModMenu_CommandWindow < Window_Command
     return if disposed?
     @closing = true
     close_child
+    @backdrop.dispose
     super
   end
 
@@ -626,10 +803,35 @@ class ModMenu_CommandWindow < Window_Command
 end
 
 module ModMenu_ItemDrawing
+  def description_text
+    current_ext ? current_ext.description_text : ''
+  end
+
   # Delegate row drawing to the entry (handles its own label + value + colour).
   def draw_item(index)
     item = @list[index][:ext]
     item.draw(self, item_rect_for_text(index)) if item
+  end
+
+  # Headers bound a section even when some of its rows are scrolled offscreen.
+  # Other entry types do not split the shared slider columns.
+  def slider_group(item)
+    items = @list.map { |command| command[:ext] }
+    first = items.index(item)
+    last = first + 1
+    first -= 1 while first > 0 && !items[first - 1].is_a?(ModLoader::ModMenu::HeaderItem)
+    last += 1 while last < items.size && !items[last].is_a?(ModLoader::ModMenu::HeaderItem)
+    items[first...last].select { |entry| entry.is_a?(ModLoader::ModMenu::SliderItem) }
+  end
+
+  def redraw_current_item
+    return super unless current_ext.is_a?(ModLoader::ModMenu::SliderItem)
+    # A custom formatter can change the shared value width. Repaint the whole
+    # section's sliders together so their old gauge edges cannot remain behind.
+    group = slider_group(current_ext)
+    @list.each_with_index do |command, index|
+      redraw_item(index) if group.include?(command[:ext])
+    end
   end
 
   #--------------------------------------------------------------------------
@@ -643,18 +845,18 @@ module ModMenu_ItemDrawing
     c.is_a?(Integer) ? text_color(c) : c
   end
 
-  # A gradient gauge filling the right portion of +rect+, with +text+ at the far
-  # right. +rate+ is 0.0..1.0. Drawn manually (not via draw_gauge) so the bar sits
-  # vertically centered in the row rather than hugging its bottom edge.
-  def draw_slider(rect, rate, colors, text)
+  # +rect+ is already the value's area, separate from the title. Draw the gauge
+  # only when space remains beside the section's shared value column.
+  # +rate+ is 0.0..1.0.
+  def draw_slider(rect, rate, colors, text, value_width)
     c1, c2 = colors
-    tw  = contents.text_size(text).width
-    gx  = rect.x + (rect.width * 0.45).to_i
-    gw  = [rect.width - (gx - rect.x) - tw - 12, 1].max
-    bar_h = 6
-    by    = rect.y + (line_height - bar_h) / 2
-    contents.fill_rect(gx, by, gw, bar_h, gauge_back_color)
-    contents.gradient_fill_rect(gx, by, (gw * rate).to_i, bar_h, c1, c2)
+    gw = rect.width - value_width - 12
+    if gw > 0
+      bar_h = 6
+      by = rect.y + (line_height - bar_h) / 2
+      contents.fill_rect(rect.x, by, gw, bar_h, gauge_back_color)
+      contents.gradient_fill_rect(rect.x, by, (gw * rate).to_i, bar_h, c1, c2)
+    end
     draw_text(rect, text, 2)
   end
 
@@ -663,12 +865,12 @@ module ModMenu_ItemDrawing
   def draw_inline_options(rect, labels, current)
     total = labels.inject(0) { |w, s| w + contents.text_size(s).width }
     total += (labels.size - 1) * INLINE_GAP
-    if total <= rect.width * 0.6
+    if total <= rect.width
       x = rect.x + rect.width - total
       labels.each_with_index do |s, i|
         change_color(normal_color, i == current)
         w = contents.text_size(s).width
-        draw_text(x, rect.y, w + 2, rect.height, s, 0)
+        draw_text(x, rect.y, w, rect.height, s, 0)
         x += w + INLINE_GAP
       end
       change_color(normal_color)
@@ -695,13 +897,23 @@ class ModMenu_SubmenuWindow < ModMenu_CommandWindow
     center_window
     select_first_enabled
   end
-  def window_width; @definition.opts[:width] || (Graphics.width * 0.6).to_i; end
+  def window_width
+    [@definition.opts[:width] || (Graphics.width * 0.6).to_i, Graphics.width - 24].min
+  end
   def visible_line_number
-    [@definition.items.size, [(Graphics.height - 48) / line_height, 1].max].min
+    bottom = parent_window ? menu_bottom : Graphics.height - fitting_height(ModMenu_DescriptionWindow::LINES) - 24
+    [@definition.items.size, [(bottom - 12 - standard_padding * 2) / line_height, 1].max].min
+  end
+  def attach_to(parent)
+    super
+    self.height = window_height
+    center_window
+    refresh
+    @backdrop.update
   end
   def center_window
     self.x = (Graphics.width - width) / 2
-    self.y = (Graphics.height - height) / 2
+    self.y = [12, (12 + menu_bottom - height) / 2].max
   end
   def make_command_list
     @definition.items.each { |item| add_command(item.label, :entry, item.selectable?, item) }
@@ -754,14 +966,18 @@ end
 class ModMenu_ListWindow < ModMenu_CommandWindow
 
   def initialize
-    @cat_index = 0
+    @cat_index = ModLoader::ModMenu.categories.index(ModLoader::ModMenu.navigation[:category]) || 0
     @closing   = false
     @lang      = ModLoader::ModMenu.language
     super(menu_x, menu_y)        # Window_Command#initialize: builds list, activates
     self.z = 2000
     create_header
-    select_first_enabled
+    @description_window = ModMenu_DescriptionWindow.new(x, y + height, width)
+    restore_position
     refresh_header
+    refresh_description
+    @header.update
+    @backdrop.update
     ModLoader::ModMenu.on_open(self)
   end
 
@@ -771,16 +987,39 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
       refresh
       refresh_header
     end
+    refresh_description unless disposed? || closing
   end
 
   #--- geometry (called from inside super, so depend only on Graphics) ---
   def window_width;  (Graphics.width * 0.8).to_i; end
-  def visible_line_number; [(Graphics.height * 0.6).to_i / line_height, 1].max; end
+  def visible_line_number
+    available = Graphics.height - 24 - header_height - description_height - standard_padding * 2
+    [[(Graphics.height * 0.6).to_i, available].min / line_height, 1].max
+  end
   def header_height; fitting_height(2); end
+  def description_height; fitting_height(ModMenu_DescriptionWindow::LINES); end
   def menu_x; (Graphics.width  - window_width) / 2; end
-  def menu_y; (Graphics.height - (window_height + header_height)) / 2 + header_height; end
+  def menu_y; (Graphics.height - (window_height + header_height + description_height)) / 2 + header_height; end
+  def menu_bottom; y + height - 8; end
 
   def category; ModLoader::ModMenu.categories[@cat_index]; end
+
+  def remember_position
+    item_id = current_ext && current_ext.identifier
+    ModLoader::ModMenu.remember_position(category, item_id, top_row)
+  end
+
+  def restore_position
+    saved = (ModLoader::ModMenu.navigation[:positions] || {})[category]
+    index = saved && @list.index { |command| command[:ext].identifier == saved[:item] }
+    if index && command_enabled?(index)
+      self.top_row = saved[:top_row]
+      select(index) # RGSS keeps the cursor visible if rows moved since closing.
+    else
+      self.top_row = 0
+      select_first_enabled
+    end
+  end
 
   def command_enabled?(index)
     item = @list[index] && @list[index][:ext]
@@ -805,11 +1044,20 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
     @header.set(category, @cat_index, ModLoader::ModMenu.categories.size)
   end
 
+  def refresh_description
+    focused = focused_window
+    @description_window.z = focused.z + 1
+    @description_window.set(focused.description_text)
+    @description_window.update
+  end
+
   def dispose
     return if disposed?
+    # Capture selection and native scroll coordinates before RGSS disposes us.
+    ModLoader::ModMenu.on_close
     super
     @header.dispose if @header && !@header.disposed?
-    ModLoader::ModMenu.on_close
+    @description_window.dispose if @description_window && !@description_window.disposed?
   end
 
   #--------------------------------------------------------------------------
@@ -860,10 +1108,10 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
   def switch_category(dir)
     cats = ModLoader::ModMenu.categories
     return if cats.size <= 1
+    remember_position
     @cat_index = (@cat_index + dir) % cats.size
     refresh                # Window_Command: rebuild list + create_contents + redraw
-    self.top_row = 0
-    select_first_enabled
+    restore_position
     refresh_header
     Sound.play_cursor
   end

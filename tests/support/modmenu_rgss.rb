@@ -42,16 +42,40 @@ module Sound
   def self.play_cancel; end
   def self.play_buzzer; end
 end
+Color = Struct.new(:red, :green, :blue, :alpha)
+Rect = Struct.new(:x, :y, :width, :height)
+class Bitmap
+  attr_reader :width, :height, :font, :clears
+  def initialize(width, height)
+    @width, @height = width, height
+    @font = OpenStruct.new(:size => 24)
+    @clears = 0
+  end
+  def fill_rect(*args); end
+  def clear; @clears += 1; end
+  def text_size(text); OpenStruct.new(:width => text.size * font.size / 2); end
+  def dispose; @disposed = true; end
+  def disposed?; !!@disposed; end
+end
+class Sprite
+  attr_accessor :bitmap, :x, :y, :z, :zoom_x, :zoom_y, :visible, :opacity
+  def dispose; @disposed = true; end
+  def disposed?; !!@disposed; end
+end
 class Window_Base
   attr_accessor :x, :y, :z, :width, :height, :active, :index, :top_row
+  attr_accessor :visible, :opacity, :openness, :back_opacity
   attr_reader :updates, :disposals
   def initialize(x, y, width, height)
     @x, @y, @width, @height, @z, @top_row = x, y, width, height, 0, 0
     @disposed, @updates, @disposals = false, 0, 0
+    @visible, @opacity, @openness = true, 255, 255
   end
   def fitting_height(lines); 24 + lines * 24; end
   def line_height; 24; end
-  def contents; @contents ||= OpenStruct.new(:font => OpenStruct.new(:size => 24), :width => width); end
+  def standard_padding; 12; end
+  def contents; @contents ||= Bitmap.new(width - 24, height - 24); end
+  def text_size(text); contents.text_size(text); end
   def change_color(*args); end
   def system_color; 0; end
   def normal_color; 0; end
@@ -124,4 +148,3 @@ class TestChildWindow < ModMenu_CommandWindow
   end
   def process_ok; @confirmations = (@confirmations || 0) + 1; end
 end
-
