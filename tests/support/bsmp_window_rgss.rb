@@ -52,7 +52,10 @@ end
 
 module Cache
   def self.system(name)
-    @skin ||= Bitmap.new(128, 128).tap { |skin| skin.fill_rect(0, 0, 128, 128, Color.new(80, 120, 64, 255)) }
+    if !@skin || @skin.disposed?
+      @skin = Bitmap.new(128, 128).tap { |skin| skin.fill_rect(0, 0, 128, 128, Color.new(80, 120, 64, 255)) }
+    end
+    @skin
   end
 end
 module Graphics

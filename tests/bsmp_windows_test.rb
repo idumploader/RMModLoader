@@ -53,6 +53,33 @@ class BSMPWindowsTest < Minitest::Test
     refute source.disposed?
   end
 
+  def test_shared_skin_recovers_after_repeated_rgss_resets
+    panel = keep(BSMP::Chat_Window.new(true))
+    caption = keep(BSMP::CaptionWindow.new('Waiting'))
+    3.times do
+      skin = panel.windowskin
+      source = Cache.system('Window')
+      # F12 disposes native graphics while the Ruby theme module survives.
+      panel.dispose
+      caption.dispose
+      skin.dispose
+      source.dispose
+
+      panel = keep(BSMP::Chat_Window.new(true))
+      caption = keep(BSMP::CaptionWindow.new('Waiting'))
+      restored = panel.windowskin
+      refute restored.disposed?
+      refute_same skin, restored
+      assert_same restored, caption.windowskin
+      assert_equal BSMP::WindowTheme::BACKGROUND, restored.get_pixel(0, 0)
+      assert_equal BSMP::WindowTheme::BORDER, restored.get_pixel(64, 0)
+      assert_equal Color.new(80, 120, 64, 255), restored.get_pixel(64, 96)
+      assert_equal BSMP::WindowTheme::BACK_OPACITY[:panel], panel.back_opacity
+      assert_equal BSMP::WindowTheme::BACK_OPACITY[:overlay], caption.back_opacity
+      refute Cache.system('Window').disposed?
+    end
+  end
+
   def test_all_bsmp_panels_share_theme_and_resize_without_replacing_the_font
     windows = [BSMP::Status_Window.new, BSMP::Roster_Window.new,
       BSMP::Sync_Window.new, BSMP::Progress_Window.new,

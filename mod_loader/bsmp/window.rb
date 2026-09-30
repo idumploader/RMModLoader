@@ -19,11 +19,13 @@ module BSMP
     GAUGE_BACK = Color.new(43, 59, 78, 255)
     VOTE_HIGHLIGHT = Color.new(48, 180, 96, 144)
 
-    # One shared bitmap, owned by the theme for the process lifetime. Windows
-    # borrow it, just like Cache.system; disposing one must not break the others.
+    # One shared bitmap, owned by the theme. Windows borrow it, just like
+    # Cache.system; disposing one must not break the others. F12 disposes native
+    # graphics while this module survives, so rebuild an invalidated skin lazily.
     # Keep the game's palette/cursor/arrows, replacing only backdrop and frame.
     def self.windowskin
-      @windowskin ||= build_windowskin
+      @windowskin = build_windowskin if !@windowskin || @windowskin.disposed?
+      @windowskin
     end
 
     def self.build_windowskin
