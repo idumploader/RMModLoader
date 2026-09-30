@@ -3,13 +3,13 @@
 module BSMP
   module Protocol
     MAJOR_VERSION = 2
-    MINOR_VERSION = 5
+    MINOR_VERSION = 6
 
     # Protocol compatibility (handshake). Same MAJOR is mandatory (breaking wire
     # changes bump it); a peer MINOR is accepted iff it falls in this range on BOTH
     # sides (mutual acceptance). Divergence inside the range is fine.
-    ACCEPTED_MINOR_MIN = 5
-    ACCEPTED_MINOR_MAX = 5
+    ACCEPTED_MINOR_MIN = 6
+    ACCEPTED_MINOR_MAX = 6
 
     # NB both game_title and the content hash are translation-sensitive: a translated
     # vs original copy of the SAME game differs in display strings but is structurally
@@ -267,6 +267,8 @@ module BSMP
 
     # Profiled autorun decisions, addressed by original run + CE call path.
     # Typed WorldSnapshot value: [token, command_key, kind, value].
+    # 2.6: continuation [map, event, page] may name an unprofiled autorun;
+    # the author sends continuation=nil at every sequence end, including overrides.
     STORY_STEP = 65
 
     # Story author -> peers: open/result/drop; participant -> author (relayed): cast.

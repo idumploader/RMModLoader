@@ -1,4 +1,4 @@
-# Authored links between existing autorun pages. Each continuation uses a fresh
+# Automatic continuations with optional authored overrides. Each uses a fresh
 # child interpreter, while the original map interpreter retains control and the
 # StoryInterpreter run keeps its author, participants, decisions and table view.
 module BSMP
@@ -6,7 +6,7 @@ module BSMP
     @states = {}
 
     def self.enabled?(run)
-      Config::STORY_CONTINUATIONS.key?(run[:entry])
+      StoryInterpreter.profile?(*run[:entry])
     end
 
     def self.encode(token, operation, payload)
@@ -97,27 +97,44 @@ module BSMP
       state
     end
 
-    def self.next_page(entry)
-      destination = Config::STORY_CONTINUATIONS[entry]
-      return unless destination
-      map, event_id = destination
-      raise StoryInterpreter::Cancelled, "expected continuation on map #{map}" unless $game_map.map_id == map
+    def self.active_page(event_id)
       event = $game_map.events[event_id]
-      raise StoryInterpreter::Cancelled, "missing continuation #{map}/#{event_id}" unless event
+      return unless event
       event.refresh
       pages = AutorunMirror.pages(event)
       page = pages.index(event.instance_variable_get(:@page))
-      return unless page && pages[page].trigger == 3
-      target = [map, event_id, page]
-      raise StoryInterpreter::Cancelled, "unprofiled continuation #{target.inspect}" unless StoryInterpreter.profile?(*target)
-      target
+      return unless page && pages[page].trigger == 3 && pages[page].list.size > 1
+      [$game_map.map_id, event_id, page]
+    end
+
+    def self.next_page(entry, transferred)
+      if Config::STORY_CONTINUATIONS.key?(entry)
+        destination = Config::STORY_CONTINUATIONS[entry]
+        return unless destination
+        map, event_id = destination
+        raise StoryInterpreter::Cancelled, "expected continuation on map #{map}" unless $game_map.map_id == map
+        raise StoryInterpreter::Cancelled, "missing continuation #{map}/#{event_id}" unless $game_map.events[event_id]
+        return active_page(event_id)
+      end
+      # Do not follow stale @starting flags or independently select on viewers.
+      # Refresh actual page conditions in the author's story view. Same-map
+      # transfers (including leaving and returning) also count as arrival.
+      arrived = transferred || $game_map.map_id != entry[0]
+      ids = arrived ? $game_map.events.keys : [entry[1]]
+      candidates = ids.map { |event_id| active_page(event_id) }.compact
+      BSMP.debug_log { "story auto continuation from=#{entry.inspect} candidates=#{candidates.inspect}" }
+      candidates.first
     end
 
     def self.run_page(run, target, ordinal)
       map, event_id, page = target
       raise StoryInterpreter::Cancelled, "continuation arrived on map #{$game_map.map_id}, expected #{map}" unless $game_map.map_id == map
-      definition = AutorunMirror.pages($game_map.events[event_id])[page]
-      raise StoryInterpreter::Cancelled, "missing continuation page #{target.inspect}" unless definition
+      event = $game_map.events[event_id]
+      definition = AutorunMirror.pages(event)[page]
+      unless definition && definition.trigger == 3 && definition.list.size > 1
+        raise StoryInterpreter::Cancelled, "invalid continuation autorun #{target.inspect}"
+      end
+      event.clear_starting_flag
       child = Game_Interpreter.new(1)
       child.setup(definition.list, event_id)
       child.instance_variable_set(:@bsmp_autorun_context, run)
@@ -157,16 +174,17 @@ module BSMP
       # Fiber while executing follow-up pages and the final group barrier, so the
       # engine keeps running? true and does not unlock movement or start autoruns.
       fiber = interpreter.instance_variable_get(:@fiber)
+      transfers = run[:story][:transfers]
       yield
       interpreter.instance_variable_set(:@fiber, fiber)
       entry, ordinal = run[:entry], 0
       loop do
-        break unless Config::STORY_CONTINUATIONS[entry]
         target = StoryInterpreter.decision(run, 'sequence', ordinal, 'continuation') do
-          StoryInterpreter.with_view(run) { next_page(entry) }
+          StoryInterpreter.with_view(run) { next_page(entry, run[:story][:transfers] != transfers) }
         end
         break unless target
         ordinal += 1
+        transfers = run[:story][:transfers]
         run_page(run, target, ordinal)
         entry = target
       end

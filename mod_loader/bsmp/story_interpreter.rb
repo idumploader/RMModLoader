@@ -1,7 +1,7 @@
 # Limited story execution on top of AutorunMirror. The map owner decides shared
 # branches, variable results and transfers; viewers run their own presentation
-# and personal consequences. Only audited pages in STORY_INTERPRETER_PAGES opt in.
-# This is not an admission lock, a world snapshot, or automatic autorun chaining.
+# and personal consequences. STORY_INTERPRETER_PAGES defines entry points;
+# StorySequence selects further autoruns, retaining this run and its table view.
 module BSMP
   module StoryInterpreter
     class Cancelled < StandardError; end
@@ -28,7 +28,7 @@ module BSMP
       return false if origin && origin[:attached]
       origin[:attached] = true if origin
       run[:story] = { :mirror => run[:mirror], :steps => {}, :counts => {}, :seen => {},
-        :switches => {}, :variables => {}, :self_switches => {} }
+        :switches => {}, :variables => {}, :self_switches => {}, :transfers => 0 }
       run[:entry] = [run[:map], event, page]
       @runs[[run[:source], run[:token]]] = run
       StoryVotes.capture_members(run)
@@ -64,7 +64,8 @@ module BSMP
       when 'battle' then [0, 1, 2].include?(payload)
       when 'continuation'
         payload.nil? || (payload.is_a?(Array) && payload.size == 3 &&
-          payload.all? { |v| v.is_a?(Integer) } && profile?(*payload))
+          payload.all? { |v| v.is_a?(Integer) } &&
+          payload[0] > 0 && payload[1] > 0 && payload[2] >= 0)
       when 'transfer'
         payload.is_a?(Array) && payload.size == 6 &&
           payload.all? { |v| v.is_a?(Integer) } && payload[0] == 0 && payload[1] > 0
@@ -389,6 +390,7 @@ class Game_Interpreter
     begin
       @params = resolved
       bsmp_story_command_201
+      bsmp_story_run[:story][:transfers] += 1
     ensure
       @params = original
     end

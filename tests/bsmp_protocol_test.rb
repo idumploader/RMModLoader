@@ -105,10 +105,11 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 1, BSMP.settings.lobby_type
     assert_equal 300, BSMP.settings.battle_watchdog_frames
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
-    peer = {:major => 2, :minor => 5, :accept_min => 5, :accept_max => 5}
+    peer = {:major => 2, :minor => 6, :accept_min => 6, :accept_max => 6}
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     assert BSMP::Handshake.validate(peer)[0]
-    assert_equal ['2', '5', '5', '5'], BSMP::Handshake.hello.split(';')[0, 4]
+    assert_equal ['2', '6', '6', '6'], BSMP::Handshake.hello.split(';')[0, 4]
+    refute BSMP::Handshake.validate(peer.merge(:minor => 5, :accept_min => 5, :accept_max => 5))[0]
     refute BSMP::Handshake.validate(peer.merge(:minor => 4, :accept_min => 4, :accept_max => 4))[0]
     refute BSMP::Handshake.validate(peer.merge(:minor => 3, :accept_min => 3, :accept_max => 3))[0]
     refute BSMP::Handshake.validate(peer.merge(:minor => 2, :accept_min => 2, :accept_max => 2))[0]
