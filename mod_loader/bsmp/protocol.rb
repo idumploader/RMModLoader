@@ -8,7 +8,8 @@ module BSMP
     # 3 separates this handshake from the old major/minor protocol (1.x/2.x).
     # 7 replaces the runtime database CRC with a file CRC and adds it to WELCOME.
     # 8 adds host-coordinated trade and a host-owned loot distribution policy.
-    PROTOCOL_VERSION = 8
+    # 9 synchronizes per-player visibility/stealth for map-owner AI.
+    PROTOCOL_VERSION = 9
 
     # Lobby title/content rejection is configurable via Settings. File checking
     # always runs: non-strict sessions warn on differences or unavailable hashes.
@@ -38,7 +39,7 @@ module BSMP
     SEND_FLAG_RELIABLE = 8
 
     # --- BSMP packet types (Reserved types for the core 0-2048) ---
-    # Next available BSMP packet ID: 73. Update this comment when adding a packet.
+    # Next available BSMP packet ID: 74. Update this comment when adding a packet.
 
     INVALID_PACKET = 0
     PLAYER_JOINED = 1
@@ -324,6 +325,11 @@ module BSMP
     # prepare reserves inventory; committed/cancelled is the retained decision.
     TRADE_ACTION = 71
     TRADE_STATE  = 72
+
+    # Player -> host -> peers (host also broadcasts its own state).
+    # Players::Visibility: "opacity;transparent;stealth", opacity 0..255, flags 0/1.
+    # Sent on change and in presence snapshots; stealth is independent of opacity.
+    PLAYER_VISIBILITY = 73
 
   end
 

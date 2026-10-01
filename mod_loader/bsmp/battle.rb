@@ -160,6 +160,38 @@ module BSMP
       # requester's full battle party (incl event-added temp allies not in the troop),
       # built into proxies at the host's Scene_Battle#start so they fight from turn one.
       attr_accessor :pending_roster
+      attr_accessor :pending_request
+
+      def menu_return_needed?
+        return false unless Runtime.network_running? && SceneManager.scene.is_a?(Scene_MenuBase)
+        return false if is_battle_scene? || host_session? || client_session?
+        pending || pending_request || Mobs.menu_encounter?
+      end
+
+      # Both owners and guests leave nested map menus before entering a battle.
+      # Defer until the next scene frame; never change scenes in a packet callback
+      # or while an item/equipment window is still processing its current action.
+      def update_menu_return
+        return unless menu_return_needed?
+        scene, generation = SceneManager.scene, Session.generation
+        Session.defer do
+          if generation == Session.generation && SceneManager.scene.equal?(scene) && menu_return_needed?
+            SceneManager.goto(Scene_Map)
+          end
+        end
+      end
+
+      def consume_battle_request
+        request, @pending_request = @pending_request, nil
+        return false unless request && Runtime.network_running? && BSMP.host?
+        return false if $game_party.in_battle || host_session?
+        @pending_roster = [request[:sender], request[:roster]]
+        @battle_origin = request[:origin]
+        BattleManager.setup(request[:troop_id], request[:can_escape], request[:can_lose])
+        $game_player.make_encounter_count
+        SceneManager.call(Scene_Battle)
+        true
+      end
 
       def begin_client_session
         @active = true
@@ -250,6 +282,9 @@ module BSMP
       end
 
       def begin_host_session
+        # A local event can start a battle later in the same frame as a received
+        # request. That battle wins; do not replay the queued encounter on return.
+        @pending_request = nil
         @host_active = true
         @sync_tick   = 0
       end
@@ -292,7 +327,7 @@ module BSMP
         leave_battle = @active
         @disconnect_pending = true if leave_battle
         abort_sessions
-        @pending = @pending_roster = @pending_mirror_ce = @battle_origin = nil
+        @pending = @pending_request = @pending_roster = @pending_mirror_ce = @battle_origin = nil
         @result = nil
         @battle_wins.clear
         @status_dirty = false
@@ -688,8 +723,8 @@ module BSMP
     register(Protocol::MIRROR_CE, method(:on_mirror_ce))
 
     # Non-host peer asked us (the lobby host) to start a co-op battle for them —
-    # they touched a hostile on a map we may not be standing on. We start the real
-    # Scene_Battle; the existing BattleManager.setup / Scene_Battle#start hooks will
+    # they touched a hostile on a map we may not be standing on. Queue it for the
+    # map scene; the existing BattleManager.setup / Scene_Battle#start hooks will
     # broadcast BATTLE_START so everyone (the requester + any other guests) join as
     # mute clients. We don't set event_proc on our side: the requester's interpreter
     # owns the post-battle branches (IfWin / IfLose run there via @branch).
@@ -698,6 +733,7 @@ module BSMP
       return unless BSMP::Runtime.network_running?
       return if $game_party.in_battle          # already in one
       return if BSMP::Battle.host_session?     # a co-op battle is already starting/live
+      return if BSMP::Battle.pending_request
       # (e.g. several gated peers fired command_301 at once — the host's own start wins,
       #  the redundant requests are dropped; everyone joins via the one BATTLE_START)
       header, *roster = packet.data.to_s.split("\n")
@@ -705,14 +741,14 @@ module BSMP
       return unless $data_troops[troop_id]
       # Remember the requester's full party (snapshots) so Scene_Battle#start can build
       # proxies of its event-added temp allies — see the start hook below.
-      BSMP::Battle.pending_roster = [packet.from_id, roster]
       # Trigger origin (map, event) for the double-battle dedup: stamped into BATTLE_END so
       # every participant caches the win under the same key. nil if the requester didn't send
       # one (old client / map-encounter), which just disables dedup for this battle.
-      BSMP::Battle.battle_origin = (oevent and oevent > 0) ? [omap, oevent] : nil
-      BattleManager.setup(troop_id, can_escape != 0, can_lose != 0)
-      $game_player.make_encounter_count
-      SceneManager.call(Scene_Battle)
+      BSMP::Battle.pending_request = {
+        :sender => packet.from_id, :roster => roster, :troop_id => troop_id,
+        :can_escape => can_escape != 0, :can_lose => can_lose != 0,
+        :origin => (oevent && oevent > 0) ? [omap, oevent] : nil
+      }
     end
     register(Protocol::BATTLE_REQUEST, :server => method(:on_battle_request))
   end
@@ -1020,6 +1056,7 @@ class Scene_Map
 
   alias bsmp_battle_map_update update
   def update
+    return if BSMP::Battle.consume_battle_request
     bsmp_battle_map_update
     bsmp_consume_battle_start
     bsmp_consume_mirror_ce
@@ -1353,3 +1390,7 @@ class Spriteset_Battle
 end
 
 BSMP::Session.on(:disconnected) { |reason| BSMP::Battle.disconnect_session }
+BSMP::Session.on(:peer_left) do |id|
+  request = BSMP::Battle.pending_request
+  BSMP::Battle.pending_request = nil if request && request[:sender] == id
+end

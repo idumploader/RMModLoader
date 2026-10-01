@@ -103,6 +103,9 @@ class Window_BattleLog < Window_Base
   def back_one; end
 end
 class Game_Character
+  attr_writer :opacity, :transparent
+  def opacity; @opacity || 255; end
+  def transparent; @transparent || false; end
   def update; end
   def update_position; end
 end
@@ -208,6 +211,7 @@ class Spriteset_Battle
   def update_actors; end
 end
 class Scene_Base
+  def scene_changing?; SceneManager.scene != self; end
   def update_basic; end
   def update; end
   def check_gameover; end
@@ -215,6 +219,7 @@ class Scene_Base
   def modmenu_update_hotkey; end
   def terminate; end
 end
+class Scene_MenuBase < Scene_Base; end
 class Scene_Map < Scene_Base
   def update_call_menu; end
   def post_transfer; end

@@ -1,7 +1,7 @@
 #==============================================================================
 # BSMP Mobs — host-driven moving events. A "mob" is just a Game_Event
 # whose active page moves on its own (random / approach / custom). The host keeps
-# simulating them normally and broadcasts their positions (MOB_SYNC, see Spriteset_Map below);
+# simulating them normally and broadcasts their positions (MOB_SYNC);
 # a guest standing on the host's map turns its own copies into puppets — it stops
 # running their autonomous movement and instead glides them to the host's
 # positions, reusing the same target+glide interpolation as remote players.
@@ -42,6 +42,70 @@ module BSMP
         parts = data.split(';')
         return nil if parts.empty?
         [parts.shift.to_i, parts.map { |entry| decode_entry(entry) }.compact]
+      end
+    end
+
+    # Owned by the map simulation, including while its spriteset is absent in menus.
+    class Broadcaster
+      def initialize
+        @tick = 0
+        @balloons = {}
+      end
+
+      # Map owner only: every MOB_SYNC_INTERVAL frames, broadcast the positions of
+      # moving events. The interval keeps ticking when no peer shares the map.
+      def update(without_sprites = false)
+        return if not BSMP::MapAuthority.map_owner_here?
+        return if not $game_map
+        @tick += 1
+        return if @tick < BSMP::Config::MOB_SYNC_INTERVAL
+        @tick = 0
+        return if not peer_on_this_map?
+        events = $game_map.events.values
+        # A static enemy can show "!" before moving: scan balloons on all events,
+        # then restrict position snapshots to movers.
+        events.each do |event|
+          detect_balloon(event)
+          # No Sprite_Character exists in a menu to consume the balloon. Clear it
+          # after delivery so another notice of the same type can be sent.
+          if without_sprites && event.balloon_id > 0
+            event.balloon_id = 0
+            @balloons[event.id] = 0
+          end
+        end
+        movers = events.select { |e| e.bsmp_mover? }
+        return if movers.empty?
+        entries = []
+        movers.each do |e|
+          forming = e.instance_variable_get(:@forming) ? 1 : 0 rescue 0
+          entries << Snapshot.encode_entry(e.id, e.x, e.y, e.direction,
+            e.bsmp_base_opacity, e.move_speed, e.transparent ? 1 : 0, forming)
+          BSMP.debug_log { "bcast mob #{e.id} base_op=#{e.bsmp_base_opacity} op=#{e.opacity} tr=#{e.transparent}" } if e.bsmp_base_opacity != 255 or e.transparent
+        end
+        BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0,
+          Snapshot.encode($game_map.map_id, entries)))
+      end
+
+      private
+
+      # BS2 AI writes @balloon_id directly, bypassing setters and event commands.
+      # Watch 0 -> N / N -> M changes; Sprite_Character clears the value when the
+      # animation ends, which re-arms the next identical notice.
+      def detect_balloon(event)
+        current = event.balloon_id
+        if current > 0 and @balloons[event.id] != current
+          BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_BALLOON, 0,
+            "#{$game_map.map_id};#{event.id};#{current}"))
+        end
+        @balloons[event.id] = current
+      end
+
+      def peer_on_this_map?
+        return false if not BSMP::Runtime.players
+        BSMP::Runtime.players.bsmp_players.each_value do |pl|
+          return true if pl.map_id == $game_map.map_id
+        end
+        false
       end
     end
 
@@ -213,73 +277,6 @@ class Game_Event < Game_Character
     BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_ERASE, 0, "#{$game_map.map_id};#{@id}"))
   end
 
-  # --- Co-op-aware AI targeting (host computes; guests are puppets) --------------
-  # The monster AI (怪物行为设定) only knows $game_player, so enemies ignored guests.
-  # Teach it about everyone: target the NEAREST player among the host and the remote
-  # guests on this map. We only override the two choke points — distance_from_player
-  # (drives "notice?" + the distance opacity fade) and reaction_movement (the chase) —
-  # both guarded by method_defined? so a game without the AI still loads.
-
-  # Nearest player character (local player + remote guests on this map). Uses the
-  # stock distance helpers, so it's safe even without the monster-AI script.
-  def bsmp_target_player
-    nearest = $game_player
-    best = distance_x_from($game_player.x).abs + distance_y_from($game_player.y).abs
-    if BSMP::Runtime.players and $game_map
-      BSMP::Runtime.players.bsmp_players.each_value do |pl|
-        next if pl.map_id != $game_map.map_id
-        d = distance_x_from(pl.x).abs + distance_y_from(pl.y).abs
-        next if d >= best
-        best = d
-        nearest = pl
-      end
-    end
-    nearest
-  end
-
-  if method_defined?(:distance_from_player)
-    alias_method :bsmp_orig_distance_from_player, :distance_from_player
-    def distance_from_player
-      t = bsmp_target_player
-      distance_x_from(t.x).abs + distance_y_from(t.y).abs
-    end
-  end
-
-  if method_defined?(:reaction_movement)
-    alias_method :bsmp_orig_reaction_movement, :reaction_movement
-    def reaction_movement
-      target = bsmp_target_player
-      return bsmp_orig_reaction_movement if target.equal?($game_player) # host nearest: stock behaviour
-      @move_speed = @reaction_after_speed
-      @move_frequency = @reaction_after_frequency
-      if @symbol_away_level && @symbol_away_level != 0 && away?
-        move_away_from_character(target)
-      else
-        move_toward_character(target)
-      end
-    end
-  end
-
-  # Autonomous movement (incl. the symbol-AI chase) is gated by near_the_screen?,
-  # which measures distance from the HOST's camera ($game_player). So an enemy off
-  # the host's screen never moved even when right next to a guest (it would notice —
-  # balloon — but not chase). On the host, also count "near a remote guest on this
-  # map" as on-screen, so the host keeps simulating it for the guest. dx/dy are the
-  # stock screen half-extents in tiles.
-  if method_defined?(:near_the_screen?)
-    alias_method :bsmp_orig_near_the_screen?, :near_the_screen?
-    def near_the_screen?(dx = 12, dy = 8)
-      return true if bsmp_orig_near_the_screen?(dx, dy)
-      return false if not BSMP::MapAuthority.map_owner_here?
-      return false if not BSMP::Runtime.players
-      BSMP::Runtime.players.bsmp_players.each_value do |pl|
-        next if pl.map_id != $game_map.map_id
-        return true if distance_x_from(pl.x).abs <= dx && distance_y_from(pl.y).abs <= dy
-      end
-      false
-    end
-  end
-
   # Suppress collision (trigger=2) for symbol-encounter mobs on a non-owner map:
   # the owner's mob runs the battle via BATTLE_REQUEST; a non-owner's local touch
   # would start a parallel battle. Other event types (animated items with a move
@@ -331,73 +328,4 @@ class Game_Player
   ensure
     @bsmp_remote_touch = false
   end
-end
-
-# Balloon icons (the enemy "!" notice, "?", "..." etc.) are NOT shown via a single
-# hookable path here: BS2's monster AI sets `@balloon_id = ...` directly (an ivar
-# write — see "怪物行为设定" start_forming), bypassing both the Show Balloon Icon
-# command and the balloon_id= setter. So instead of catching the *write*, the host
-# watches the *value*: Spriteset_Map#bsmp_detect_balloon (below) broadcasts MOB_BALLOON
-# on a 0 -> N rising edge of a mob's balloon_id. The guest sets balloon_id on its
-# copy (Mobs.on_mob_balloon) and Sprite_Character plays it; the sprite zeroes it
-# again when the animation ends, so the edge re-arms for the next notice.
-
-class Spriteset_Map
-  alias bsmp_mobs_update update
-  def update
-    bsmp_mobs_update
-    bsmp_broadcast_mobs
-  end
-
-  # Map owner only: every MOB_SYNC_INTERVAL frames, broadcast the positions of all
-  # moving events on this map so non-owners glide their copies to match. Skipped when
-  # no remote player shares our map (no one to render them), so an owner wandering
-  # alone spends nothing. "Only movers" + zlib keep the packet small.
-  def bsmp_broadcast_mobs
-    return if not BSMP::MapAuthority.map_owner_here?
-    return if not $game_map
-    @bsmp_mob_tick = (@bsmp_mob_tick || 0) + 1
-    return if @bsmp_mob_tick < BSMP::Config::MOB_SYNC_INTERVAL
-    @bsmp_mob_tick = 0
-    return if not bsmp_guest_on_this_map?
-    events = $game_map.events.values
-    # Balloons can appear on any event (a static enemy shows "!" before it starts
-    # moving), so scan all of them; positions only matter for movers.
-    events.each { |e| bsmp_detect_balloon(e) }
-    movers = events.select { |e| e.bsmp_mover? }
-    return if movers.empty?
-    entries = []
-    movers.each do |e|
-      forming = e.instance_variable_get(:@forming) ? 1 : 0 rescue 0
-      entries << BSMP::Mobs::Snapshot.encode_entry(e.id, e.x, e.y, e.direction,
-        e.bsmp_base_opacity, e.move_speed, e.transparent ? 1 : 0, forming)
-      BSMP.debug_log { "bcast mob #{e.id} base_op=#{e.bsmp_base_opacity} op=#{e.opacity} tr=#{e.transparent}" } if e.bsmp_base_opacity != 255 or e.transparent
-    end
-    BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_SYNC, 0,
-      BSMP::Mobs::Snapshot.encode($game_map.map_id, entries)))
-  end
-
-  # Rising-edge balloon detection. A mob's balloon_id (the "!" notice etc.) is set
-  # by AI as a direct ivar write, so we watch the value rather than the write: when
-  # it goes 0 -> N (or N -> M), broadcast MOB_BALLOON once. Sprite_Character zeroes
-  # balloon_id when the animation ends, which re-arms the edge. Per-map state in
-  # @bsmp_balloons (Scene_Map is recreated per map, so it resets on transfer).
-  def bsmp_detect_balloon(event)
-    @bsmp_balloons ||= {}
-    current = event.balloon_id
-    if current > 0 and @bsmp_balloons[event.id] != current
-      BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::MOB_BALLOON, 0,
-        "#{$game_map.map_id};#{event.id};#{current}"))
-    end
-    @bsmp_balloons[event.id] = current
-  end
-
-  def bsmp_guest_on_this_map?
-    return false if not BSMP::Runtime.players
-    BSMP::Runtime.players.bsmp_players.each_value do |pl|
-      return true if pl.map_id == $game_map.map_id
-    end
-    false
-  end
-
 end

@@ -57,7 +57,7 @@ class BSMPSessionNoticeTest < Minitest::Test
     U.update_session_notice
     assert_includes $message_boxes.first, 'Your BSMP: 2.7'
     assert_includes $message_boxes.first, 'Host BSMP: 1.4'
-    assert_includes $message_boxes.first, 'Your protocol: 8'
+    assert_includes $message_boxes.first, 'Your protocol: 9'
     assert_includes $message_boxes.first, 'Host protocol: 3'
     refute_includes $message_boxes.first, 'overwritten'
   end
@@ -95,7 +95,7 @@ class BSMPSessionNoticeTest < Minitest::Test
       'bsmp.notice_versions' => "У вас: %s\nУ хоста: %s"
     }
     ModLoader::I18n.stub(:[], proc { |key| translations.fetch(key) }) do
-      assert_equal "Сетевые протоколы несовместимы.\n\nВаш протокол: 8\nПротокол хоста: 3\n\nУ вас: 2.7\nУ хоста: 2.5",
+      assert_equal "Сетевые протоколы несовместимы.\n\nВаш протокол: 9\nПротокол хоста: 3\n\nУ вас: 2.7\nУ хоста: 2.5",
         U.session_notice_text(:rejected, result)
     end
     assert_equal 'different game (obsolete wording)', result[:message]
@@ -105,7 +105,7 @@ class BSMPSessionNoticeTest < Minitest::Test
     BSMP::Chat.reset
     S.prepare(:guest)
     S.emit(:version_difference, 9, 12)
-    assert_equal [['BSMP', BSMP.t('bsmp.notice_version_difference') % ['2.7', '9.12', 8]]],
+    assert_equal [['BSMP', BSMP.t('bsmp.notice_version_difference') % ['2.7', '9.12', 9]]],
       BSMP::Chat.history
     assert BSMP::Chat.visible?
     U.update_session_notice

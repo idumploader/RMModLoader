@@ -26,6 +26,9 @@ module BSMP
       if $game_map and BSMP::MapAuthority.owned_map_id != $game_map.map_id
         BSMP::MapAuthority.on_map_setup($game_map.map_id)
       end
+      Players.update_visibility
+      Mobs.update_menu
+      Battle.update_menu_return
       # "Bug here" marker: drop a context-stamped line into the log on the hotkey
       # (raw VK, so it works even while the game's own Input is frozen by a menu).
       mk = BSMP.settings.log_mark_key

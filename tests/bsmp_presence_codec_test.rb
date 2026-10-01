@@ -7,8 +7,10 @@ class BSMPPresenceCodecTest < Minitest::Test
   def setup
     @old_player, @old_map = $game_player, $game_map
     actor = Struct.new(:name).new('Игрок')
-    $game_player = Struct.new(:actor, :character_name, :character_index, :x, :y, :move_speed).
-      new(actor, 'Actor', 2, 10, 20, 4)
+    $game_player = Struct.new(:actor, :character_name, :character_index, :x, :y, :move_speed,
+      :opacity, :transparent).new(actor, 'Actor', 2, 10, 20, 4, 128, false)
+    def $game_player.bsmp_stealth?; true; end
+    BSMP::Runtime.players = BSMP::Players.new
     $game_map = Struct.new(:map_id, :display_name).new(80, 'Башня; верх')
   end
 
@@ -21,7 +23,7 @@ class BSMPPresenceCodecTest < Minitest::Test
     client = BSMP::Client.new
     server = BSMP::Server.new
     server.instance_variable_set(:@server_user_id, 42)
-    target = Object.new
+    target = Struct.new(:user_id).new(99)
     client.stub(:send_packet, proc { |p| guest_packets << p }) do
       assert client.update_player_data
     end
@@ -31,12 +33,13 @@ class BSMPPresenceCodecTest < Minitest::Test
     expected = [[P::PLAYER_CHANGED_CHARACTER, 'Actor;2;Игрок'],
                 [P::PLAYER_CHANGED_POS, '10;20'],
                 [P::PLAYER_CHANGED_MAP, '80;Башня; верх'],
-                [P::PLAYER_CHANGED_SPEED, '4']]
+                [P::PLAYER_CHANGED_SPEED, '4'],
+                [P::PLAYER_VISIBILITY, '128;0;1']]
     assert_equal expected, guest_packets.map { |p| [p.type, p.data] }
     assert_equal [[P::PLAYER_JOINED, 'Игрок']] + expected, host_packets.map { |p| [p.type, p.data] }
     assert_equal [0], guest_packets.map(&:from_id).uniq
     assert_equal [42], host_packets.map(&:from_id).uniq
-    assert_equal 9, (guest_packets + host_packets).map(&:object_id).uniq.size
+    assert_equal 11, (guest_packets + host_packets).map(&:object_id).uniq.size
   end
 
   def test_title_screen_announcement_waits_without_sending
@@ -58,5 +61,17 @@ class BSMPPresenceCodecTest < Minitest::Test
     assert_equal [80, ''], BSMP::Players::MapLocation.decode('80;')
     assert_equal [80, 'Башня; верх'], BSMP::Players::MapLocation.decode('80;Башня; верх')
     assert_nil BSMP::Players::MapLocation.decode('80')
+  end
+
+  def test_visibility_wire_bytes_ranges_and_independent_flags
+    codec = BSMP::Players::Visibility
+    assert_equal '128;0;1', codec.encode(128, false, true)
+    assert_equal [128, false, true], codec.decode('128;0;1')
+    assert_equal [255, true, false], codec.decode('255;1;0')
+    assert_equal [0, false, false], codec.decode('0;0;0')
+    ['', '128;0', '128;0;1;', '256;0;1', '-1;0;1', '1.5;0;1',
+     '128x;0;1', '128;2;1', '128;0;true', '128;;1'].each do |payload|
+      assert_nil codec.decode(payload), payload
+    end
   end
 end

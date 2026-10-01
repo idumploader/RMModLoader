@@ -58,6 +58,7 @@ class BSMPProtocolTest < Minitest::Test
       AUTORUN_START AUTORUN_BATTLE_RESULT HEARTBEAT CHAT
       EVENT_LOCK_REQUEST EVENT_LOCK_REPLY EVENT_LOCK_RELEASE EVENT_LOCK_CANCEL
       STORY_STEP STORY_VOTE STORY_SEQUENCE GATE_SESSION STORY_ADMISSION CONTENT_MANIFEST TRADE_ACTION TRADE_STATE
+      PLAYER_VISIBILITY
     ]
     names.each_with_index do |name, id|
       next if name == 'RESERVED'
@@ -68,7 +69,7 @@ class BSMPProtocolTest < Minitest::Test
   end
 
   def test_registered_packet_set_and_single_registration
-    expected = (1..72).to_a - [4, 36, 37, 38, 39]
+    expected = (1..73).to_a - [4, 36, 37, 38, 39]
     assert_equal expected, BSMP::Events::HANDLERS.keys.sort
     assert_equal({}, REGISTRATION_WRITES.select { |id, count| count != 1 })
     assert_same BSMP::Players, BSMP::Events::HANDLERS[1][:client].receiver
@@ -107,13 +108,13 @@ class BSMPProtocolTest < Minitest::Test
     assert_equal 7200, BSMP.settings.battle_input_timeout_frames
     assert_equal '2.7', BSMP::VERSION
     assert_equal BSMP::VERSION, $imported['IDL-BSMP']
-    assert_equal 8, P::PROTOCOL_VERSION
+    assert_equal 9, P::PROTOCOL_VERSION
     peer = BSMP::Handshake.parse(BSMP::Handshake.hello)
     BSMP.settings.check_game = BSMP.settings.check_data_hash = false
     assert_equal({:accepted => true, :code => :ok}, BSMP::Handshake.validate(peer))
-    assert_equal ['8', '2', '7'], BSMP::Handshake.hello.split(';')[0, 3]
+    assert_equal ['9', '2', '7'], BSMP::Handshake.hello.split(';')[0, 3]
     assert BSMP::Handshake.validate(peer.merge(:mod_major => 9, :mod_minor => 99))[:accepted]
-    [1, 2, 3, 4, 5, 6, 7].each do |protocol|
+    [1, 2, 3, 4, 5, 6, 7, 8].each do |protocol|
       result = BSMP::Handshake.validate(peer.merge(:protocol => protocol))
       refute result[:accepted]
       assert_equal :protocol_mismatch, result[:code]
@@ -190,14 +191,12 @@ class BSMPProtocolTest < Minitest::Test
     map = Spriteset_Map.new
     map.stub(:bsmp_orig_update, proc { trace << :engine }) do
       map.stub(:bsmp_reconcile_players, proc { trace << :players }) do
-        map.stub(:bsmp_broadcast_mobs, proc { trace << :mobs }) do
-          map.stub(:update_bsmp_status, proc { trace << :windows }) do
-            BSMP::PlayerMarkers.stub(:update, proc { |*| trace << :markers }) { map.update }
-          end
+        map.stub(:update_bsmp_status, proc { trace << :windows }) do
+          BSMP::PlayerMarkers.stub(:update, proc { |*| trace << :markers }) { map.update }
         end
       end
     end
-    assert_equal [:engine, :players, :mobs, :windows, :markers], trace
+    assert_equal [:engine, :players, :windows, :markers], trace
     trace.clear
     map.stub(:bsmp_orig_dispose, proc { trace << :engine }) do
       map.stub(:dispose_bsmp_windows, proc { trace << :windows }) do

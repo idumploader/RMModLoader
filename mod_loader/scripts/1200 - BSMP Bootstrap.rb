@@ -37,6 +37,8 @@ unless $imported["IDL-BSMP"]
       inventory.rb
       loot.rb
       mobs.rb
+      mob_ai.rb
+      mob_simulation.rb
       map_ui.rb
       battle.rb
       battle_party.rb

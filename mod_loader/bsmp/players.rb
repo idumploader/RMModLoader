@@ -41,6 +41,14 @@ module BSMP
     attr_accessor :location_name
     attr_accessor :ping
 
+    def bsmp_stealth?
+      @bsmp_stealth == true
+    end
+
+    def apply_visibility(opacity, transparent, stealth)
+      @opacity, @transparent, @bsmp_stealth = opacity, transparent, stealth
+    end
+
     def initialize(player_id, sprite_name, nickname)
       super()
       @player_id = player_id
@@ -170,24 +178,77 @@ module BSMP
       end
     end
 
-    # Both transports announce the same four facts; the host additionally sends
+    # Visual opacity is independent of stealth: scripts and map regions can
+    # change it, and BS2 temporarily restores it during event execution.
+    module Visibility
+      def self.encode(opacity, transparent, stealth)
+        "#{opacity};#{transparent ? 1 : 0};#{stealth ? 1 : 0}"
+      end
+
+      def self.decode(data)
+        fields = data.split(';', -1)
+        return nil unless fields.size == 3 && fields[0] =~ /\A\d{1,3}\z/
+        return nil unless ['0', '1'].include?(fields[1]) && ['0', '1'].include?(fields[2])
+        opacity = fields[0].to_i
+        return nil unless opacity <= 255
+        [opacity, fields[1] == '1', fields[2] == '1']
+      end
+
+      def self.for_player(player)
+        encode([[player.opacity.to_i, 0].max, 255].min, player.transparent, player.bsmp_stealth?)
+      end
+    end
+
+    # Both transports announce the same facts; the host additionally sends
     # PLAYER_JOINED to the newcomer. Build separate packets so callers can retain them.
     # A title-screen join has no player/actor yet; Session retries the guest announce.
     def self.announce(from_id, include_join = false)
       player = $game_player
       return false unless player && player.actor && $game_map
+      announce_state(from_id, player, player.actor.name, $game_map.map_id,
+        BSMP.current_location_name, include_join) { |packet| yield packet }
+      true
+    end
+
+    # Replay cached peers to a late joiner, including visibility while stationary.
+    # The newcomer has no character object until PLAYER_JOINED arrives first.
+    def self.announce_peers(except_id)
+      Runtime.players.bsmp_players.each do |id, player|
+        next if id == except_id
+        announce_state(id, player, player.nickname, player.map_id,
+          player.location_name, true) { |packet| yield packet }
+      end
+    end
+
+    def self.announce_state(from_id, player, nickname, map_id, location, include_join)
       if include_join
-        yield BasicNetworkPacket.new(Protocol::PLAYER_JOINED, from_id, player.actor.name)
+        yield BasicNetworkPacket.new(Protocol::PLAYER_JOINED, from_id, nickname)
       end
       [
-        [Protocol::PLAYER_CHANGED_CHARACTER, Character.encode(player.character_name, player.character_index, player.actor.name)],
+        [Protocol::PLAYER_CHANGED_CHARACTER, Character.encode(player.character_name, player.character_index, nickname)],
         [Protocol::PLAYER_CHANGED_POS, Position.encode(player.x, player.y)],
-        [Protocol::PLAYER_CHANGED_MAP, BSMP.current_map_payload],
-        [Protocol::PLAYER_CHANGED_SPEED, player.move_speed.to_s]
+        [Protocol::PLAYER_CHANGED_MAP, MapLocation.encode(map_id, location)],
+        [Protocol::PLAYER_CHANGED_SPEED, player.move_speed.to_s],
+        [Protocol::PLAYER_VISIBILITY, Visibility.for_player(player)]
       ].each { |type, data| yield BasicNetworkPacket.new(type, from_id, data) }
       true
     end
 
+    def self.reset_visibility
+      @visibility_player = @last_visibility = nil
+    end
+
+    # Runs in menus as well: an item can grant stealth without Game_Player#update.
+    def self.update_visibility
+      return unless Runtime.network_running? && $game_player && $game_map
+      if SceneManager.scene.is_a?(Scene_MenuBase) && !Battle.is_battle_scene?
+        $game_player.bsmp_refresh_menu_visibility
+      end
+      data = Visibility.for_player($game_player)
+      return if @visibility_player.equal?($game_player) && @last_visibility == data
+      @visibility_player, @last_visibility = $game_player, data
+      Runtime.send_packet(BasicNetworkPacket.new(Protocol::PLAYER_VISIBILITY, 0, data))
+    end
 
     attr_accessor :bsmp_players
 
@@ -294,15 +355,15 @@ module BSMP
     # Off-map steps must not be simulated against our passability/looping rules.
     # Absolute positions are accepted separately: network_moveto stores them
     # without consulting local geometry unless the peer is on our loaded map.
-    def self.peer_elsewhere?(from_id)
+    def self.peer_on_loaded_map?(from_id)
       pl = BSMP::Runtime.players[from_id]
-      return false if pl.nil? or $game_map.nil? or $game_map.map_id == 0 or pl.map_id == 0
-      pl.map_id != $game_map.map_id
+      pl && $game_map && $game_map.map_id != 0 && pl.map_id == $game_map.map_id
     end
 
     def self.on_player_moved(packet)
-      return if not SceneManager.scene_is?(Scene_Map) # needs a loaded map (round_x_with_direction)
-      return if peer_elsewhere?(packet.from_id)
+      # A menu retains the map geometry. The owner still needs every peer step
+      # there; waiting for the next absolute on-stop anchor leaves AI targets stale.
+      return unless peer_on_loaded_map?(packet.from_id)
       dir = packet.data.to_i
       BSMP::Runtime.players.move_player_straight(packet.from_id, dir)
     end
@@ -355,8 +416,7 @@ module BSMP
     end
 
     def self.on_player_moved_diag(packet)
-      return if not SceneManager.scene_is?(Scene_Map)
-      return if peer_elsewhere?(packet.from_id)
+      return unless peer_on_loaded_map?(packet.from_id)
       horz, vert = packet.data.split(';')
 
       BSMP::Runtime.players.move_player_diagonal(packet.from_id, horz.to_i, vert.to_i)
@@ -364,6 +424,12 @@ module BSMP
 
     def self.on_player_ping(packet)
       BSMP::Runtime.players.set_player_ping(packet.from_id, packet.data.to_i)
+    end
+
+    def self.on_player_visibility(packet)
+      fields = Visibility.decode(packet.data)
+      player = Runtime.players[packet.from_id]
+      player.apply_visibility(*fields) if fields && player
     end
 
     Events.register(Protocol::PLAYER_JOINED, :client => method(:on_player_joined))
@@ -375,6 +441,7 @@ module BSMP
     Events.register(Protocol::PLAYER_MOVED_DIAG, method(:on_player_moved_diag))
     Events.register(Protocol::PLAYER_LEAVED, :client => method(:on_player_leaved))
     Events.register(Protocol::PLAYER_PING, method(:on_player_ping))
+    Events.register(Protocol::PLAYER_VISIBILITY, method(:on_player_visibility))
   end
 
 end # module BSMP
@@ -531,6 +598,12 @@ end
 
 class Game_Player
 
+  # Stealth and its opacity update belong to BS2's optional symbol AI script.
+  def bsmp_stealth?; false; end
+  def bsmp_refresh_menu_visibility; end
+  alias bsmp_stealth? stealth? if method_defined?(:stealth?)
+  alias bsmp_refresh_menu_visibility update_symbol_opacity if method_defined?(:update_symbol_opacity)
+
   alias bsmp_orig_update update
   alias bsmp_orig_refresh refresh
   alias bsmp_orig_move_straight move_straight
@@ -641,3 +714,5 @@ end
 BSMP::Session.on(:peer_joined) { |id, nickname| BSMP::Runtime.players.add(id, nickname) }
 BSMP::Session.on(:peer_left) { |id| BSMP::Runtime.players.delete(id) }
 BSMP::Session.on(:disconnected) { |reason| BSMP::Runtime.players.clear }
+BSMP::Session.on(:connected) { BSMP::Players.reset_visibility }
+BSMP::Session.on(:disconnected) { BSMP::Players.reset_visibility }

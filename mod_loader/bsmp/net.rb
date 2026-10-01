@@ -259,6 +259,7 @@ module BSMP
 
     def send_joined_data_to_client(client)
       Players.announce(@server_user_id, true) { |packet| send_packet_to(client, packet) }
+      Players.announce_peers(client.user_id) { |packet| send_packet_to(client, packet) }
     end
 
     def delete_client(client)
