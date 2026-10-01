@@ -24,6 +24,7 @@ module BSMP
       :debug           => false,                      # runtime diagnostic logging (BSMP.log / debug_log)
       :debug_packets   => false,                      # per-packet wire trace firehose (independent of :debug)
       :log_to_file     => false,                      # also write the log to mod_loader/bsmp-log.txt (survives a long session)
+      :event_trace     => false,                      # separate walkthrough journal; works without a lobby
       :log_mark_key    => ModLoader::Keyboard::F7,    # hotkey: drop a context-stamped marker into the log ("bug here")
       # Co-op battle heartbeat watchdog: frames (~60/s) a mute guest waits without ANY
       # host battle state before assuming the host left its battle (missed BATTLE_END,

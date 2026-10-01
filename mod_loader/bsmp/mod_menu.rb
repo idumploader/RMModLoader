@@ -118,6 +118,17 @@ module BSMP
         menu.toggle("Debug log", bind(:debug))
         menu.toggle("Packet trace", bind(:debug_packets))
         menu.toggle("Log to file", bind(:log_to_file))
+        menu.toggle("bsmp.trace_events", bind(:event_trace).merge(
+                 :set => proc { |value|
+                   BSMP.settings.event_trace = value
+                   BSMP::EventTrace.tick
+                   BSMP.settings.commit
+                 }))
+        menu.action("bsmp.trace_status", :description => "bsmp.help_trace_status") do
+          trace = BSMP::EventTrace
+          state = BSMP.t(trace.active? ? 'bsmp.trace_on' : 'bsmp.trace_off')
+          msgbox([state, trace.directory, BSMP.t('bsmp.trace_marks') % (trace.marks || 0), trace.last_error].compact.join("\n"))
+        end
         menu.action("Mark log (bug here)", :description => "bsmp.help_mark_log") { BSMP.mark_log("from menu") }
         # World sync mode (host-authoritative). WHITELIST (default) = share only the SHARED_*
         # allowlist, peer-local state stays private (a missed flag only desyncs). BLACKLIST =

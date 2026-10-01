@@ -76,7 +76,7 @@ module BSMP
   end
 
   # Drop a context-stamped marker into the log — the "I just saw a bug" button
-  # (default F9, BSMP.settings.log_mark_key). The auto-captured context (map, our
+  # (default F7, BSMP.settings.log_mark_key). The auto-captured context (map, our
   # tile, role, players online, owner-here, in-battle) is what makes a bare marker
   # actually useful after the fact. Always prints; persists when :log_to_file is on.
   def self.mark_log(note = nil)

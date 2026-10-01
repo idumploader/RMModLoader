@@ -67,6 +67,8 @@ unless $imported["IDL-BSMP"]
       beacon_fx.rb
       player_markers.rb
       bs2_bonfire_respawn.rb
+      event_trace_log.rb
+      event_trace.rb
       console.rb
       tests.rb
     ].each do |filename|

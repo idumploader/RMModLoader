@@ -114,6 +114,7 @@ class Game_Player < Game_Character
   def move_straight(*); end
   def move_diagonal(*); end
   def update_nonmoving(*); end
+  def reserve_transfer(*); end
 end
 class Game_Event < Game_Character
   attr_reader :id
@@ -123,6 +124,7 @@ class Game_Event < Game_Character
   def erase; @erased = true; end
   def check_event_trigger_auto; end
   def setup_page_settings; end
+  def setup_page(*); end
   def clear_starting_flag; @starting = false; end
 end
 class Game_Map
@@ -133,7 +135,11 @@ class Game_Map
   def change_battleback(*); end
   def update_events; end
 end
+class Game_CommonEvent
+  def refresh; end
+end
 class Game_Interpreter
+  attr_reader :map_id, :event_id
   def operate_value(operation, operand_type, operand)
     value = operand_type == 0 ? operand : $game_variables[operand]
     operation == 0 ? value : -value
@@ -169,7 +175,9 @@ class Game_Message
   def clear; end
   def add(*); end
 end
-class Game_Temp; end
+class Game_Temp
+  def reserve_common_event(*); end
+end
 class Game_Screen
   def start_flash(*); end
   def start_shake(*); end
