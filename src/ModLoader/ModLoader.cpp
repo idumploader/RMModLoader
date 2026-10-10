@@ -372,6 +372,10 @@ namespace rm_modloader {
 		Logger::log(LogLevel::Info, msg);
 	}
 
+	void ModLoaderCore::save_config_overrides(const nlohmann::json& values) const {
+		ModLoaderConfig::save_overrides(modloader_root_ / modloader_data_dir / "mod_loader.json", values);
+	}
+
 	const ModLoaderConfig& ModLoaderCore::get_config() const {
 		return config_;
 	}

@@ -50,6 +50,7 @@ find_package(httplib CONFIG REQUIRED)
 add_library(ModLoader SHARED
   "src/ModLoader/DllMain.cpp"
   "src/ModLoader/Hooks/HRFixHooks.cpp"
+  "src/ModLoader/Hooks/DisplayHooks.cpp"
   "src/ModLoader/ModLoader.cpp"
   "src/ModLoader/ModLoaderConfig.cpp"
   "src/ModLoader/RMGlobal.cpp"

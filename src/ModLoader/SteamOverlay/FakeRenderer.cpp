@@ -3,6 +3,7 @@
 #include "GdiRender.hpp"
 #include "Logger.hpp"
 #include "SteamLoader.hpp"
+#include "../Hooks/DisplayHooks.hpp"
 
 #include "../Steam/steam_api.h"  // ISteamScreenshots::WriteScreenshot
 
@@ -320,14 +321,12 @@ extern "C" void __fastcall Handler_GetOutputBounds(
 	GDIFakeRenderer* /*dev*/, void* /*edx*/,
 	int32_t* x, int32_t* y, int32_t* width, int32_t* height)
 {
-	POINT origin = {0, 0};
-	ClientToScreen(s_hwnd, &origin);  // screen-абс coords client (0,0)
-	RECT clientRect;
-	GetClientRect(s_hwnd, &clientRect);
-	*x = origin.x;
-	*y = origin.y;
-	*width = clientRect.right - clientRect.left;
-	*height = clientRect.bottom - clientRect.top;
+	// Steam maps mouse input to the rendered image, not to the black bars.
+	RECT image = rm_modloader::display_output_bounds(s_hwnd);
+	*x = image.left;
+	*y = image.top;
+	*width = image.right - image.left;
+	*height = image.bottom - image.top;
 }
 
 // Slot 27: GetClassName → const char*. 0 args. Возврат в eax.

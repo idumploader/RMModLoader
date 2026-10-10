@@ -1,5 +1,6 @@
 #pragma once
 #include "Hooks/HRFixHooks.hpp"
+#include "Hooks/DisplayHooks.hpp"
 #include "Hooks/FastRenderHooks.hpp"
 #include "Hooks/ControlsChangeHooks.hpp"
 #include "Hooks/IntegratedHooks.hpp"
@@ -20,6 +21,7 @@ namespace rm_modloader {
 	std::array hooks_appliers = {
 		apply_integrated_hooks,
 		apply_hrfix,
+		apply_display_hooks,
 		apply_fast_render,
 		apply_steam_support_hooks,
 		apply_controls_change,

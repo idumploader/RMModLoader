@@ -80,10 +80,46 @@ The `mod_loader/mod_loader.json` file contains loader settings:
 | `disable_focus_pause` | Keep the game ticking when the window loses focus (default `false`). Filters `WM_ACTIVATEAPP`/`WM_KILLFOCUS`/`WM_ACTIVATE` out of the message queue so the engine never marks itself inactive. Useful for tools that need the game to keep running in the background. |
 | `width` | Render width. Only applies with `hrfix_enable` (default `640`) |
 | `height` | Render height. Only applies with `hrfix_enable` (default `480`) |
+| `hrfix_map_original_size` | Keep map view/camera at 640×480 and enlarge only the map layer to the render resolution (default `false`). Requires HRFix and a game restart |
 | `steam_overlay` | Render the Steam overlay for games that lack it (default `false`). Best paired with `hrfix_enable` |
 | `sprite_dispose_fix` | Guard against sprite-dispose crashes / use-after-free (default `true`) |
 | `http_port` | Port for the built-in HTTP server (default `27420`) |
 | `rgss_library` | Override the RGSS runtime DLL path. Normally auto-detected from `Game.ini` (`[Game] Library=`); set only for non-standard / protected games |
+
+## Display settings
+
+The F10 menu's **Display** tab provides **Window mode** (Windowed / Borderless
+fullscreen), **Scaling**, **Render resolution**, and **Map size**.
+
+Borderless uses the current monitor's desktop resolution without changing its
+display mode. In both window modes, **Keep aspect ratio** (the default) fills
+unused space with black bars; **Stretch** fills the entire window and may
+distort the image. Window mode and scaling apply immediately and are saved in
+NVRAM. Resize the window with its borders; this does not change internal resolution.
+
+**Render resolution** changes HRFix's internal `width` / `height`, including in
+borderless mode. **Map size** defaults to **Match render resolution**, preserving
+normal HRFix behavior. **Original 640x480** keeps the original camera/view area
+and stretches the map viewport (tiles, characters, parallax) to the render size.
+Pictures and UI in other viewports retain the higher internal resolution.
+
+Both HRFix options require a **full game restart, not F12**. The native loader
+merges just `width`, `height`, and `hrfix_map_original_size` into the latest
+`mod_loader.json`, then replaces the file atomically. Other config fields are
+preserved; a failed save leaves the selected settings unchanged and shows an
+error. The running HRFix patches remain unchanged until restart. These options
+are disabled if HRFix is disabled. Use the updated native DLL and scripts together.
+
+This requires the updated native DLL as well as `13 - ModLoaderDisplay.rb`.
+The engine's exclusive fullscreen requests are kept windowed; use the Display
+tab to switch presentation modes. No fullscreen hotkey is assigned by default.
+An optional Ruby script can register one through the shared hotkey registry:
+
+```ruby
+ModLoader::Hotkeys.register(:display, :key => 0x7A, :capture => :menu) do
+  ModLoader::Display.toggle
+end
+```
 
 ## `ModLoader` Ruby Module
 
@@ -99,6 +135,9 @@ The `ModLoader` module is available from any user script and provides an API for
 | `ModLoader.fast_render_enabled` | Whether fast rendering is enabled (`true`/`false`). Prefer `config_get("fast_render")` |
 | `ModLoader.controls_change_enabled` | Whether controls customization is enabled (`true`/`false`). Prefer `config_get("controls_change")` |
 | `ModLoader.config_get("key")` | Get a value from `mod_loader.json` by key. **Recommended way** to read settings |
+| `ModLoader.configure_display(mode, width, height, scaling)` | Queue window presentation for the next frame: mode `0` = windowed, `1` = borderless; `0, 0` uses game size; scaling `0` preserves aspect ratio, `1` stretches. Returns whether the request was accepted. Prefer `ModLoader::Display` for persisted settings |
+| `ModLoader.hrfix_settings(pending)` | `[width, height, original_map_size]`: active startup settings (`false`) or saved settings for the next start (`true`) |
+| `ModLoader.save_hrfix_settings(width, height, original_map_size)` | Save HRFix settings for restart; returns `false` on invalid sizes or write failure. Does not alter the current scene |
 | `ModLoader.log("message")` | Output a message to the loader log |
 | `ModLoader.input_trigger?(key)` | Check if a key with the given virtual code is pressed |
 | `ModLoader.input_repeat?(key)` | Check if a key is being held (repeat) |

@@ -339,6 +339,7 @@ namespace rm_modloader {
 		 * @return Reference to @see ModLoaderConfig
 		 */
 		const ModLoaderConfig& get_config() const;
+		void save_config_overrides(const nlohmann::json& values) const;
 
 		/**
 		 * Register ruby "ModLoader" module method.

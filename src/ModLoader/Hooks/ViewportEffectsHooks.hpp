@@ -5,7 +5,8 @@ namespace rm_modloader {
     // engine's own RxSprite render kernel instead of Zeus Map Effects' Ruby snapshot
     // (Graphics.snap_to_bitmap full-framebuffer readback + per-frame Bitmap alloc).
     //
-    // Gated behind the "viewport_effects" config key (default off) — this is a
-    // work-in-progress seam, not yet a user-facing effect. See RMClasses.hpp / task #40.
+    // Enabled by "viewport_effects" or required by HRFix's original map size.
+    // Viewport#source_size(w,h) captures logical source coordinates and scales
+    // that layer to the viewport rect; source_size(0,0) restores normal sizing.
     void apply_viewport_effects();
 }
