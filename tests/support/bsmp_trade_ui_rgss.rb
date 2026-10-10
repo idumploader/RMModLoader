@@ -121,4 +121,4 @@ fix = File.read(fix_path).split('class Window_Base < Window', 2).last.split('cla
 eval('class Window_Base' + fix, TOPLEVEL_BINDING, fix_path)
 
 load File.expand_path('../../mod_loader/scripts/10 - ModMenu.rb', __dir__)
-load File.expand_path('../../mod_loader/bsmp/window.rb', __dir__)
+load File.expand_path('../../mod_loader/bsmp/ui/window.rb', __dir__)

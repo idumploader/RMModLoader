@@ -4,7 +4,6 @@ module BSMP
   module EventTrace
     class Journal
       SEGMENT_BYTES = 16 * 1024 * 1024
-      BUFFER_BYTES = 64 * 1024
       FRAME_LIMIT = 1000
       CHECKPOINTS = %w[TRACE_START TRACE_STOP MARK MAP WORLD_RESET SESSION]
 
@@ -24,10 +23,10 @@ module BSMP
             number += 1
           end
         end
-        @segment, @sequence, @bytes = 0, 0, 0
-        @buffer, @dropped = '', 0
-        @last_flush = Graphics.frame_count
-        open_segment
+        @segment, @sequence, @dropped = 0, 0, 0
+        path, header = next_segment
+        @sink = BufferedLog.new(path, :mode => 'wb', :header => header,
+          :max_bytes => SEGMENT_BYTES) { next_segment }
       end
 
       # Bound previews without calling arbitrary game objects' inspect methods.
@@ -71,8 +70,7 @@ module BSMP
       def append(kind, fields)
         @sequence += 1
         values = fields.map { |key, value| "#{key}=#{self.class.preview(value)}" }
-        @buffer << "#{@sequence}\tf#{Graphics.frame_count}\t#{kind}\t#{values.join(' ')}\n"
-        flush if @buffer.bytesize >= BUFFER_BYTES
+        @sink.write("#{@sequence}\tf#{Graphics.frame_count}\t#{kind}\t#{values.join(' ')}\n")
       end
 
       def dropped_record
@@ -82,37 +80,24 @@ module BSMP
       end
 
       def tick
-        frame = Graphics.frame_count
-        flush if frame < @last_flush || frame - @last_flush >= 60
+        @sink.tick
       end
 
       def flush
-        return if @buffer.empty?
-        if @bytes > 0 && @bytes + @buffer.bytesize > SEGMENT_BYTES
-          @file.close
-          open_segment
-        end
-        @file.write(@buffer)
-        @file.flush
-        @bytes += @buffer.bytesize
-        @buffer.clear
-        @last_flush = Graphics.frame_count
+        @sink.flush
       end
 
       def close
         dropped_record
-        flush
       ensure
-        @file.close if @file && !@file.closed?
+        @sink.close
       end
 
-      def open_segment
+      def next_segment
         @segment += 1
-        @file = File.open(File.join(@directory, 'part-%03d.log' % @segment), 'wb')
+        path = File.join(@directory, 'part-%03d.log' % @segment)
         header = "BSMP event trace v1\tsegment=#{@segment}\tutc=#{Time.now.utc.strftime('%Y-%m-%dT%H:%M:%SZ')}\n"
-        @file.write(header)
-        @file.flush
-        @bytes = header.bytesize
+        [path, header]
       end
     end
   end

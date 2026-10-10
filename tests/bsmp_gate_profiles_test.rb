@@ -2,7 +2,7 @@ require 'minitest/autorun'
 require 'json'
 module BSMP; end
 load File.expand_path('../mod_loader/bsmp/config.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/gate_profiles.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/story/gate_profiles.rb', __dir__)
 
 class BSMPGateProfilesTest < Minitest::Test
   G = BSMP::GateProfiles
@@ -62,6 +62,12 @@ class BSMPGateProfilesTest < Minitest::Test
     refute G.autorun?(2, 1, 1)
     refute G.autorun?(2, 2, 2)
     refute G.autorun?(80, 99, 0)
+  end
+
+  def test_map085_nancy_intro_uses_one_gate_for_both_touch_tiles
+    assert_equal '85:nancy_intro', G.match(85, 47, 0)[:id]
+    assert_equal '85:nancy_intro', G.match(85, 57, 0)[:id]
+    assert_nil G.match(85, 47, 1)
   end
 
   def test_spatial_profiles_are_separate_from_event_pages

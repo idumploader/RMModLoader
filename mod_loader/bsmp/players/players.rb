@@ -450,7 +450,6 @@ class Spriteset_Map
   attr_reader :character_sprites
   attr_reader :bsmp_players
 
-  alias bsmp_orig_initialize initialize
   alias bsmp_orig_create_characters create_characters
   alias bsmp_orig_update update
 

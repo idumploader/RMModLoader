@@ -57,22 +57,50 @@ module BSMP
     ""
   end
 
-  # Append a line to the log file, rotating at LOG_MAX_BYTES. No-op unless
-  # :log_to_file. Wrapped so logging can never crash gameplay.
+  # The sink stays open until logging is disabled or the scene loop exits.
   def self.file_log(msg)
     return unless settings.log_to_file
-    path = log_file_path
-    @log_bytes ||= (File.exist?(path) ? File.size(path) : 0)
-    if @log_bytes > LOG_MAX_BYTES
+    return if @file_log_failed
+    @file_log ||= BufferedLog.new(log_file_path, :max_bytes => LOG_MAX_BYTES) do
+      path = log_file_path
       old = path.sub(/\.txt\z/, ".old.txt")
       File.delete(old) if File.exist?(old)
-      File.rename(path, old) if File.exist?(path)
-      @log_bytes = 0
+      File.rename(path, old)
+      [path, '']
     end
-    line = "[#{log_stamp}] #{msg}\n"
-    File.open(path, "a") { |f| f.write(line) }
-    @log_bytes += line.bytesize
-  rescue StandardError
+    @file_log.write("[#{log_stamp}] #{msg}\n")
+  rescue StandardError => error
+    fail_file_log(error)
+  end
+
+  def self.update_file_log
+    if settings.log_to_file
+      @file_log.tick if @file_log
+    else
+      close_file_log
+    end
+  rescue StandardError => error
+    fail_file_log(error)
+  end
+
+  def self.flush_file_log
+    @file_log.flush if @file_log
+  rescue StandardError => error
+    fail_file_log(error)
+  end
+
+  def self.close_file_log
+    sink, @file_log = @file_log, nil
+    sink.close if sink
+  rescue StandardError => error
+    fail_file_log(error)
+  end
+
+  def self.fail_file_log(error)
+    sink, @file_log = @file_log, nil
+    sink.discard if sink
+    @file_log_failed = true
+    p "[BSMP] File logging disabled until restart: #{error.class}: #{error.message}"
   end
 
   # Drop a context-stamped marker into the log — the "I just saw a bug" button
@@ -92,7 +120,19 @@ module BSMP
     line = "=== #{bits.join(' ')} ==="
     p "[BSMP] #{line}"
     file_log(line)
+    flush_file_log
   rescue StandardError => e
     p "[BSMP] mark_log failed: #{e}"
+  end
+end
+
+module SceneManager
+  class << self
+    alias bsmp_log_scene_run run
+    def run
+      bsmp_log_scene_run
+    ensure
+      BSMP.close_file_log
+    end
   end
 end

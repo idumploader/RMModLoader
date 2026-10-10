@@ -19,7 +19,7 @@ module BSMP
     def self.net_pump; end
   end
 end
-%w[version event_trace_log event_trace].each do |name|
+%w[version diagnostics/buffered_log diagnostics/event_trace_log diagnostics/event_trace].each do |name|
   load File.expand_path("../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 

@@ -37,7 +37,7 @@ end
 class Game_Event
   def check_event_trigger_auto; start if @trigger == 3; end
 end
-load File.expand_path('../mod_loader/bsmp/world_events.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/world/world_events.rb', __dir__)
 
 class SelectionEvent < Game_Event
   attr_reader :starting

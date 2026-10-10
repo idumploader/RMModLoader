@@ -2,7 +2,7 @@
 require 'minitest/autorun'
 require_relative 'support/bsmp_rgss'
 module BSMP; end
-load File.expand_path('../mod_loader/bsmp/protocol.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/network/protocol.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/session.rb', __dir__)
 module BSMP
   class Progress_Window
@@ -183,8 +183,8 @@ module DataManager
   def self.load_game(*); true; end
   def self.setup_new_game; end
 end
-load File.expand_path('../mod_loader/bsmp/players.rb', __dir__)
-%w[gate_profiles ready_gate world_snapshot story_interpreter gate_sessions spatial_gates story_gates].each do |name|
+load File.expand_path('../mod_loader/bsmp/players/players.rb', __dir__)
+%w[story/gate_profiles story/ready_gate world/world_snapshot story/story_interpreter story/gate_sessions story/spatial_gates story/story_gates].each do |name|
   load File.expand_path("../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 class MovementGateServer

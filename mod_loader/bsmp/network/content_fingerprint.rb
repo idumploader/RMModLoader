@@ -63,7 +63,7 @@ module BSMP
         add_loose(files, LocalizeLayer::REPLACE_DIR, 'Data/**/*.rvdata2', '')
       end
       root = ModLoader.data_directory
-      ['scripts_preinit/*.rb', 'scripts/*.rb', 'bsmp/*.rb', 'bsmp/event_access.dat'].each do |pattern|
+      ['scripts_preinit/*.rb', 'scripts/*.rb', 'bsmp/**/*.rb', 'bsmp/world/event_access.dat'].each do |pattern|
         add_loose(files, root, pattern, 'mod_loader/')
       end
       files

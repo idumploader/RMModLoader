@@ -122,7 +122,7 @@ class Game_CommonEvent
   def refresh; @interpreter = nil; :refresh_result; end
 end
 
-%w[event_trace_log event_trace].each do |name|
+%w[diagnostics/buffered_log diagnostics/event_trace_log diagnostics/event_trace].each do |name|
   load File.expand_path("../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 
@@ -390,7 +390,7 @@ class BSMPEventTraceTest < Minitest::Test
     journal = BSMP::EventTrace::Journal.new
     journal.write('FIRST', :text => "line\nnext")
     journal.flush
-    journal.instance_variable_set(:@bytes, BSMP::EventTrace::Journal::SEGMENT_BYTES)
+    journal.instance_variable_get(:@sink).instance_variable_set(:@bytes, BSMP::EventTrace::Journal::SEGMENT_BYTES)
     journal.write('SECOND', :text => 'a' * 10000, :object => Object.new)
     journal.close
     parts = Dir[File.join(journal.directory, '*.log')].sort

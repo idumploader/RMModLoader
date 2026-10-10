@@ -43,10 +43,10 @@ module RPG
 end
 load File.expand_path('../mod_loader/bsmp/i18n.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/config.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/inventory.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/trade_codec.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/trade_item_window.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/trade_ui.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/inventory/inventory.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/trade/trade_codec.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/trade/trade_item_window.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/trade/trade_ui.rb', __dir__)
 
 class BSMPTradeUITest < Minitest::Test
   T = BSMP::Trade

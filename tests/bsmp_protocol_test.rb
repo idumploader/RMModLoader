@@ -7,7 +7,7 @@ BSMP_SCRIPTS = [File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb
 # Observe registration through the actual Bootstrap, before feature files execute.
 REGISTRATION_WRITES = Hash.new(0)
 registration_trace = TracePoint.new(:end) do |event|
-  next unless event.path.end_with?('/bsmp/protocol.rb') && event.self.is_a?(Module) && event.self.name == 'BSMP::Events'
+  next unless event.path.end_with?('/bsmp/network/protocol.rb') && event.self.is_a?(Module) && event.self.name == 'BSMP::Events'
   BSMP::Events::HANDLERS.each_key { |id| REGISTRATION_WRITES[id] += 1 }
   class << BSMP::Events::HANDLERS
     def []=(id, handler)

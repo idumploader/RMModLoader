@@ -31,7 +31,7 @@ module BSMP::Trade
 end
 # Use the real transport class in guest cases: OpenStruct would silently return
 # nil for a nonexistent user_id method and hide the roster crash.
-load File.expand_path('../mod_loader/bsmp/net.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/network/net.rb', __dir__)
 
 # Exercise the real BSMP translation helper with an in-memory language store.
 module ModLoader::I18n
@@ -51,7 +51,7 @@ module ModLoader::I18n
 end
 load File.expand_path('../mod_loader/bsmp/i18n.rb', __dir__)
 
-load File.expand_path('../mod_loader/bsmp/players_menu.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/players/players_menu.rb', __dir__)
 
 class BSMPPlayersMenuTest < Minitest::Test
   M = ModLoader::ModMenu
@@ -82,7 +82,7 @@ class BSMPPlayersMenuTest < Minitest::Test
     def (BSMP::Runtime.server).kicks; @kicks || []; end
     @peer = OpenStruct.new(:nickname => 'Peer', :location_name => 'Forest', :map_id => 2, :x => 4, :y => 5)
     BSMP::Runtime.players = OpenStruct.new(:bsmp_players => { 2 => @peer })
-    source = File.read(File.expand_path('../mod_loader/bsmp/mod_menu.rb', __dir__))
+    source = File.read(File.expand_path('../mod_loader/bsmp/ui/mod_menu.rb', __dir__))
     registration = source.split('# The roster builder', 2).last.split('#--- Lobby', 2).first
     registration = registration[registration.index('menu.submenu')..-1]
     M.category(CAT, :id => :bsmp) { |menu| eval(registration, binding) }

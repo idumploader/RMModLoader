@@ -119,7 +119,7 @@ module BSMP
     def self.sender_owns_map?(*); true; end # Real route authority tested separately.
   end
 end
-%w[i18n config protocol session world_policy world_snapshot world_sync loot gate_profiles ready_gate story_interpreter story_votes story_sequence autorun_mirror gate_sessions spatial_gates story_gates event_access story_admission].each do |name|
+%w[i18n config network/protocol session world/world_policy world/world_snapshot world/world_sync inventory/loot story/gate_profiles story/ready_gate story/story_interpreter story/story_votes story/story_sequence story/autorun_mirror story/gate_sessions story/spatial_gates story/story_gates world/event_access story/story_admission].each do |name|
   load File.expand_path("../../mod_loader/bsmp/#{name}.rb", __dir__)
 end
 

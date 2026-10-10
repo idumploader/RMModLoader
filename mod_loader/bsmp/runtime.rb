@@ -60,6 +60,7 @@ module BSMP
     # WORLD_REQUEST (and everything else) for the whole message, stranding a joiner until the
     # message is dismissed. Also drives addressed heartbeats during blocking waits.
     def self.net_pump
+      BSMP.update_file_log
       SteamAPI.run_callbacks
       read_packets
       UI.update_sync_overlay

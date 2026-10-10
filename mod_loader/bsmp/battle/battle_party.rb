@@ -107,11 +107,8 @@ class Game_Party
     bsmp_party_all_members + bsmp_proxies
   end
 
-  # Reimplemented (not the alias) so OUR own front line is taken from the UNPROXIED
-  # all_members[0, max] and the proxies are appended AFTER the cap — otherwise a proxy
-  # could be both counted in our first N and appended (double), or capped out entirely
-  # when we already have max actors.
-  alias bsmp_party_battle_members battle_members
+  # Build our own front line from unproxied all_members, then append proxies after
+  # the cap so they are neither counted twice nor excluded by a full local party.
   def battle_members
     own_front = bsmp_party_all_members[0, max_battle_members].select { |a| a.exist? }
     own_front + bsmp_proxies

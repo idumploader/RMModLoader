@@ -974,7 +974,6 @@ module BattleManager
     # is already closed by then, so we can't gate on it — we gate on host? instead).
     # Rewards reach the mute peer via on_loot_gain -> command_12X, which also fires
     # the BS2 item popup (script 134) for free.
-    alias bsmp_battle_gain_gold gain_gold
     def gain_gold
       return unless BSMP.host? or not BSMP::Runtime.network_running?
       amount = $game_troop.gold_total
@@ -988,7 +987,6 @@ module BattleManager
       BSMP::Runtime.send_packet(BasicNetworkPacket.new(BSMP::Protocol::LOOT_GAIN, 0, data))
     end
 
-    alias bsmp_battle_gain_drop_items gain_drop_items
     def gain_drop_items
       # Drops roll rand, so they're host-authoritative and can't be derived on the guest.
       # The host grants + shows the "obtained X" lines + broadcasts each item; guests get
@@ -1180,14 +1178,13 @@ class Game_Interpreter
     BSMP::Battle.battle_won?($game_map.map_id, @event_id)
   end
 
-  # Drop a stale cached battle-win when an event STARTS a fresh run. depth 0 = a map event
-  # page being set up (NOT a called common-event child, which reuses the parent's event_id
-  # at depth > 0 and must keep the cache so a nested 301 still skips). A still-running
-  # cutscene isn't re-set-up, so it keeps its win until its own command_301; a respawn /
-  # re-trigger gets a clean slate and fights again.
-  alias bsmp_battlededup_setup setup
+  # Every fresh event run drops its post-battle transfer marker. Only root map
+  # events also clear the shared victory cache: common-event children reuse the
+  # parent's event_id and must keep the win so their nested command_301 skips it.
+  alias bsmp_battle_interpreter_setup setup
   def setup(list, event_id = 0)
-    bsmp_battlededup_setup(list, event_id)
+    @bsmp_post_battle_xfer = false
+    bsmp_battle_interpreter_setup(list, event_id)
     if @depth == 0 and event_id and event_id > 0 and $game_map
       BSMP::Battle.clear_battle_win($game_map.map_id, event_id)
     end
@@ -1314,15 +1311,6 @@ end
 # after the battle returns (command_301 above) and mirror the very next TransferPlayer
 # in that same event to the other peers (STORY_TRANSFER -> reserve_transfer).
 class Game_Interpreter
-  # Fresh event run: drop any stale marker. The post-battle 301 re-arms within the run,
-  # so this only clears a marker left over from an IfWin that DIDN'T transfer (belt and
-  # suspenders alongside the one-shot consume + @event_id guard in command_201).
-  alias bsmp_xfer_setup setup
-  def setup(list, event_id = 0)
-    @bsmp_post_battle_xfer = false
-    bsmp_xfer_setup(list, event_id)
-  end
-
   def bsmp_arm_post_battle_xfer
     return unless BSMP::Runtime.network_running?
     @bsmp_post_battle_xfer  = true
@@ -1376,7 +1364,6 @@ class Spriteset_Battle
   # Those sprites are dummies BS2 uses to target hit animations / damage pop-ups at
   # actors, so a 5th+ ally would silently show none. Grow the pool to cover the whole
   # party. Extra sprites get a nil battler when the party is smaller (harmless).
-  alias bsmp_balance_update_actors update_actors
   def update_actors
     members = $game_party.members
     while @actor_sprites.size < members.size

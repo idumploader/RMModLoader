@@ -98,7 +98,7 @@ class BSMPContentFingerprintTest < Minitest::Test
       write(@mods, 'scripts_preinit/1 - Patch.rb', 'preinit')
       refute_equal previous, F.calculate
       previous = F.calculate
-      write(@mods, 'bsmp/event_access.dat', 'profiles')
+      write(@mods, 'bsmp/world/event_access.dat', 'profiles')
       refute_equal previous, F.calculate
       previous = F.calculate
       FileUtils.mv(@mods, @mods + '-moved')
@@ -118,6 +118,24 @@ class BSMPContentFingerprintTest < Minitest::Test
       renamed = F.calculate
       @packed['Data\\Map003.rvdata2'] = ''
       refute_equal renamed, F.calculate
+    end
+  end
+
+  def test_nested_bsmp_sources_affect_checksum_and_keep_their_logical_paths
+    environment do
+      write(@mods, 'bsmp/version.rb', 'version')
+      baseline = F.calculate
+      script = write(@mods, 'bsmp/battle/battle.rb', 'battle')
+      nested = F.calculate
+      refute_equal baseline, nested
+      write(@mods, 'bsmp/diagnostics/test_ghost.rb.disabled', 'disabled')
+      assert_equal nested, F.calculate
+      assert_equal ['mod_loader/bsmp/battle/battle.rb', 'mod_loader/bsmp/version.rb'],
+        F.sources.keys.grep(/\Amod_loader\/bsmp\//).sort
+      File.binwrite(script, 'changed battle')
+      refute_equal nested, F.calculate
+      File.delete(script)
+      assert_equal baseline, F.calculate
     end
   end
 

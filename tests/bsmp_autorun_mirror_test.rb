@@ -11,9 +11,9 @@ require 'minitest/autorun'
 module BSMP; end
 require_relative 'support/bsmp_rgss'
 load File.expand_path('../mod_loader/bsmp/config.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/protocol.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/network/protocol.rb', __dir__)
 load File.expand_path('../mod_loader/bsmp/session.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/gate_profiles.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/story/gate_profiles.rb', __dir__)
 Page = Struct.new(:trigger, :list)
 EventData = Struct.new(:pages)
 module BSMP
@@ -75,11 +75,11 @@ class Player
 end
 module BSMP::Runtime; def self.network_running?; $network; end; end
 module BSMP::Runtime; def self.send_packet(packet); $sent << packet; end; end
-load File.expand_path('../mod_loader/bsmp/world_events.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/story_interpreter.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/story_votes.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/story_sequence.rb', __dir__)
-load File.expand_path('../mod_loader/bsmp/autorun_mirror.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/world/world_events.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/story/story_interpreter.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/story/story_votes.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/story/story_sequence.rb', __dir__)
+load File.expand_path('../mod_loader/bsmp/story/autorun_mirror.rb', __dir__)
 
 class AutorunMirrorTest < Minitest::Test
   M = BSMP::AutorunMirror

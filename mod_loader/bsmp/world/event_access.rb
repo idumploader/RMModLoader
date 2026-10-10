@@ -51,7 +51,7 @@ module BSMP
 
     def self.data
       return @data if @data
-      path = File.join(ModLoader.data_directory, 'bsmp', 'event_access.dat')
+      path = File.join(ModLoader.data_directory, 'bsmp', 'world', 'event_access.dat')
       payload = Marshal.load(Zlib::Inflate.inflate(File.open(path, 'rb') { |f| f.read }))
       raise 'Unsupported event access format' unless payload[:format] == FORMAT
       @data = payload

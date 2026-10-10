@@ -470,6 +470,9 @@ module BSMP
       80 => {
         :klein_intro => { :events => [99, 100, 123, 124, 125, 126], :page => 0 }
       },
+      85 => {
+        :nancy_intro => { :events => [47, 57], :page => 0 }
+      },
       108 => {
         # Editor page 4: this opening warning sets S51 and exits the event.
         :rose_tindalos_warning => { :events => [1], :page => 3,

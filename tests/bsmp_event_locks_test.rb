@@ -100,7 +100,7 @@ class BSMPEventLocksTest < Minitest::Test
     assert_includes access[:writes], 'v:102'
     assert A.spec('ce:900', entry[0] ^ 1)[:exclusive]
     assert A.spec('dynamic', 0)[:exclusive]
-    assert_operator File.size(File.join(ModLoader.data_directory, 'bsmp/event_access.dat')), :<, 1_000_000
+    assert_operator File.size(File.join(ModLoader.data_directory, 'bsmp/world/event_access.dat')), :<, 1_000_000
   end
 
   def test_map108_unknown_services_bypass_active_and_queued_exclusive_requests
