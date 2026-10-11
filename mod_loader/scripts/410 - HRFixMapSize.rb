@@ -38,6 +38,16 @@ class Game_Player
   def center_y; (HRFix::MapSize::HEIGHT / 32 - 1) / 2.0; end
 end
 
+class Game_Event
+  # Autonomous routes (including rotating item markers) use map coordinates.
+  # Graphics.width/height describe the enlarged output, not this 640x480 layer.
+  def near_the_screen?(dx = $game_map.screen_tile_x / 2 + 1, dy = $game_map.screen_tile_y / 2 + 1)
+    ax = $game_map.adjust_x(@real_x) - HRFix::MapSize::WIDTH / 2 / 32
+    ay = $game_map.adjust_y(@real_y) - HRFix::MapSize::HEIGHT / 2 / 32
+    ax >= -dx && ax <= dx && ay >= -dy && ay <= dy
+  end
+end
+
 class Game_System
   alias hrfix_mapsize_on_after_load on_after_load
   def on_after_load
@@ -49,6 +59,21 @@ end
 
 class Spriteset_Weather
   attr_accessor :hrfix_original_map_size
+  def hrfix_map_viewport=(viewport)
+    @hrfix_map_viewport = viewport
+    @sprites.each do |sprite|
+      sprite.viewport = viewport
+      sprite.z = 0x8000
+    end
+  end
+  alias hrfix_mapsize_add_sprite add_sprite
+  def add_sprite
+    hrfix_mapsize_add_sprite
+    if @hrfix_map_viewport
+      @sprites[-1].viewport = @hrfix_map_viewport
+      @sprites[-1].z = 0x8000
+    end
+  end
   alias hrfix_mapsize_create_new_particle create_new_particle
   def create_new_particle(sprite)
     return hrfix_mapsize_create_new_particle(sprite) unless @hrfix_original_map_size
@@ -63,6 +88,7 @@ class Spriteset_Map
   def create_weather
     hrfix_mapsize_create_weather
     @weather.hrfix_original_map_size = true
+    @weather.hrfix_map_viewport = @viewport1
   end
 
   alias hrfix_mapsize_create_viewports create_viewports

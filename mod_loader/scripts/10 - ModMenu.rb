@@ -576,8 +576,32 @@ class ModMenu_Backdrop
   end
 end
 
+# ModMenu has its own restrained scale, independent of game-specific HUD fixes.
+module ModLoader::ModMenu
+  def self.ui_scale
+    resolution = [[Graphics.width / 640.0, Graphics.height / 480.0].min, 1.0].max
+    [1.0 + (resolution - 1.0) * 0.2, 25.0 / 22.0].min
+  end
+  def self.ui_pixels(value); (value * ui_scale).round; end
+end
+module ModMenu_WindowMetrics
+  def create_contents
+    super
+    reset_font_settings
+  end
+  def line_height; ModLoader::ModMenu.ui_pixels(super); end
+  def standard_padding; ModLoader::ModMenu.ui_pixels(super); end
+  def reset_font_settings(*args)
+    super(*args)
+    if ModLoader::ModMenu.ui_scale > 1.0
+      contents.font.size = [ModLoader::ModMenu.ui_pixels(contents.font.size), 25].min
+    end
+  end
+end
+
 # Passive menu panels keep their backing with them; the root owns their lifetime.
 class ModMenu_PanelWindow < Window_Base
+  include ModMenu_WindowMetrics
   def initialize(*args)
     super
     self.back_opacity = 255
@@ -608,7 +632,7 @@ class ModMenu_DescriptionWindow < ModMenu_PanelWindow
     @text = text
     contents.clear
     reset_font_settings
-    contents.font.size = [contents.font.size, 20].min
+    contents.font.size = [contents.font.size, ModLoader::ModMenu.ui_pixels(20)].min
     # Only one overflow line is needed to decide whether to show an ellipsis.
     # Measuring the rest of a long item description stalls held-key navigation.
     lines = wrap(text, LINES + 1)
@@ -674,7 +698,7 @@ class ModMenu_HeaderWindow < ModMenu_PanelWindow
     name  = ModLoader::ModMenu.tr(category.to_s)
     title = count > 1 ? "<<  #{name}  >>   (#{index + 1}/#{count})" : name
     draw_text(0, 0, contents.width, line_height, title, 1)
-    contents.font.size -= 4
+    contents.font.size -= ModLoader::ModMenu.ui_pixels(4)
     hint = ModLoader::ModMenu.tr("modmenu.hint",
              "WASD/Arrows move+adjust   Q/E tab   Enter ok   Esc close")
     draw_text(0, line_height, contents.width, line_height, hint, 1)
@@ -696,6 +720,7 @@ end
 # Shared modal command window. Only the scene-owned root is auto-updated by
 # RGSS; each parent owns, updates and disposes its one child explicitly.
 class ModMenu_CommandWindow < Window_Command
+  include ModMenu_WindowMetrics
   K = ModLoader::Keyboard
   attr_reader :closing, :child_window, :parent_window
 
@@ -880,9 +905,9 @@ module ModMenu_ItemDrawing
   # +rate+ is 0.0..1.0.
   def draw_slider(rect, rate, colors, text, value_width)
     c1, c2 = colors
-    gw = rect.width - value_width - 12
+    gw = rect.width - value_width - ModLoader::ModMenu.ui_pixels(12)
     if gw > 0
-      bar_h = 6
+      bar_h = ModLoader::ModMenu.ui_pixels(6)
       by = rect.y + (line_height - bar_h) / 2
       contents.fill_rect(rect.x, by, gw, bar_h, gauge_back_color)
       contents.gradient_fill_rect(rect.x, by, (gw * rate).to_i, bar_h, c1, c2)
@@ -894,14 +919,14 @@ module ModMenu_ItemDrawing
   # the rest dimmed. Falls back to "<  current  >" when the block won't fit.
   def draw_inline_options(rect, labels, current)
     total = labels.inject(0) { |w, s| w + contents.text_size(s).width }
-    total += (labels.size - 1) * INLINE_GAP
+    total += (labels.size - 1) * ModLoader::ModMenu.ui_pixels(INLINE_GAP)
     if total <= rect.width
       x = rect.x + rect.width - total
       labels.each_with_index do |s, i|
         change_color(normal_color, i == current)
         w = contents.text_size(s).width
         draw_text(x, rect.y, w, rect.height, s, 0)
-        x += w + INLINE_GAP
+        x += w + ModLoader::ModMenu.ui_pixels(INLINE_GAP)
       end
       change_color(normal_color)
     else
@@ -928,7 +953,7 @@ class ModMenu_SubmenuWindow < ModMenu_CommandWindow
     select_first_enabled
   end
   def window_width
-    [@definition.opts[:width] || (Graphics.width * 0.6).to_i, Graphics.width - 24].min
+    [(@definition.opts[:width] ? ModLoader::ModMenu.ui_pixels(@definition.opts[:width]) : [(Graphics.width * 0.6).to_i, ModLoader::ModMenu.ui_pixels(800)].min), Graphics.width - 24].min
   end
   def visible_line_number
     bottom = parent_window ? menu_bottom : Graphics.height - fitting_height(ModMenu_DescriptionWindow::LINES) - 24
@@ -1021,7 +1046,7 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
   end
 
   #--- geometry (called from inside super, so depend only on Graphics) ---
-  def window_width;  (Graphics.width * 0.8).to_i; end
+  def window_width; [(Graphics.width * 0.8).to_i, ModLoader::ModMenu.ui_pixels(800)].min; end
   def visible_line_number
     available = Graphics.height - 24 - header_height - description_height - standard_padding * 2
     [[(Graphics.height * 0.6).to_i, available].min / line_height, 1].max
