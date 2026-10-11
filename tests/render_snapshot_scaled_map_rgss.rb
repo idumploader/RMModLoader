@@ -1,13 +1,14 @@
 module RenderSnapshotScaledMap
   def self.run(scene)
-    probe=ModLoader::RenderSnapshotProbe
+    ModLoader.parallel_renderer_validation(true)
+    probe=ModLoader::ParallelRenderer
     vp=scene.instance_variable_get(:@spriteset).instance_variable_get(:@viewport1)
     old_tone=vp.tone.clone
     fog=texture=nil
     blank=expected=actual=nil
     begin
       raise 'Expected original map size' unless ModLoader.hrfix_settings(false)[2]
-      ModLoader.render_snapshot_probe_frame_mode(0)
+      ModLoader.parallel_renderer_frame_mode(0)
       probe.optimization(2)
       blank,expected,actual=Array.new(3) { Bitmap.new(Graphics.width,Graphics.height) }
       texture=Bitmap.new(64,64)
@@ -24,14 +25,14 @@ module RenderSnapshotScaledMap
         probe.reference_frame(expected)
         probe.capture_frame
         probe.draw(actual)
-        raise "Scaled map + tone + fog mismatch #{index}" unless ModLoader.render_snapshot_probe_pixels_equal(actual,expected)
+        raise "Scaled map + tone + fog mismatch #{index}" unless ModLoader.parallel_renderer_pixels_equal(actual,expected)
         probe.submit_frame(blank,3)
         # The pending job must retain both its tone and source dimensions.
         vp.tone=Tone.new(120,50,-40,255)
         vp.source_size(320,240)
         texture.clear
         probe.collect(actual)
-        raise "Scaled snapshot mutated #{index}" unless ModLoader.render_snapshot_probe_pixels_equal(actual,expected)
+        raise "Scaled snapshot mutated #{index}" unless ModLoader.parallel_renderer_pixels_equal(actual,expected)
         vp.source_size(640,480)
         puts "SCALED_MAP tone+Plane immutable PASS #{index}"
       end
@@ -39,15 +40,15 @@ module RenderSnapshotScaledMap
       texture.fill_rect(0,0,64,64,Color.new(180,190,210,96))
       probe.clear
       [2,3].each do |mode|
-        ModLoader.render_snapshot_probe_frame_mode(mode)
+        ModLoader.parallel_renderer_frame_mode(mode)
         40.times { scene.update; fog.ox+=1 }
-        state=ModLoader.render_snapshot_probe_frame_status
+        state=ModLoader.parallel_renderer_frame_status
         raise state unless state.include?("\"mode\":#{mode}") && state.include?('"checks":6') && state.include?('"error":""') && state.include?('"fallback":false')
         puts "SCALED_MAP automatic tone+Plane PASS #{state}"
-        ModLoader.render_snapshot_probe_frame_mode(0)
+        ModLoader.parallel_renderer_frame_mode(0)
       end
     ensure
-      ModLoader.render_snapshot_probe_frame_mode(0)
+      ModLoader.parallel_renderer_frame_mode(0)
       probe.clear
       vp.source_size(640,480)
       vp.tone=old_tone

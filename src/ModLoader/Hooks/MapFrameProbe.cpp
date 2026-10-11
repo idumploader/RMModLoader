@@ -1,6 +1,6 @@
 #define NOMINMAX
 #include "MapFrameProbe.hpp"
-#include "RenderSnapshotProbe.hpp"
+#include "ParallelRenderer.hpp"
 #include "SteamOverlayHooks.hpp"
 #include "../ModLoader.hpp"
 #include "../Hook.hpp"
@@ -125,6 +125,16 @@ namespace {
         }
     };
     int (__thiscall Screen::* ScreenProbe::original_render)(Surface*, int, int, RECT*) = nullptr;
+    struct PresentationHook : Screen {
+        static int (__thiscall Screen::* original_draw)(HDC, int, int);
+        int __thiscall draw_hook(HDC target, int left, int top) {
+            begin_snapshot_presentation();
+            const int result=(this->*original_draw)(target,left,top);
+            end_snapshot_presentation(target,left,top,result);
+            return result;
+        }
+    };
+    int (__thiscall Screen::* PresentationHook::original_draw)(HDC, int, int) = nullptr;
     struct FrameProbe : GameFrame {
         static int (__thiscall GameFrame::* original_schedule)();
         int __thiscall schedule_hook() {
@@ -238,6 +248,7 @@ void apply_map_frame_probe() {
     // 0x110be0 composites the real screen tree, including tilemaps/windows.
     mod_loader->hook_function(0xb080, &update_hook, &original_update);
     mod_loader->hook_method(0x110be0, &ScreenProbe::render_hook, &ScreenProbe::original_render);
+    mod_loader->hook_method(0x10fb40, &PresentationHook::draw_hook, &PresentationHook::original_draw);
     mod_loader->hook_method(0x2590, &FrameProbe::schedule_hook, &FrameProbe::original_schedule);
     mod_loader->add_preinit_handler([] {
         active = false;

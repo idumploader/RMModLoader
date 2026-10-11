@@ -59,9 +59,9 @@ module ModLoader
       end
 
       def renderer_available?
-        ModLoader.respond_to?(:render_snapshot_probe_frame_mode) &&
-          ModLoader.respond_to?(:render_snapshot_probe_frame_status) &&
-          ModLoader.respond_to?(:render_snapshot_probe_optimization) &&
+        ModLoader.respond_to?(:parallel_renderer_frame_mode) &&
+          ModLoader.respond_to?(:parallel_renderer_frame_status) &&
+          ModLoader.respond_to?(:parallel_renderer_optimization) &&
           !ModLoader.fast_render_enabled
       rescue StandardError
         false
@@ -69,7 +69,7 @@ module ModLoader
 
       def renderer_mode
         return 0 unless renderer_available?
-        ModLoader.render_snapshot_probe_frame_status[/"mode"\s*:\s*(\d+)/, 1].to_i
+        ModLoader.parallel_renderer_frame_status[/"mode"\s*:\s*(\d+)/, 1].to_i
       end
 
       def parallel_rendering?; [2,3].include?(renderer_mode); end
@@ -77,7 +77,7 @@ module ModLoader
 
       def renderer_description
         if renderer_available?
-          status = ModLoader.render_snapshot_probe_frame_status
+          status = ModLoader.parallel_renderer_frame_status
           error = status[/"error"\s*:\s*"([^"\\]*)"/, 1]
           if error && !error.empty?
             label = renderer_mode == 0 ? "Renderer stopped: " : "Original renderer temporarily active: "
@@ -90,9 +90,9 @@ module ModLoader
       def change_renderer(mode, notify = true)
         return false unless renderer_available?
         # Drain before changing cache policy or replacing an active queue.
-        ok = ModLoader.render_snapshot_probe_frame_mode(0)
-        ok &&= ModLoader.render_snapshot_probe_optimization(2) if mode != 0
-        ok &&= ModLoader.render_snapshot_probe_frame_mode(mode) if mode != 0
+        ok = ModLoader.parallel_renderer_frame_mode(0)
+        ok &&= ModLoader.parallel_renderer_optimization(2) if mode != 0
+        ok &&= ModLoader.parallel_renderer_frame_mode(mode) if mode != 0
         msgbox(ModMenu.tr("Could not change the renderer. Check the ModLoader log.")) if !ok && notify
         !!ok
       end
@@ -120,38 +120,50 @@ module ModLoader
         true
       end
 
-      def pixel_limit_available?
+      def renderer_notices?; @renderer_notices == true; end
+      def renderer_notices=(enabled)
+        @renderer_notices = !!enabled
+        settings[:renderer_notices] = @renderer_notices
+        settings.commit
+        RendererNotice.clear if !@renderer_notices && defined?(RendererNotice)
+      end
+
+      def memory_limit_available?
         renderer_available? &&
-          ModLoader.respond_to?(:render_snapshot_probe_pixel_limit_mib) &&
-          ModLoader.respond_to?(:render_snapshot_probe_set_pixel_limit_mib)
+          ModLoader.respond_to?(:parallel_renderer_memory_limit_mib) &&
+          ModLoader.respond_to?(:parallel_renderer_set_memory_limit_mib)
       end
 
-      def pixel_limit_mib
-        pixel_limit_available? ? ModLoader.render_snapshot_probe_pixel_limit_mib : 128
+      def memory_limit_mib
+        memory_limit_available? ? ModLoader.parallel_renderer_memory_limit_mib : 256
       end
 
-      def save_pixel_limit(value, notify = false)
-        return false unless pixel_limit_available? && value.is_a?(Integer) &&
-          value >= 32 && value <= 256
-        ok=ModLoader.render_snapshot_probe_set_pixel_limit_mib(value)
+      def save_memory_limit(value, notify = false)
+        return false unless memory_limit_available? && value.is_a?(Integer) &&
+          value >= 32 && value <= 512
+        ok=ModLoader.parallel_renderer_set_memory_limit_mib(value)
         if ok
-          settings[:pixel_limit_mib]=value
+          settings[:memory_limit_mib]=value
           settings.commit
         elsif notify
-          msgbox(ModMenu.tr("Could not change the snapshot limit. Check the ModLoader log."))
+          msgbox(ModMenu.tr("Could not change the renderer memory limit. Check the ModLoader log."))
         end
         !!ok
       end
 
-      def pixel_limit_mib=(value); save_pixel_limit(value, true); end
+      def memory_limit_mib=(value); save_memory_limit(value, true); end
 
-      def restore_pixel_limit
-        value=settings[:pixel_limit_mib]
+      def restore_memory_limit
+        value=settings[:memory_limit_mib]
         return true if value.nil?
-        return false unless pixel_limit_available? && value.is_a?(Integer) &&
-          value >= 32 && value <= 256
-        !!ModLoader.render_snapshot_probe_set_pixel_limit_mib(value)
+        return false unless memory_limit_available? && value.is_a?(Integer) &&
+          value >= 32 && value <= 512
+        !!ModLoader.parallel_renderer_set_memory_limit_mib(value)
       end
+      alias pixel_limit_mib memory_limit_mib
+      alias pixel_limit_mib= memory_limit_mib=
+      alias save_pixel_limit save_memory_limit
+      alias restore_pixel_limit restore_memory_limit
     end
   end
 
@@ -173,12 +185,16 @@ module ModLoader
       :description => "Off keeps the game updating and repeats the last image when rendering is late. On waits for each new image and can slow game updates. Applies immediately.",
       :enabled => proc { Display.renderer_available? && Display.parallel_rendering? },
       :get => proc { Display.wait_for_frame? }, :set => proc { |v| Display.wait_for_frame = v })
-    menu.slider("Snapshot limit",
-      :description => "Maximum source pixels copied into one frame snapshot. 128 MiB by default. Higher values may help during scene transitions but use more memory. Applies now and is saved for the next launch.",
-      :enabled => proc { Display.pixel_limit_available? },
-      :min => 32, :max => 256, :step => 16,
+    menu.slider("Renderer memory limit",
+      :description => "Budget for renderer pixel buffers, cached Bitmap versions, queued frames, backgrounds and Tilemap data. 256 MiB by default. Game memory is additional. Applies now and is saved for the next launch.",
+      :enabled => proc { Display.memory_limit_available? },
+      :min => 32, :max => 512, :step => 16,
       :format => proc { |v| "#{v} MiB" },
-      :get => proc { Display.pixel_limit_mib }, :set => proc { |v| Display.pixel_limit_mib = v })
+      :get => proc { Display.memory_limit_mib }, :set => proc { |v| Display.memory_limit_mib = v })
+    menu.toggle("Renderer warnings",
+      :description => "Show a small warning when parallel rendering stops or temporarily uses the original renderer. Checks once per 60 updates; details are in the Parallel rendering description and Loader log.",
+      :enabled => proc { ModLoader.respond_to?(:parallel_renderer_health) },
+      :get => proc { Display.renderer_notices? }, :set => proc { |v| Display.renderer_notices = v })
     menu.header("Requires game restart")
     menu.choice("Render resolution",
       :description => "HRFix internal resolution. Requires HRFix and a full game restart (not F12). Higher values can improve text and high-resolution pictures, but cost performance.",
@@ -194,7 +210,8 @@ module ModLoader
   end
 
   Display.apply
-  Display.restore_pixel_limit
+  Display.renderer_notices = Display.settings[:renderer_notices] == true
+  Display.restore_memory_limit
   Display.restore_renderer
 end
 end

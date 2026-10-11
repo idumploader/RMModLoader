@@ -1,4 +1,4 @@
-#include "RenderSnapshotProbe.hpp"
+#include "ParallelRenderer.hpp"
 #include "MapFrameProbe.hpp"
 #include "ViewportEffectsHooks.hpp"
 #include "HRFixHooks.hpp"
@@ -44,9 +44,30 @@ namespace {
     // A worker must not suppress effects on the game's concurrent render walk.
     thread_local bool drawing = false;
     constexpr size_t max_nodes = 8192;
-    constexpr unsigned default_pixel_limit_mib = 128;
+    constexpr unsigned default_pixel_limit_mib = 256;
     unsigned pixel_limit_mib = default_pixel_limit_mib;
     size_t max_pixel_bytes = size_t(default_pixel_limit_mib) * 1024 * 1024;
+    std::atomic<size_t> renderer_bytes=0, renderer_peak_bytes=0;
+    struct SnapshotCapacity : std::runtime_error {
+        SnapshotCapacity() : std::runtime_error("Renderer exceeds " +
+            std::to_string(pixel_limit_mib) + " MiB memory limit") {}
+    };
+    void reserve_memory(size_t bytes) {
+        size_t used=renderer_bytes.load();
+        do {
+            if (used>max_pixel_bytes || bytes>max_pixel_bytes-used) throw SnapshotCapacity();
+        } while (!renderer_bytes.compare_exchange_weak(used,used+bytes));
+        auto peak=renderer_peak_bytes.load();
+        while (peak<used+bytes && !renderer_peak_bytes.compare_exchange_weak(peak,used+bytes)) {}
+    }
+    struct MemoryCharge {
+        size_t bytes=0;
+        MemoryCharge()=default;
+        MemoryCharge(const MemoryCharge&)=delete;
+        ~MemoryCharge() { renderer_bytes.fetch_sub(bytes); }
+        void add(size_t amount) { reserve_memory(amount); bytes+=amount; }
+        void clear() { renderer_bytes.fetch_sub(bytes); bytes=0; }
+    };
     constexpr size_t max_table_bytes = 64 * 1024 * 1024;
     bool tilemap_hrfix = false;
     using TileDraw = void (__thiscall*)(RxTilemapSprite*, Surface*, int, int, int);
@@ -156,16 +177,40 @@ namespace {
     }
 
     struct SurfaceDeleter {
-        void operator()(Surface* p) const { if (p) surface_free(p, 1); }
+        size_t bytes=0;
+        void operator()(Surface* p) const {
+            if (p) { surface_free(p, 1); renderer_bytes.fetch_sub(bytes); }
+        }
     };
     using OwnedSurface = std::unique_ptr<Surface, SurfaceDeleter>;
     using SharedSurface = std::shared_ptr<Surface>;
+    OwnedSurface make_surface(int width,int height) {
+        // HRFix expands this special strip size inside the hooked initializer.
+        // Reserve its actual storage before that initializer allocates it.
+        if (tilemap_hrfix && width==hrfix_render_width && height==41)
+            height=hrfix_render_height;
+        const size_t bytes=size_t(width)*height*4+sizeof(Surface);
+        MemoryCharge reservation;
+        reservation.add(bytes);
+        auto* memory=static_cast<Surface*>(allocate(sizeof(Surface)));
+        if (!memory) throw std::bad_alloc();
+        OwnedSurface result(surface_ctor(memory,32),SurfaceDeleter{bytes});
+        reservation.bytes=0;
+        if (!surface_init(result.get(),width,height))
+            throw std::runtime_error("Cannot allocate renderer surface");
+        return result;
+    }
     OwnedSurface rotation_scratch;
     DWORD owner_thread = 0;
     int frame_mode = 0;
     uint64_t frame_submits=0, frame_collects=0, frame_checks=0;
     uint64_t frame_repeats=0;
     SharedSurface frame_presented;
+    OwnedSurface strip_canvas;
+    bool presentation_active=false, strip_checked=false, strip_ready=false;
+    bool frame_validation=false;
+    uint64_t strip_frames=0, strip_copies=0;
+    uint64_t strip_checks=0;
     double frame_age_ms=0;
     Clock::time_point frame_last_present{};
     uint64_t frame_intervals=0, frame_intervals_over25=0, frame_intervals_over40=0, frame_skipped=0;
@@ -179,10 +224,6 @@ namespace {
     unsigned frame_capacity_backoff_ms=100;
     struct LiveViewportEffect : std::runtime_error {
         LiveViewportEffect() : std::runtime_error("Custom ViewportEffects require live rendering") {}
-    };
-    struct SnapshotCapacity : std::runtime_error {
-        SnapshotCapacity() : std::runtime_error(
-            "Snapshot exceeds " + std::to_string(pixel_limit_mib) + " MiB of source pixels") {}
     };
     int optimization = 0; // 0: baseline, 1: source cache, 2: cache + target pool
     struct CacheEntry { SharedSurface surface; size_t bytes; };
@@ -219,6 +260,14 @@ namespace {
     struct SurfaceTracking : Surface {
         static void (__thiscall Surface::* original_destroy)();
         static int (__thiscall Surface::* original_init)(int, int);
+        static DWORD (__thiscall Surface::* original_release_dc)();
+        DWORD __thiscall release_dc_hook() {
+            // Native freeze/snap_to_bitmap write through an image DC, bypassing
+            // Ruby Bitmap mutation hooks. Drop the cached version after GDI use.
+            const auto result=(this->*original_release_dc)();
+            invalidate_surface(this);
+            return result;
+        }
         void __thiscall destroy_hook() {
             invalidate_surface(this);
             (this->*original_destroy)();
@@ -230,10 +279,12 @@ namespace {
     };
     void (__thiscall Surface::* SurfaceTracking::original_destroy)() = nullptr;
     int (__thiscall Surface::* SurfaceTracking::original_init)(int, int) = nullptr;
+    DWORD (__thiscall Surface::* SurfaceTracking::original_release_dc)() = nullptr;
 
     // Never call an engine Sprite destructor on these byte copies: they were
     // not registered with the engine and do not own engine drawlist allocations.
     struct Node {
+        MemoryCharge memory;
         std::unique_ptr<unsigned char[]> data;
         std::vector<Sprite*> children;
         void* container = nullptr; // engine checked-iterator proxy -> copied vector
@@ -248,6 +299,7 @@ namespace {
         };
         std::unordered_map<const Sprite*,ViewportScale> viewport_scales;
         struct TileState {
+            MemoryCharge memory;
             RxTilemap value{};
             std::vector<int16_t> map, flags, flash;
         };
@@ -268,6 +320,7 @@ namespace {
             if (found != tilemaps.end()) return &found->second->value;
             auto owned = std::make_unique<TileState>();
             auto* state = owned.get();
+            state->memory.add(sizeof(TileState));
             state->value = *source;
             auto& copy = state->value;
             copy.viewport = nullptr;
@@ -276,6 +329,7 @@ namespace {
                 if (!data) return nullptr;
                 if (count > (max_table_bytes-table_bytes)/sizeof(int16_t))
                     throw std::runtime_error("Snapshot exceeds 64 MiB of Tilemap tables");
+                state->memory.add(count*sizeof(int16_t));
                 target.assign(data, data+count);
                 table_bytes += count*sizeof(int16_t);
                 return target.data();
@@ -328,11 +382,7 @@ namespace {
                     invalidate_surface(source);
                 }
             }
-            auto* memory = static_cast<Surface*>(allocate(sizeof(Surface)));
-            if (!memory) throw std::bad_alloc();
-            OwnedSurface target(surface_ctor(memory, 32));
-            if (!surface_init(target.get(), w, h))
-                throw std::runtime_error("Cannot allocate snapshot surface");
+            auto target=make_surface(w,h);
             const int src_stride = stride(source), dst_stride = stride(target.get());
             auto* src = pixels(source);
             auto* dst = pixels(target.get());
@@ -388,13 +438,7 @@ namespace {
                     // Native rotation preparation reads the live viewport registry.
                     // Execute it on the owner only, before copying the sprite.
                     if (!rotation_scratch) {
-                        auto* memory=static_cast<Surface*>(allocate(sizeof(Surface)));
-                        if (!memory) throw std::bad_alloc();
-                        rotation_scratch.reset(surface_ctor(memory,32));
-                        if (!surface_init(rotation_scratch.get(),1,1)) {
-                            rotation_scratch.reset();
-                            throw std::runtime_error("Cannot allocate rotation preparation target");
-                        }
+                        rotation_scratch=make_surface(1,1);
                     }
                     using Render = int (__thiscall*)(Sprite*,Surface*,RECT*);
                     auto render=reinterpret_cast<Render*>(source->vftable)[9];
@@ -410,6 +454,7 @@ namespace {
             }
             auto owned = std::make_unique<Node>();
             auto* node = owned.get();
+            node->memory.add(bytes+sizeof(Node));
             node->data = std::make_unique<unsigned char[]>(bytes);
             std::memcpy(node->data.get(), source, vt == 0x1a91ec ? sizeof(RxTilemapSprite) : bytes);
             nodes.push_back(std::move(owned));
@@ -426,11 +471,7 @@ namespace {
                 if (w*h>int64_t((max_pixel_bytes-pixel_bytes)/4))
                     throw SnapshotCapacity();
                 pixel_bytes+=size_t(w*h)*4;
-                auto* memory=static_cast<Surface*>(allocate(sizeof(Surface)));
-                if (!memory) throw std::bad_alloc();
-                OwnedSurface target(surface_ctor(memory,32));
-                if (!surface_init(target.get(),int(w),int(h)))
-                    throw std::runtime_error("Cannot allocate snapshot viewport surface");
+                auto target=make_surface(int(w),int(h));
                 viewport_scales.emplace(copy,ViewportScale{source_width,source_height,std::move(target),scale_attrs});
             }
 
@@ -440,6 +481,7 @@ namespace {
                 (end - begin) / sizeof(Sprite*) > max_nodes || (!begin && end))
                 throw std::runtime_error("Invalid child range");
             const size_t count = (end - begin) / sizeof(Sprite*);
+            node->memory.add((count+1)*sizeof(Sprite*));
             // Keep a real address even for an empty range (engine iterator checks).
             node->children.resize(count + 1, nullptr);
             for (size_t i = 0; i < count; ++i)
@@ -532,7 +574,7 @@ namespace {
             if (frame_mode && !allow_frame_mode)
                 throw std::runtime_error("Disable automatic frame mode before manual snapshot operations");
             if (GetCurrentThreadId() != owner_thread)
-                throw std::runtime_error("Snapshot probe must run on the game thread");
+                throw std::runtime_error("Parallel renderer must run on the game thread");
             last_error.clear();
             action();
             return ruby_true;
@@ -587,7 +629,9 @@ namespace {
         SharedSurface expected;
         std::unique_ptr<Snapshot> tree;
         SharedSurface target;
-        std::vector<unsigned char> background;
+        MemoryCharge background_memory;
+        std::unique_ptr<unsigned char[]> background;
+        size_t background_bytes=0;
         unsigned char* target_pixels = nullptr;
         int width = 0, height = 0, pitch = 0, repeats = 0;
         std::atomic<int> completed{0};
@@ -613,7 +657,7 @@ namespace {
             for (int i = 0; i < work.repeats; ++i) {
                 for (int y = 0; y < work.height; ++y)
                     std::memcpy(work.target_pixels + ptrdiff_t(y) * work.pitch,
-                        work.background.data() + size_t(y) * work.width * 4, size_t(work.width) * 4);
+                        work.background.get() + size_t(y) * work.width * 4, size_t(work.width) * 4);
                 draw(work.tree->nodes.front()->get(), work.target.get(),work.tree.get());
                 work.completed.store(i + 1, std::memory_order_relaxed);
             }
@@ -753,13 +797,19 @@ namespace {
         next->height = next->target->info.bitmap->bmiHeader.biHeight;
         next->pitch = stride(next->target.get());
         next->target_pixels = pixels(next->target.get());
-        next->background.resize(size_t(next->width) * next->height * 4);
+        const size_t background_bytes=size_t(next->width)*next->height*4;
+        if (next->background_bytes!=background_bytes) {
+            next->background.reset(); next->background_memory.clear(); next->background_bytes=0;
+            next->background_memory.add(background_bytes);
+            next->background=std::make_unique<unsigned char[]>(background_bytes);
+            next->background_bytes=background_bytes;
+        }
         const auto* src = pixels(source);
         const int src_pitch = stride(source);
         if (!src || (src_pitch > -next->width * 4 && src_pitch < next->width * 4))
             throw std::runtime_error("Invalid template pixel layout");
         for (int y = 0; y < next->height; ++y)
-            std::memcpy(next->background.data() + size_t(y) * next->width * 4,
+            std::memcpy(next->background.get() + size_t(y) * next->width * 4,
                 src + ptrdiff_t(y) * src_pitch, size_t(next->width) * 4);
         next->repeats = repeats;
         next->completed.store(0);
@@ -783,6 +833,13 @@ namespace {
             frame_mode=0;
             discard_worker(); snapshot.reset();
             frame_presented.reset(); frame_repeats=0; frame_age_ms=0;
+            strip_canvas.reset(); strip_checked=strip_ready=false;
+            strip_frames=strip_copies=0;
+            strip_checks=0;
+            if (!value) {
+                delete worker_queue; worker_queue=nullptr;
+                rotation_scratch.reset(); clear_surface_cache();
+            }
             frame_last_present={}; frame_intervals=frame_intervals_over25=frame_intervals_over40=frame_skipped=0;
             frame_interval_ms=frame_interval_max_ms=0;
             frame_submits=frame_collects=frame_checks=0;
@@ -801,13 +858,19 @@ namespace {
     RubyValue __cdecl pixel_limit_set_api(RubyValue, RubyValue value) {
         return attempt([&] {
             const int mib=rb_parse_int(value);
-            if (mib<32 || mib>256)
-                throw std::runtime_error("Expected snapshot pixel limit 32..256 MiB");
+            if (mib<32 || mib>512)
+                throw std::runtime_error("Expected renderer memory limit 32..512 MiB");
             if (GetCurrentThreadId()!=owner_thread)
-                throw std::runtime_error("Snapshot pixel limit must be changed on the game thread");
+                throw std::runtime_error("Renderer memory limit must be changed on the game thread");
             pixel_limit_mib=static_cast<unsigned>(mib);
             max_pixel_bytes=size_t(pixel_limit_mib)*1024*1024;
-            if (cache_bytes>max_pixel_bytes) clear_surface_cache();
+            if (renderer_bytes.load()>max_pixel_bytes) {
+                discard_worker();
+                frame_presented.reset(); strip_canvas.reset(); snapshot.reset();
+                delete worker_queue; worker_queue=nullptr;
+                clear_surface_cache(); rotation_scratch.reset();
+                strip_checked=strip_ready=false;
+            }
             frame_retry_at={}; // a raised limit may allow the next frame immediately
             frame_capacity_backoff_ms=100;
         },true);
@@ -824,6 +887,10 @@ namespace {
             {"fallback",frame_fallback},{"fallback_frames",frame_fallbacks},
             {"capacity_fallback",frame_capacity_fallback},{"capacity_backoff_ms",frame_capacity_backoff_ms},
             {"pixel_limit_mib",pixel_limit_mib},
+            {"memory_limit_mib",pixel_limit_mib},{"memory_bytes",renderer_bytes.load()},
+            {"memory_peak_bytes",renderer_peak_bytes.load()},{"worker_running",worker_queue!=nullptr},
+            {"validation",frame_validation},{"strip_frames",strip_frames},{"strip_copies",strip_copies},
+            {"strip_checks",strip_checks},
             {"source_copied_bytes",source_copied_bytes},{"cache_hits",cache_hits},{"cache_misses",cache_misses},
             {"overlay_ready",steam_overlay_ready()},{"overlay_frames",steam_overlay_frame_count()},
             {"overlay_ms",steam_overlay_render_ms()},
@@ -1023,7 +1090,7 @@ namespace {
             {"optimization", optimization}, {"source_copied_bytes", source_copied_bytes},
             {"cache_hits", cache_hits}, {"cache_misses", cache_misses}, {"cache_bytes", cache_bytes},
             {"target_reuses", target_reuses},
-            {"mode", job ? "worker_probe" : "synchronous_probe"}, {"captured", bool(snapshot)},
+            {"mode", job ? "worker" : "synchronous"}, {"captured", bool(snapshot)},
             {"worker_pending", job != nullptr}, {"worker_done", done},
             {"worker_completed", job ? job->completed.load(std::memory_order_relaxed) : 0},
             {"worker_repeats", job ? job->repeats : 0},
@@ -1041,13 +1108,15 @@ namespace {
             {"table_bytes", snapshot ? snapshot->table_bytes : 0},
             {"pixel_bytes", snapshot ? snapshot->pixel_bytes : 0},
             {"pixel_limit_mib",pixel_limit_mib},
+            {"memory_limit_mib",pixel_limit_mib},{"memory_bytes",renderer_bytes.load()},
+            {"memory_peak_bytes",renderer_peak_bytes.load()},{"worker_running",worker_queue!=nullptr},
             {"capture_ms", capture_ms}, {"draw_ms", draw_ms}, {"error", last_error}
         }.dump();
         return rb_str_new(text.data(), static_cast<long>(text.size()));
     }
 }
 
-bool render_snapshot_probe_drawing() { return drawing; }
+bool parallel_renderer_drawing() { return drawing; }
 
 bool render_snapshot_viewport_scale(const Sprite* node,int& width,int& height,Surface*& target,const void*& attributes) {
     if (!drawing_snapshot) return false;
@@ -1058,13 +1127,24 @@ bool render_snapshot_viewport_scale(const Sprite* node,int& width,int& height,Su
     return true;
 }
 
-bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) {
+static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) {
     if (!frame_mode || GetCurrentThreadId()!=owner_thread) return false;
     // A transition can briefly keep the map and battle render trees alive.
     // Retry an oversized snapshot after a short pause, without recopying up to
     // 128 MiB on every frame while both trees coexist.
-    if (frame_capacity_fallback && Clock::now()<frame_retry_at) return false;
+    if (frame_capacity_fallback && Clock::now()<frame_retry_at) {
+        ++frame_fallbacks;
+        return false;
+    }
     try {
+        const auto& size=dest->info.bitmap->bmiHeader;
+        const auto* previous=worker_queue ? worker_queue->front() : nullptr;
+        if ((frame_presented && (frame_presented->info.bitmap->bmiHeader.biWidth!=size.biWidth ||
+             frame_presented->info.bitmap->bmiHeader.biHeight!=size.biHeight)) ||
+            (previous && (previous->width!=size.biWidth || previous->height!=size.biHeight))) {
+            discard_worker(); frame_presented.reset();
+            delete worker_queue; worker_queue=nullptr;
+        }
         if (screen!=(*rgss_game)->screen || x || y ||
             (rect && std::memcmp(rect,&screen->rect,sizeof(RECT))))
             throw std::runtime_error("Parallel rendering requires a full Screen draw");
@@ -1132,7 +1212,7 @@ bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) 
                 auto job=prepare_surface_job(dest,1);
                 job->captured_at=Clock::now();
                 job->tree=capture_tree(ruby_nil);
-                if (frame_submits<6) {
+                if (frame_validation && frame_submits<6) {
                     Snapshot validation;
                     validation.copy_surface(dest);
                     job->expected=std::move(validation.surfaces.at(dest));
@@ -1161,7 +1241,7 @@ bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) 
         const bool priming=worker.count==0;
         auto job=prepare_surface_job(dest,1);
         job->tree=capture_tree(ruby_nil);
-        if (frame_submits<6) {
+        if (frame_validation && frame_submits<6) {
             Snapshot validation;
             validation.copy_surface(dest);
             job->expected=std::move(validation.surfaces.at(dest));
@@ -1228,7 +1308,99 @@ bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) 
         }
         discard_worker();
         frame_presented.reset(); frame_last_present={};
+        if (capacity || frame_mode==0) {
+            snapshot.reset(); strip_canvas.reset(); strip_ready=false;
+            delete worker_queue; worker_queue=nullptr;
+            clear_surface_cache(); rotation_scratch.reset();
+        }
         return false; // restore normal live rendering on failure
+    }
+}
+
+void begin_snapshot_presentation() {
+    presentation_active=true;
+    strip_checked=strip_ready=false;
+}
+void end_snapshot_presentation(HDC target,int left,int top,int result) {
+    presentation_active=false;
+    if (!frame_validation || !strip_ready || !strip_canvas || !target || !result || strip_checks>=6) return;
+    try {
+        const int width=strip_canvas->info.bitmap->bmiHeader.biWidth;
+        const int height=strip_canvas->info.bitmap->bmiHeader.biHeight;
+        auto actual=make_surface(width,height);
+        if (!BitBlt(actual->dc,0,0,width,height,target,left,top,SRCCOPY))
+            throw std::runtime_error("Cannot read assembled strip frame for validation");
+        GdiFlush();
+        auto* a=pixels(actual.get()); const auto* b=pixels(strip_canvas.get());
+        const int ap=stride(actual.get()), bp=stride(strip_canvas.get());
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x)
+            if (std::memcmp(a+ptrdiff_t(y)*ap+x*4,b+ptrdiff_t(y)*bp+x*4,3))
+                throw std::runtime_error("Assembled strip pixels differ from the full frame");
+        ++strip_checks;
+    } catch (const std::exception& error) {
+        frame_error=error.what(); frame_mode=0;
+        discard_worker(); snapshot.reset(); frame_presented.reset();
+        strip_canvas.reset(); strip_ready=false;
+        delete worker_queue; worker_queue=nullptr;
+        clear_surface_cache(); rotation_scratch.reset();
+        mod_loader->log_warning("Parallel renderer validation failed: {}",frame_error);
+    }
+}
+
+bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) {
+    if (!frame_mode || GetCurrentThreadId()!=owner_thread) return false;
+    const auto& full=screen->rect;
+    const int width=full.right-full.left, height=full.bottom-full.top;
+    const auto& info=dest->info.bitmap->bmiHeader;
+    const bool partial=rect && (std::memcmp(rect,&full,sizeof(RECT)) ||
+        info.biWidth!=width || info.biHeight!=height);
+    if (!partial) return render_snapshot_full_frame(screen,dest,x,y,rect);
+    if (!presentation_active || x || y) return false;
+    try {
+        if (!strip_checked) {
+            strip_checked=true;
+            if (!strip_canvas || strip_canvas->info.bitmap->bmiHeader.biWidth!=width ||
+                strip_canvas->info.bitmap->bmiHeader.biHeight!=height) {
+                strip_canvas.reset();
+                strip_canvas=make_surface(width,height);
+                auto* data=pixels(strip_canvas.get());
+                const int pitch=stride(strip_canvas.get());
+                for (int row=0;row<height;++row) std::memset(data+ptrdiff_t(row)*pitch,0,size_t(width)*4);
+            }
+            strip_ready=render_snapshot_full_frame(screen,strip_canvas.get(),0,0,&screen->rect);
+            if (strip_ready) ++strip_frames;
+        }
+        if (!strip_ready) return false;
+        const int left=rect->left-full.left, top=rect->top-full.top;
+        const int w=rect->right-rect->left, h=rect->bottom-rect->top;
+        if (left<0 || top<0 || w<0 || h<0 || left+w>width || top+h>height ||
+            w>info.biWidth || h>info.biHeight) return false;
+        invalidate_surface(dest);
+        const auto copy_start=Clock::now();
+        auto* out=pixels(dest);
+        const auto* source=pixels(strip_canvas.get());
+        const int pitch=stride(dest), source_pitch=stride(strip_canvas.get());
+        for (int row=0;row<h;++row)
+            std::memcpy(out+ptrdiff_t(row)*pitch,source+ptrdiff_t(top+row)*source_pitch+size_t(left)*4,size_t(w)*4);
+        ++strip_copies;
+        frame_copy_ms+=elapsed(copy_start);
+        return true;
+    } catch (const std::exception& error) {
+        frame_error=error.what();
+        const bool capacity=dynamic_cast<const SnapshotCapacity*>(&error)!=nullptr;
+        frame_capacity_fallback=frame_fallback=capacity && (frame_mode==2 || frame_mode==3);
+        if (frame_fallback) {
+            ++frame_fallbacks;
+            frame_retry_at=Clock::now()+std::chrono::milliseconds(frame_capacity_backoff_ms);
+            frame_capacity_backoff_ms=(std::min)(frame_capacity_backoff_ms*2u,2000u);
+        } else {
+            frame_mode=0;
+            mod_loader->log_warning("Parallel renderer disabled: {}",frame_error);
+        }
+        discard_worker(); snapshot.reset(); frame_presented.reset(); strip_canvas.reset();
+        delete worker_queue; worker_queue=nullptr;
+        clear_surface_cache(); rotation_scratch.reset();
+        return false;
     }
 }
 
@@ -1238,17 +1410,28 @@ RenderFrameCounters render_frame_counters() {
             frame_submit_ms, frame_copy_ms, frame_wait_ms, frame_worker_ms};
 }
 
-void finish_render_snapshot_probe() {
+void finish_parallel_renderer() {
     reset_map_frame_probe();
     frame_mode=0;
     frame_fallback=false;
     frame_capacity_fallback=false; frame_retry_at={}; frame_capacity_backoff_ms=100;
     rotation_scratch.reset();
     frame_presented.reset();
+    strip_canvas.reset(); strip_checked=strip_ready=false; presentation_active=false;
     delete worker_queue; worker_queue = nullptr; snapshot.reset(); clear_surface_cache();
 }
 
-void apply_render_snapshot_probe() {
+template<typename R,typename... A>
+void register_renderer_api(std::string_view legacy,R(__cdecl* function)(RubyValue,A...)) {
+    std::string name="parallel_renderer";
+    name+=legacy.substr(std::string_view("render_snapshot_probe").size());
+    const auto pixel=name.find("pixel_limit");
+    if (pixel!=std::string::npos) name.replace(pixel,11,"memory_limit");
+    mod_loader->register_ruby_method(name,function);
+    mod_loader->register_ruby_method(legacy,function);
+}
+
+void apply_parallel_renderer() {
     const auto* fast = mod_loader->get_config().get("fast_render");
     if (fast && fast->get<bool>()) {
         return;
@@ -1282,38 +1465,48 @@ void apply_render_snapshot_probe() {
     mod_loader->hook_function(0x6a90, &set_pixel_hook, &original_set_pixel);
     mod_loader->hook_method(0x10b2d0, &SurfaceTracking::destroy_hook, &SurfaceTracking::original_destroy);
     mod_loader->hook_method(0x10b3b0, &SurfaceTracking::init_hook, &SurfaceTracking::original_init);
+    mod_loader->hook_method(0x10b720, &SurfaceTracking::release_dc_hook, &SurfaceTracking::original_release_dc);
     mod_loader->add_preinit_handler([] {
         owner_thread = GetCurrentThreadId();
-        finish_render_snapshot_probe();
+        finish_parallel_renderer();
         snapshot.reset(); // F12 must release the previous run's owned resources
         last_error.clear();
         capture_ms = draw_ms = 0;
         viewport_class = eval_rb_cstr_noerr("Viewport");
         bitmap_class = eval_rb_cstr_noerr("Bitmap");
-        mod_loader->register_ruby_method("render_snapshot_probe_capture", capture_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_draw", draw_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_reference", reference_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_clear", clear_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_status", status_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_start", start_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_collect", collect_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_submit", submit_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_optimization", optimization_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_invalidate", invalidate_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_pixels_equal", pixels_equal_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_snapshot_benchmark", snapshot_benchmark_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_original_benchmark", original_benchmark_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_frame_mode", frame_mode_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_frame_status", frame_status_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_pixel_limit_mib", pixel_limit_get_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_set_pixel_limit_mib", pixel_limit_set_api);
-        mod_loader->register_ruby_method("render_snapshot_probe_frame_barrier", +[](RubyValue) -> RubyValue {
+        register_renderer_api("render_snapshot_probe_capture", capture_api);
+        register_renderer_api("render_snapshot_probe_draw", draw_api);
+        register_renderer_api("render_snapshot_probe_reference", reference_api);
+        register_renderer_api("render_snapshot_probe_clear", clear_api);
+        register_renderer_api("render_snapshot_probe_status", status_api);
+        register_renderer_api("render_snapshot_probe_start", start_api);
+        register_renderer_api("render_snapshot_probe_collect", collect_api);
+        register_renderer_api("render_snapshot_probe_submit", submit_api);
+        register_renderer_api("render_snapshot_probe_optimization", optimization_api);
+        register_renderer_api("render_snapshot_probe_invalidate", invalidate_api);
+        register_renderer_api("render_snapshot_probe_pixels_equal", pixels_equal_api);
+        register_renderer_api("render_snapshot_probe_snapshot_benchmark", snapshot_benchmark_api);
+        register_renderer_api("render_snapshot_probe_original_benchmark", original_benchmark_api);
+        register_renderer_api("render_snapshot_probe_frame_mode", frame_mode_api);
+        register_renderer_api("render_snapshot_probe_frame_status", frame_status_api);
+        mod_loader->register_ruby_method("parallel_renderer_health", +[](RubyValue) -> RubyValue {
+            // No status JSON or heap allocation on the notification polling path.
+            return rb_make_number(frame_error.empty() ? 0 : frame_mode==0 ? 2 : frame_capacity_fallback ? 3 : 1);
+        });
+        mod_loader->register_ruby_method("parallel_renderer_validation", +[](RubyValue, RubyValue enabled) -> RubyValue {
+            return attempt([&] {
+                frame_validation=enabled==ruby_true;
+            },true);
+        });
+        register_renderer_api("render_snapshot_probe_pixel_limit_mib", pixel_limit_get_api);
+        register_renderer_api("render_snapshot_probe_set_pixel_limit_mib", pixel_limit_set_api);
+        register_renderer_api("render_snapshot_probe_frame_barrier", +[](RubyValue) -> RubyValue {
             return attempt([] {
                 if (frame_mode) { discard_worker(); frame_presented.reset(); frame_last_present={}; }
             },true);
         });
-        mod_loader->register_ruby_method("render_snapshot_probe_finish", +[](RubyValue) -> RubyValue {
-            return attempt([] { finish_render_snapshot_probe(); },true);
+        register_renderer_api("render_snapshot_probe_finish", +[](RubyValue) -> RubyValue {
+            return attempt([] { finish_parallel_renderer(); },true);
         });
     });
     mod_loader->log_info("Parallel rendering support ready\n");

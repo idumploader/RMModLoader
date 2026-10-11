@@ -32,7 +32,7 @@ module RenderSnapshotSmoke
   end
 
   def self.check_case(mode, worker = false)
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     resources = []
     begin
       vp = Viewport.new(8, 6, 112, 80)
@@ -163,7 +163,7 @@ module RenderSnapshotSmoke
   end
 
   def self.check_rejection
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     vp = Viewport.new(0, 0, 32, 32)
     source = Bitmap.new(8, 8)
     sprite = Sprite.new(vp)
@@ -199,7 +199,7 @@ module RenderSnapshotSmoke
   end
 
   def self.run
-    raise "snapshot probe unavailable" unless ModLoader::RenderSnapshotProbe.available?
+    raise "snapshot probe unavailable" unless ModLoader::ParallelRenderer.available?
     [:plain, :transform, :wave, :tone, :empty].each { |mode| check_case(mode) }
     check_rejection
     puts "Render snapshot native smoke passed"
@@ -207,7 +207,7 @@ module RenderSnapshotSmoke
   end
 
   def self.run_worker
-    raise "worker API unavailable" unless ModLoader.respond_to?(:render_snapshot_probe_start)
+    raise "worker API unavailable" unless ModLoader.respond_to?(:parallel_renderer_start)
     [:plain, :transform, :wave, :tone, :empty].each { |mode| check_case(mode, true) }
     # clear joins an unfinished job; a subsequent capture/start must work.
     vp = Viewport.new(0, 0, 32, 32)
@@ -215,13 +215,13 @@ module RenderSnapshotSmoke
     begin
       Graphics.update
       3.times do
-        ModLoader::RenderSnapshotProbe.capture(vp)
-        ModLoader::RenderSnapshotProbe.start(bitmap, 10000)
-        ModLoader::RenderSnapshotProbe.clear
-        raise "clear retained worker" unless ModLoader::RenderSnapshotProbe.status.include?('"worker_pending":false')
+        ModLoader::ParallelRenderer.capture(vp)
+        ModLoader::ParallelRenderer.start(bitmap, 10000)
+        ModLoader::ParallelRenderer.clear
+        raise "clear retained worker" unless ModLoader::ParallelRenderer.status.include?('"worker_pending":false')
       end
     ensure
-      ModLoader::RenderSnapshotProbe.clear
+      ModLoader::ParallelRenderer.clear
       bitmap.dispose
       vp.dispose
     end
@@ -230,7 +230,7 @@ module RenderSnapshotSmoke
   end
 
   def self.run_queue
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     resources = []
     begin
       vp = Viewport.new(0, 0, 32, 32)
@@ -315,7 +315,7 @@ module RenderSnapshotSmoke
 
   # Synthetic CPU render/logic throughput, not game FPS or screen presentation.
   def self.benchmark_queue(frames = 40)
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     resources = []
     begin
       vp = Viewport.new(0, 0, 640, 480)

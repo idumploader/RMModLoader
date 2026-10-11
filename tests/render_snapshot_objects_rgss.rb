@@ -1,6 +1,7 @@
 module RenderSnapshotObjects
   def self.run
-    probe=ModLoader::RenderSnapshotProbe
+    ModLoader.parallel_renderer_validation(true)
+    probe=ModLoader::ParallelRenderer
     resources=[]
     begin
       vp=Viewport.new(5,9,180,140); resources<<vp
@@ -34,18 +35,18 @@ module RenderSnapshotObjects
         puts "Rotation mode=#{mode}: angle/zoom/mirror/scroll/wave/tone/cache mutation PASS"
       end
       [2,3].each do |mode|
-        raise probe.status unless ModLoader.render_snapshot_probe_frame_mode(mode)
+        raise probe.status unless ModLoader.parallel_renderer_frame_mode(mode)
         30.times do |i|
           sprite.angle=i*13+5
           vp.ox=i; vp.oy=-i
           Graphics.update
         end
-        state=ModLoader.render_snapshot_probe_frame_status
+        state=ModLoader.parallel_renderer_frame_status
         raise state unless state.include?('"checks":6') && state.include?('"error":""') && state.include?("\"mode\":#{mode}")
         puts "Rotation automatic #{mode} PASS #{state}"
-        ModLoader.render_snapshot_probe_frame_barrier
+        ModLoader.parallel_renderer_frame_barrier
         raise 'barrier left an old frame' unless probe.status.include?('"queue_depth":0')
-        ModLoader.render_snapshot_probe_frame_mode(0)
+        ModLoader.parallel_renderer_frame_mode(0)
       end
       sprite.angle=43; Graphics.update
       frozen=blank.clone; resources<<frozen
@@ -98,7 +99,7 @@ module RenderSnapshotObjects
       RenderSnapshotTilemap.equal!(actual,expected,'Window after original disposal/GC')
       puts 'Window disposal/GC PASS'
     ensure
-      ModLoader.render_snapshot_probe_frame_mode(0)
+      ModLoader.parallel_renderer_frame_mode(0)
       probe.clear
       resources.reverse_each { |r| r.dispose unless r.disposed? }
     end

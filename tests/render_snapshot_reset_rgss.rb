@@ -1,12 +1,13 @@
 module RenderSnapshotReset
   def self.run
-    probe=ModLoader::RenderSnapshotProbe
+    ModLoader.parallel_renderer_validation(true)
+    probe=ModLoader::ParallelRenderer
     $snapshot_reset_runs=($snapshot_reset_runs || 0)+1
     puts "RESET iteration=#{$snapshot_reset_runs} #{probe.status}"
     if $snapshot_reset_runs>1
       state=probe.status
       raise state unless state.include?('"queue_depth":0') && state.include?('"captured":false')
-      raise 'automatic mode survived reset' unless ModLoader.render_snapshot_probe_frame_status.include?('"mode":0')
+      raise 'automatic mode survived reset' unless ModLoader.parallel_renderer_frame_status.include?('"mode":0')
     end
     vp=Viewport.new(0,0,160,120)
     sprite=Sprite.new(vp)
@@ -22,9 +23,9 @@ module RenderSnapshotReset
       # Same exception handled by native rgss_main for F12. Do not rescue here.
       raise RGSSReset
     end
-    ModLoader.render_snapshot_probe_frame_mode(3)
+    ModLoader.parallel_renderer_frame_mode(3)
     30.times { Graphics.update }
-    state=ModLoader.render_snapshot_probe_frame_status
+    state=ModLoader.parallel_renderer_frame_status
     raise state unless state.include?('"checks":6') && state.include?('"mode":3') && state.include?('"error":""')
     puts "RESET recovered automatic rotation PASS #{state}"
     puts 'RESET normal exit with pending automatic frame'

@@ -46,21 +46,22 @@ A mod loader for **RPG Maker VX Ace** — allows you to execute custom Ruby scri
 
 With `fast_render: false` in `mod_loader/mod_loader.json`, open **Display → Rendering**
 and enable **Parallel rendering**. The selection, **Wait for new frame**, and the
-snapshot memory limit are saved. F12 clears the old worker and restores the
+renderer memory limit are saved. F12 clears the old worker and restores the
 saved settings before the next scene starts. Parallel rendering may temporarily
 use the original renderer for unsupported ViewportEffects or when a frame
-exceeds the snapshot memory limit; it resumes when the condition ends. Other
+exceeds the renderer memory limit; it resumes when the condition ends. Other
 renderer errors disable the mode and appear in its Display description and
 the Loader log. Turning Parallel rendering off restores the original renderer.
 
 The Ruby methods below expose the snapshot engine for diagnostics and testing.
-Their `probe` names are retained for compatibility with existing scripts.
+The canonical native API uses `parallel_renderer_*`; old `render_snapshot_probe_*`
+methods and the `RenderSnapshotProbe` Ruby alias remain available.
 
-With the matching x86 DLL and `996 - RenderSnapshotProbe.rb`, the methods can
+With the matching x86 DLL and `996 - ParallelRenderer.rb`, the methods can
 also capture and draw a snapshot explicitly:
 
 ```ruby
-probe = ModLoader::RenderSnapshotProbe
+probe = ModLoader::ParallelRenderer
 Graphics.update
 probe.capture(viewport)
 probe.start(template_bitmap) # copies the template; returns without waiting for rendering
@@ -113,9 +114,13 @@ their destinations. Native extensions that write pixels outside these paths
 must call `probe.invalidate(bitmap)` after writing, before submitting a frame,
 or use mode `0`. This is not automatic tracking of arbitrary native writes.
 
-The cache retains at most 128 MiB of current source copies; exceeding that budget
-evicts the cache. Copies still owned by snapshots and output buffers are additional
-memory. `clear` drains jobs but keeps the cache and reusable targets. Switching
+The shared renderer budget defaults to 256 MiB and permits 32–512 MiB. It counts
+pixel buffers, cached versions (including versions retained by pending frames),
+queued backgrounds, snapshot nodes and Tilemap tables. Game allocations, thread
+stacks and allocator/container overhead are additional; this is not a process
+memory cap. `ModLoader::ParallelRenderer.memory_limit_mib = 192` changes and saves
+the same setting as Display. Old test-build settings are not migrated.
+`clear` drains jobs but keeps the cache and reusable targets. Switching
 mode clears both and resets counters; it rejects pending frames. Target size
 changes reallocate storage. The background still gets copied every submission,
 and collect still copies the completed image into a Ruby Bitmap.
@@ -142,22 +147,25 @@ use the complete native Screen tree, preserving its draw order and background.
 Every descendant must be supported; unsupported nodes reject the capture.
 
 For direct Ruby control of the frame loop, call
-`ModLoader.render_snapshot_probe_frame_mode(mode)`:
+`ModLoader.parallel_renderer_frame_mode(mode)`:
 
-- `0`: normal rendering (default); drains pending snapshot work.
+- `0`: normal rendering (default); drains pending work and releases the worker,
+  cache and reusable renderer buffers.
 - `1`: capture and synchronously draw a Screen snapshot inside Graphics.update.
 - `2`: enqueue the current Screen and copy the previous result into the regular
   screen target. The engine then presents it normally. One render of latency is
   introduced; RGSS frame skipping and FPS pacing remain active. The first frame
   uses normal rendering to prime the queue.
-- `3`: poll one in-flight Screen snapshot without waiting. Present a completed
-  result when available; otherwise repeat the last completed image. Capture a
-  new snapshot only after collecting the previous job, so stale pending frames
-  do not accumulate. A synchronous image bootstraps the first presentation.
+- `3`: poll the bounded queue without waiting. Present the newest completed
+  result and discard older completed results; otherwise repeat the last image.
+  Submit while a slot is available, up to two outstanding jobs.
+  A synchronous image bootstraps the first presentation.
   The retained surface cannot be reused by the worker until it is replaced.
 
-The first six queued frames are checked pixel-for-pixel against references;
-benchmark only after warmup. `render_snapshot_probe_frame_status` reports mode,
+Reference validation is off during ordinary gameplay. Explicit diagnostics can
+enable it with `ModLoader::ParallelRenderer.validation = true`: the first six
+queued frames are then checked pixel-for-pixel; benchmark after warmup.
+`parallel_renderer_frame_status` reports mode,
 submissions, collections, checks, capture/submission, wait/copy and worker time,
 cache counters and any error. Modes 2 and 3 temporarily use normal rendering for
 custom ViewportEffects, reports `fallback=true` / `fallback_frames`, and resumes
@@ -173,7 +181,7 @@ it before the next scene starts.
 
 Mode 3 additionally reports `repeated_frames` and cumulative `age_ms` from
 snapshot capture to collection (divide by `collects`; this is not end-to-end
-input latency). Count new images using collections, not Screen render calls:
+input latency). Count new images using `collects - skipped_results`, not Screen render calls:
 the latter include repeated images. Normal mode-3 updates never wait for a
 job, but shutdown, switching modes and error fallback still drain pending work.
 Compare with `.tools/run-nonblocking-matrix.py`; select a new artifact prefix
@@ -199,11 +207,20 @@ For installation, use the matching x86 DLL and scripts, set `fast_render` to
 - **Wait for new frame** selects waiting (mode 2) or nonblocking (mode 3).
   Default is Off; this preference is saved. Available only while parallel
   rendering is on.
+- **Renderer memory limit** changes the shared budget, 32–512 MiB in steps of
+  16 MiB, default 256 MiB; the setting is saved.
+- **Renderer warnings** is off by default. When enabled it polls one integer
+  every 60 Graphics updates and displays a small warning during effect/memory
+  fallback or after an error stops the renderer. It redraws only when the state
+  changes. Details remain in Display and the Loader log.
+
+Both HRFix full-frame rendering and the original strip presentation are supported.
+Without HRFix, all strips of one presentation use the same completed snapshot.
 
 Controls are disabled when `fast_render` is on or the native support is missing.
 The displayed On/Off state follows the native renderer, including error/reset.
 The console API remains available for diagnostics: inspect
-`ModLoader.render_snapshot_probe_frame_status` for errors/fallback.
+`ModLoader.parallel_renderer_frame_status` for errors/fallback.
 Compare walking/camera response, map/menu transitions and long sessions manually.
 
 Tilemap snapshots deep-copy map_data, flags and flash_data (64 MiB table limit),
@@ -232,9 +249,9 @@ captures the actual Spriteset_Map viewport1, including Plane nodes, and compares
 reference/snapshot pixels plus queued replay during live scene updates. Other
 viewports and final screen presentation are not part of that comparison.
 
-`render_snapshot_probe_snapshot_benchmark(viewport, bitmap, repeats)` benchmarks
+`parallel_renderer_snapshot_benchmark(viewport, bitmap, repeats)` benchmarks
 clear + drawing the previously captured tree, with the same native timer as
-`render_snapshot_probe_original_benchmark`. Both report `original_*` timing
+`parallel_renderer_original_benchmark`. Both report `original_*` timing
 fields for historical compatibility; the caller must label the tested mode.
 These exclude snapshot capture, submit/collect, logic and presentation.
 

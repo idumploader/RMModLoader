@@ -18,6 +18,7 @@ namespace rm_modloader {
     static bool s_overlay_ready=false;
     static uint64_t s_overlay_frames=0;
     static double s_overlay_ms=0;
+    static thread_local bool s_presenting=false;
 
     uint64_t steam_overlay_frame_count() { return s_overlay_frames; }
     double steam_overlay_render_ms() { return s_overlay_ms; }
@@ -63,14 +64,26 @@ namespace rm_modloader {
     }
 
     struct ScreenHook : Screen {
+        static int(__thiscall Screen::* original_update)(int target, int vsync);
         static int(__thiscall Screen::* original_draw)(HDC target, int left, int top);
+
+        int __thiscall update_hook(int target, int vsync) {
+            struct Scope {
+                bool previous=s_presenting;
+                Scope() { s_presenting=true; }
+                ~Scope() { s_presenting=previous; }
+            } scope;
+            return (this->*original_update)(target,vsync);
+        }
 
         int __thiscall draw_hook(HDC target, int left, int top) {
             // RGSS draws the screen into a small strip and copies it to target
             // repeatedly. This outer call ends after every strip has reached
             // target, while its DC is still valid and before presentation.
             int result=(this->*original_draw)(target,left,top);
-            if (!result || !s_overlay_ready || !target) return result;
+            // 0x10FB40 is also used by freeze and snap_to_bitmap. Only the
+            // native update_screen entry presents to the player.
+            if (!result || !s_presenting || !s_overlay_ready || !target) return result;
             const int width=rect.right-rect.left;
             const int height=rect.bottom-rect.top;
             if (width<=0 || height<=0 || !ensure_frame_buffer(target,width,height)) return result;
@@ -94,6 +107,7 @@ namespace rm_modloader {
     };
 
     int(__thiscall Screen::* ScreenHook::original_draw)(HDC target, int left, int top)=nullptr;
+    int(__thiscall Screen::* ScreenHook::original_update)(int target, int vsync)=nullptr;
 
 	void apply_steam_overlay_hooks() {
 		auto steam_overlay_config = mod_loader->get_config().get("steam_overlay");
@@ -110,6 +124,7 @@ namespace rm_modloader {
 			}
 
             s_overlay_ready=true;
+            mod_loader->hook_method(0x10E660, &ScreenHook::update_hook, &ScreenHook::original_update);
             mod_loader->hook_method(0x10FB40, &ScreenHook::draw_hook, &ScreenHook::original_draw);
 		});
 

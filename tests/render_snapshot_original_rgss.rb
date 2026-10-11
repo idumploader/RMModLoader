@@ -1,7 +1,7 @@
 # Native live-tree timing; requires render_snapshot_cache_rgss.rb helpers.
 module RenderSnapshotOriginal
   def self.run(frames = 120)
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     original_size = [Graphics.width, Graphics.height]
     # HRFix resolution must be set before process startup. resize_screen alone
     # does not change it on this build. Run a fresh process per resolution.
@@ -35,7 +35,7 @@ module RenderSnapshotOriginal
           vp.tone = Tone.new(12, -8, 15, 0)
           Graphics.update
           raise 'resolution not applied' unless [Graphics.width, Graphics.height] == [w, h]
-          ok = ModLoader.render_snapshot_probe_original_benchmark(vp, result, frames)
+          ok = ModLoader.parallel_renderer_original_benchmark(vp, result, frames)
           raise probe.status unless ok
           status = probe.status
           row = [w, h, frames] + %w[original_clear_ms original_draw_ms original_total_ms].map do |key|

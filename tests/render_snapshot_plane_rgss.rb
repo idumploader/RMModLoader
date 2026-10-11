@@ -1,13 +1,13 @@
 module RenderSnapshotPlane
   def self.check_map(scene)
-    probe=ModLoader::RenderSnapshotProbe
+    probe=ModLoader::ParallelRenderer
     vp=scene.instance_variable_get(:@spriteset).instance_variable_get(:@viewport1)
     w,h=Graphics.width,Graphics.height
     blank,expected,actual=Array.new(3){Bitmap.new(w,h)}
     begin
       probe.optimization(2)
       probe.reference(vp,expected)
-      raise 'Empty live viewport reference' if ModLoader.render_snapshot_probe_pixels_equal(expected,blank)
+      raise 'Empty live viewport reference' if ModLoader.parallel_renderer_pixels_equal(expected,blank)
       probe.capture(vp)
       puts "MAP_PLANE capture #{probe.status}"
       probe.draw(actual)
@@ -15,7 +15,7 @@ module RenderSnapshotPlane
       ModLoader.dump_as_bmp(actual,'map080-plane.bmp')
       2.times do |trial|
         (trial==0 ? [:original,:snapshot] : [:snapshot,:original]).each do |mode|
-          ok=ModLoader.send("render_snapshot_probe_#{mode}_benchmark",vp,actual,60)
+          ok=ModLoader.send("parallel_renderer_#{mode}_benchmark",vp,actual,60)
           raise probe.status unless ok
           RenderSnapshotTilemap.equal!(actual,expected,"complete viewport #{mode}")
           puts "PLANE_BENCH #{w},#{h},#{trial},#{mode} #{probe.status}"
@@ -32,7 +32,7 @@ module RenderSnapshotPlane
     end
   end
   def self.run
-    probe=ModLoader::RenderSnapshotProbe
+    probe=ModLoader::ParallelRenderer
     resources=[]
     begin
       vp=Viewport.new(7,11,119,83)
@@ -82,7 +82,7 @@ module RenderSnapshotPlane
       Graphics.update
       newer.dispose; newer=blank.clone; resources<<newer
       probe.reference(vp,newer)
-      raise 'Plane mutation produced no difference' if ModLoader.render_snapshot_probe_pixels_equal(expected,newer)
+      raise 'Plane mutation produced no difference' if ModLoader.parallel_renderer_pixels_equal(expected,newer)
       probe.submit(vp,blank,1000)
       plane.dispose; bitmap.dispose; vp.dispose; GC.start
       # Create another registered viewport while old frames are rendering.

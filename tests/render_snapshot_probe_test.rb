@@ -16,55 +16,55 @@ module ModLoader
   module Bitmap; end
   class << self
     attr_accessor :snapshot, :capture_failure, :calls
-    def render_snapshot_probe_capture(viewport)
+    def parallel_renderer_capture(viewport)
       calls << [:capture, viewport]
       self.snapshot = !capture_failure
     end
-    def render_snapshot_probe_draw(bitmap)
+    def parallel_renderer_draw(bitmap)
       calls << [:draw, bitmap]
       !!snapshot
     end
-    def render_snapshot_probe_reference(viewport, bitmap)
+    def parallel_renderer_reference(viewport, bitmap)
       calls << [:reference, viewport, bitmap]
       true
     end
-    def render_snapshot_probe_clear
+    def parallel_renderer_clear
       calls << [:clear]
       self.snapshot = false
       true
     end
-    def render_snapshot_probe_status; '{"error":"unsupported node"}'; end
-    def render_snapshot_probe_start(bitmap, repeats)
+    def parallel_renderer_status; '{"error":"unsupported node"}'; end
+    def parallel_renderer_start(bitmap, repeats)
       calls << [:start, bitmap, repeats]
       !!snapshot
     end
-    def render_snapshot_probe_collect(bitmap)
+    def parallel_renderer_collect(bitmap)
       calls << [:collect, bitmap]
       !!snapshot
     end
-    def render_snapshot_probe_submit(viewport, bitmap, repeats)
+    def parallel_renderer_submit(viewport, bitmap, repeats)
       calls << [:submit, viewport, bitmap, repeats]
       true
     end
-    def render_snapshot_probe_optimization(mode)
+    def parallel_renderer_optimization(mode)
       calls << [:optimization, mode]
       true
     end
-    def render_snapshot_probe_invalidate(bitmap)
+    def parallel_renderer_invalidate(bitmap)
       calls << [:invalidate, bitmap]
       true
     end
   end
 end
 
-script = File.expand_path('../mod_loader/scripts/996 - RenderSnapshotProbe.rb', __dir__)
+script = File.expand_path('../mod_loader/scripts/996 - ParallelRenderer.rb', __dir__)
 original_update = Graphics.method(:update)
 load script
 raise 'probe installed an unsolicited frame hook' unless original_update == Graphics.method(:update)
 load File.expand_path('render_snapshot_rgss_smoke.rb', __dir__)
 
-class RenderSnapshotProbeTest < Minitest::Test
-  P = ModLoader::RenderSnapshotProbe
+class ParallelRendererTest < Minitest::Test
+  P = ModLoader::ParallelRenderer
   def setup
     ModLoader.calls = []
     ModLoader.snapshot = ModLoader.capture_failure = false

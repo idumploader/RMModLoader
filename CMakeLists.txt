@@ -78,7 +78,7 @@ add_library(ModLoader SHARED
   "src/ModLoader/Hooks/FocusPauseHooks.cpp"
   "src/ModLoader/Hooks/ViewportEffectsHooks.cpp"
   "src/ModLoader/Hooks/ProfilerHooks.cpp"
-  "src/ModLoader/Hooks/RenderSnapshotProbe.cpp"
+  "src/ModLoader/Hooks/ParallelRenderer.cpp"
   "src/ModLoader/Hooks/MapFrameProbe.cpp"
 
   "src/ModLoader/SteamOverlay/DLLResolver.cpp"

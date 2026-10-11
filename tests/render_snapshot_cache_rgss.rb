@@ -5,11 +5,11 @@ module RenderSnapshotCache
   end
 
   def self.equal!(a, b, label)
-    raise "#{label}: pixels differ" unless ModLoader.render_snapshot_probe_pixels_equal(a, b)
+    raise "#{label}: pixels differ" unless ModLoader.parallel_renderer_pixels_equal(a, b)
   end
 
   def self.run
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     resources = []
     begin
       vp = Viewport.new(0, 0, 64, 64)
@@ -132,7 +132,7 @@ module RenderSnapshotCache
   # Excludes presentation and reference pixel checks. Source size stays constant
   # across resolutions, so larger output buffers are measured independently.
   def self.benchmark(frames = 24)
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     original_size = [Graphics.width, Graphics.height]
     modes = [[:serial, 0], [:serial_cache, 1], [:queue, 0], [:cache, 1], [:pool, 2]]
     rows = []

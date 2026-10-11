@@ -6,19 +6,20 @@ module ModLoader
     attr_accessor :snapshot_mode, :snapshot_calls, :snapshot_ready, :cache_accepted, :snapshot_error, :snapshot_limit, :snapshot_limit_accepted
     def config_get(key); nil; end
     def fast_render_enabled; @snapshot_ready == false; end
-    def render_snapshot_probe_frame_status; '{"mode":'+(@snapshot_mode || 0).to_s+',"error":"'+(@snapshot_error || '')+'"}'; end
-    def render_snapshot_probe_frame_mode(mode)
+    def parallel_renderer_health; 0; end
+    def parallel_renderer_frame_status; '{"mode":'+(@snapshot_mode || 0).to_s+',"error":"'+(@snapshot_error || '')+'"}'; end
+    def parallel_renderer_frame_mode(mode)
       (@snapshot_calls ||= []) << [:mode,mode]
       @snapshot_mode=mode
       true
     end
-    def render_snapshot_probe_optimization(mode)
+    def parallel_renderer_optimization(mode)
       (@snapshot_calls ||= []) << [:cache,mode]
       @cache_accepted != false
     end
-    def render_snapshot_probe_pixel_limit_mib; @snapshot_limit || 128; end
-    def render_snapshot_probe_set_pixel_limit_mib(value)
-      return false unless (32..256).include?(value) && @snapshot_limit_accepted != false
+    def parallel_renderer_memory_limit_mib; @snapshot_limit || 256; end
+    def parallel_renderer_set_memory_limit_mib(value)
+      return false unless (32..512).include?(value) && @snapshot_limit_accepted != false
       @snapshot_limit=value
       true
     end
@@ -49,12 +50,14 @@ class ModLoaderDisplayTest < Minitest::Test
     ModLoader::Display.settings[:scaling] = :aspect
     ModLoader::Display.settings.delete(:wait_for_frame)
     ModLoader::Display.settings.delete(:parallel_rendering)
+    ModLoader::Display.settings.delete(:memory_limit_mib)
     ModLoader::Display.settings.delete(:pixel_limit_mib)
     ModLoader.snapshot_ready=ModLoader.cache_accepted=true
     ModLoader.snapshot_mode=0; ModLoader.snapshot_calls=[]
     ModLoader.snapshot_error=nil
-    ModLoader.snapshot_limit=128
+    ModLoader.snapshot_limit=256
     ModLoader.snapshot_limit_accepted=true
+    ModLoader::Display.renderer_notices=false
   end
 
   def item(label)
@@ -92,15 +95,15 @@ class ModLoaderDisplayTest < Minitest::Test
   end
 
   def test_snapshot_limit_slider_saves_value_and_restores_it_on_next_start
-    limit=item('Snapshot limit')
+    limit=item('Renderer memory limit')
     assert limit.selectable?
-    assert_equal 128,limit.value
+    assert_equal 256,limit.value
     limit.value=192
     assert_equal 192,ModLoader.snapshot_limit
     assert_equal 192,limit.value
-    assert_equal 192,ModLoader::Display.settings[:pixel_limit_mib]
-    ModLoader.snapshot_limit=128
-    assert ModLoader::Display.restore_pixel_limit
+    assert_equal 192,ModLoader::Display.settings[:memory_limit_mib]
+    ModLoader.snapshot_limit=256
+    assert ModLoader::Display.restore_memory_limit
     assert_equal 192,ModLoader.snapshot_limit
     ModLoader.snapshot_ready=false
     refute limit.selectable?
@@ -108,9 +111,22 @@ class ModLoaderDisplayTest < Minitest::Test
 
   def test_failed_limit_change_keeps_saved_value
     ModLoader.snapshot_limit_accepted=false
-    refute ModLoader::Display.save_pixel_limit(192)
-    refute ModLoader::Display.settings.key?(:pixel_limit_mib)
-    assert_equal 128,ModLoader.snapshot_limit
+    refute ModLoader::Display.save_memory_limit(192)
+    refute ModLoader::Display.settings.key?(:memory_limit_mib)
+    assert_equal 256,ModLoader.snapshot_limit
+  end
+
+  def test_renderer_warning_preference_and_memory_limit_bounds
+    notice=item('Renderer warnings')
+    refute notice.value
+    notice.value=true
+    assert notice.value
+    assert_equal true,ModLoader::Display.settings[:renderer_notices]
+    assert ModLoader::Display.save_memory_limit(32)
+    assert ModLoader::Display.save_memory_limit(512)
+    refute ModLoader::Display.save_memory_limit(31)
+    refute ModLoader::Display.save_memory_limit(513)
+    assert_equal 512,ModLoader.snapshot_limit
   end
 
   def test_menu_reads_actual_mode_after_native_error_or_reset

@@ -1,6 +1,6 @@
 #include "ViewportEffectsHooks.hpp"
 #include "MapFrameProbe.hpp"
-#include "RenderSnapshotProbe.hpp"
+#include "ParallelRenderer.hpp"
 #include "HRFixHooks.hpp"
 #include "../ModLoader.hpp"
 #include "../RMClasses.hpp"
@@ -507,7 +507,7 @@ namespace rm_modloader {
         static void* (__thiscall Sprite::* orig)(Surface*, DWORD*, int*, RECT*);
 
         void* __thiscall walk_hook(Surface* dest, DWORD* origin, int* off, RECT* clip) {
-            if (render_snapshot_probe_drawing()) {
+            if (parallel_renderer_drawing()) {
                 // Snapshot metadata and scratch pixels belong to this job.
                 // Never read the live effect map or its shared backbuffer here.
                 static thread_local bool capturing=false;

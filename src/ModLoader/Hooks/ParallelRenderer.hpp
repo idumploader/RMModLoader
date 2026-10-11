@@ -10,13 +10,15 @@ namespace rm_modloader {
     };
     RenderFrameCounters render_frame_counters();
     // Snapshot ownership and worker backend; Display keeps it off by default.
-    void apply_render_snapshot_probe();
+    void apply_parallel_renderer();
     // Called on the game thread, outside DllMain, before leaving rgss_main.
-    void finish_render_snapshot_probe();
+    void finish_parallel_renderer();
     // Recursive walker hooks must use only captured state while replaying.
     // Native tone and isolated logical-source scaling are supported.
-    bool render_snapshot_probe_drawing();
+    bool parallel_renderer_drawing();
     bool render_snapshot_viewport_scale(const Sprite*, int&, int&, Surface*&, const void*&);
     // Full-frame renderer, called only inside Graphics.update.
     bool render_snapshot_frame(Screen*, Surface*, int, int, RECT*);
+    void begin_snapshot_presentation();
+    void end_snapshot_presentation(HDC target, int left, int top, int result);
 }

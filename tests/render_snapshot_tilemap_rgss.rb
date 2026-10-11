@@ -1,7 +1,7 @@
 # Run in native RGSS with the snapshot probe; never standalone Ruby.
 module RenderSnapshotTilemap
   def self.check_map(scene)
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     spriteset = scene.instance_variable_get(:@spriteset)
     live = spriteset.instance_variable_get(:@tilemap)
     # Use the real map's tables/atlases in a dedicated viewport. The complete
@@ -28,7 +28,7 @@ module RenderSnapshotTilemap
     begin
       probe.optimization(2)
       probe.reference(vp,reference)
-      raise 'Map080 reference is empty' if ModLoader.render_snapshot_probe_pixels_equal(reference,blank)
+      raise 'Map080 reference is empty' if ModLoader.parallel_renderer_pixels_equal(reference,blank)
       probe.capture(vp)
       puts "MAP_TILE capture #{probe.status}"
       probe.draw(actual)
@@ -39,7 +39,7 @@ module RenderSnapshotTilemap
       2.times do |trial|
         order = trial==0 ? [:original,:snapshot] : [:snapshot,:original]
         order.each do |mode|
-          ok = ModLoader.send("render_snapshot_probe_#{mode}_benchmark",vp,actual,120)
+          ok = ModLoader.send("parallel_renderer_#{mode}_benchmark",vp,actual,120)
           raise probe.status unless ok
           equal!(actual,reference,"Map080 #{mode} benchmark")
           puts "TILE_BENCH #{w},#{h},#{trial},#{mode} #{probe.status}"
@@ -59,7 +59,7 @@ module RenderSnapshotTilemap
     end
   end
   def self.equal!(a, b, label)
-    unless ModLoader.render_snapshot_probe_pixels_equal(a, b)
+    unless ModLoader.parallel_renderer_pixels_equal(a, b)
       ModLoader.dump_as_bmp(a, 'tilemap-actual.bmp')
       ModLoader.dump_as_bmp(b, 'tilemap-expected.bmp')
       raise "#{label}: pixels differ"
@@ -67,7 +67,7 @@ module RenderSnapshotTilemap
   end
 
   def self.run
-    probe = ModLoader::RenderSnapshotProbe
+    probe = ModLoader::ParallelRenderer
     resources = []
     begin
       vp = Viewport.new(5, 7, 630, 466)
@@ -114,7 +114,7 @@ module RenderSnapshotTilemap
           Graphics.update
           reference.clear; actual.clear
           probe.reference(vp,reference)
-          raise 'Empty reference' if ModLoader.render_snapshot_probe_pixels_equal(reference,blank)
+          raise 'Empty reference' if ModLoader.parallel_renderer_pixels_equal(reference,blank)
           probe.capture(vp)
           raise 'Tilemap was not shared by its two layers' unless probe.status.include?('"tilemaps":1')
           probe.draw(actual)
@@ -140,7 +140,7 @@ module RenderSnapshotTilemap
       Graphics.update
       newer.clear
       probe.reference(vp,newer)
-      raise 'Mutation did not affect reference' if ModLoader.render_snapshot_probe_pixels_equal(reference,newer)
+      raise 'Mutation did not affect reference' if ModLoader.parallel_renderer_pixels_equal(reference,newer)
       probe.submit(vp,blank,100)
       vp.rect.set(0,0,64,64) # force different live HRFix loop bounds during replay
       Graphics.update
