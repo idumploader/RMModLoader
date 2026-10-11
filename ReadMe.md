@@ -360,6 +360,14 @@ the game. It takes precedence over `http_port` in `mod_loader.json`; without a
 saved setting the JSON value or default `27420` is used. F12 does not restart
 the native HTTP server. The chosen port must be free when the game starts.
 
+## Map snapshot
+
+The F10 menu's **General** tab also provides **Screenshot → Snapshot this map**.
+The action queues a capture and closes the menu. MapSnapshotter saves map-layer
+tiles and a manifest in `mod_loader/mapshots/map<ID>/`, hiding the player and
+HUD during capture. The accompanying viewport fix reacquires live map viewports
+and includes RichFog while keeping HUD windows hidden.
+
 ## Display settings
 
 The F10 menu's **Display** tab provides **Window mode** (Windowed / Borderless
