@@ -44,6 +44,29 @@ A mod loader for **RPG Maker VX Ace** — allows you to execute custom Ruby scri
 
 ## Parallel rendering
 
+With the matching x86 DLL and `997 - LastFrameSnapshot.rb`,
+`Graphics.last_frame_to_bitmap` returns an independent, filled Bitmap of the
+last completed game screen, without submitting or waiting for another render.
+Dispose it like any other Bitmap. If there is no valid frame (startup, reset,
+resize, unavailable backend), it falls back to the ordinary `snap_to_bitmap`.
+Menu background snapshots through `SceneManager.snapshot_for_background`,
+including backgrounds taken from the title screen, use this method and retain
+the game's blur/disposal wrappers. Other snapshots still render the current tree.
+The image contains the complete composed scene, including HUD/notifications;
+it does not isolate the map viewport or capture the Steam overlay. Static title
+art continues to load normally.
+
+Full-size RGSS screen buffers are borrowed until the next screen draw; their
+destruction, reinitialization and external pixel writes invalidate the borrow.
+Before an explicit render/readback overwrites a borrowed frame, an owned copy
+preserves it. Parallel frames retain an existing completed renderer surface.
+The stock strip path keeps one assembled screen buffer (width × height × 4
+bytes plus existing Surface accounting), within the renderer memory budget.
+`ModLoader.last_frame_enable(false)` releases this optional cache;
+`ModLoader.last_frame_status` reports readiness, readback hits and copy timings.
+Display -> Rendering -> Last frame menu background switches it ON/OFF immediately and saves the choice in NVRAM; ON is the default. The supplied script restores the choice on load/F12. A borrowed buffer itself belongs to RGSS
+and adds no owned renderer buffer. Returned Ruby Bitmaps belong to the game.
+
 With `fast_render: false` in `mod_loader/mod_loader.json`, open **Display → Rendering**
 and enable **Parallel rendering**. The selection, **Wait for new frame**, and the
 renderer memory limit are saved. F12 clears the old worker and restores the
@@ -399,13 +422,21 @@ Bitmap snapshot copying onto the renderer worker.
 ## Display settings
 
 The F10 menu's **Display** tab provides **Window mode** (Windowed / Borderless
-fullscreen), **Scaling**, **Render resolution**, and **Map size**.
+fullscreen), **Scaling**, **Scaling filter**, **Render resolution**, and **Map size**.
 
 Borderless uses the current monitor's desktop resolution without changing its
 display mode. In both window modes, **Keep aspect ratio** (the default) fills
 unused space with black bars; **Stretch** fills the entire window and may
 distort the image. Window mode and scaling apply immediately and are saved in
 NVRAM. Resize the window with its borders; this does not change internal resolution.
+
+**Scaling filter** selects **Pixelated** (default, sharp pixels) or **Smooth**
+(GDI HALFTONE, softer scaling). It applies immediately and is saved in NVRAM,
+including restoration after F12. It changes final window scaling only, not
+HRFix's map scaling or internal resolution. Smooth can blur text and costs
+more time at large output sizes. Both GDI and scaled DirectDraw presentation
+use the selected filter; if a DirectDraw surface cannot expose a DC, the
+loader logs a warning and uses native Blt. Older DLLs disable the choice.
 
 **Render resolution** changes HRFix's internal `width` / `height`, including in
 borderless mode. **Map size** defaults to **Match render resolution**, preserving
@@ -462,6 +493,15 @@ The `ModLoader` module is available from any user script and provides an API for
 
 > [!TIP]
 > You can use regular `puts` and `p` in scripts — the **ModLoaderStdout** script automatically redirects their output to the **Loader.exe** console.
+
+### Menu backgrounds and transitions
+
+`998 - MenuRendering.rb` adds two saved controls under Display -> Rendering:
+
+- **Fast menu blur** (default ON): RGSS-compatible 3x3 blur for `SceneManager.snapshot_for_background`, at full resolution. Ordinary `Bitmap.blur` calls retain the engine path. The native kernel preserves edge replication, alpha and one final integer division, and shares the ViewportEffects worker pool. It remains available without viewport effects and runs inline then.
+- **Menu transitions**: Normal (default), Fast (half frame count, rounded up), Off. This applies to ordinary menu crossfades and returns to map/title. Masked battle/event transitions, explicit zero-duration setup calls and map fade-in after loading retain their timing. This changes animation duration rather than the native transition renderer.
+
+`ModLoader.menu_bitmap_blur(bitmap)` changes an exact live Bitmap in place, notifies the engine and invalidates renderer cache versions. It returns false without changing pixels for unsupported objects, allocation failure or the temporary output cap of 64 MiB; the Ruby facade then uses the original blur. Output plus per-band unrounded row sums are temporary and released after the call, additional to the renderer budget. F12 clears temporary scene-routing state and keeps the saved choices.
 
 ## Known Issues
 

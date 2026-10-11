@@ -4,6 +4,12 @@ module ModLoader
   class << self
     attr_accessor :display_calls, :display_accepted, :render_accepted, :render_active, :render_pending, :hrfix_on
     attr_accessor :snapshot_mode, :snapshot_calls, :snapshot_ready, :cache_accepted, :snapshot_error, :snapshot_limit, :snapshot_limit_accepted
+    attr_accessor :filter_mode, :filter_accepted
+    def set_display_scaling_filter(value)
+      return false if @filter_accepted == false
+      @filter_mode=value
+      true
+    end
     def config_get(key); nil; end
     def fast_render_enabled; @snapshot_ready == false; end
     def parallel_renderer_health; 0; end
@@ -43,6 +49,8 @@ load File.expand_path('../mod_loader/scripts/13 - ModLoaderDisplay.rb', __dir__)
 class ModLoaderDisplayTest < Minitest::Test
   def setup
     ModLoader.display_calls = []
+    ModLoader.filter_mode=0; ModLoader.filter_accepted=true
+    ModLoader::Display.settings.delete(:scaling_filter)
     ModLoader.display_accepted = ModLoader.render_accepted = ModLoader.hrfix_on = true
     ModLoader.render_active = [1500, 840, false]
     ModLoader.render_pending = [1500, 840, false]
@@ -114,6 +122,41 @@ class ModLoaderDisplayTest < Minitest::Test
     refute ModLoader::Display.save_memory_limit(192)
     refute ModLoader::Display.settings.key?(:memory_limit_mib)
     assert_equal 256,ModLoader.snapshot_limit
+  end
+
+  def test_scaling_filter_changes_now_and_restores_without_changing_resolution
+    filter=item('Scaling filter')
+    assert filter.selectable?
+    assert_equal :pixelated,filter.value
+    filter.value=:smooth
+    assert_equal 1,ModLoader.filter_mode
+    assert_equal :smooth,ModLoader::Display.settings[:scaling_filter]
+    assert_equal [1500,840,false],ModLoader.render_active
+    assert_empty ModLoader.display_calls
+    ModLoader.filter_mode=0
+    ModLoader::Display.instance_variable_set(:@settings,nil)
+    assert ModLoader::Display.restore_scaling_filter
+    assert_equal 1,ModLoader.filter_mode
+  end
+
+  def test_invalid_failed_and_legacy_filter_settings
+    ModLoader::Display.settings[:scaling_filter]=:obsolete
+    assert ModLoader::Display.restore_scaling_filter
+    assert_equal 0,ModLoader.filter_mode
+    refute ModLoader::Display.send(:scaling_filter=,:unknown)
+    ModLoader.filter_accepted=false
+    refute ModLoader::Display.send(:scaling_filter=,:smooth)
+    assert_equal :obsolete,ModLoader::Display.settings[:scaling_filter]
+    singleton=class << ModLoader;self;end
+    singleton.send(:alias_method,:saved_filter_setter,:set_display_scaling_filter)
+    singleton.send(:remove_method,:set_display_scaling_filter)
+    begin
+      refute item('Scaling filter').selectable?
+      assert ModLoader::Display.restore_scaling_filter
+    ensure
+      singleton.send(:alias_method,:set_display_scaling_filter,:saved_filter_setter)
+      singleton.send(:remove_method,:saved_filter_setter)
+    end
   end
 
   def test_renderer_warning_preference_and_memory_limit_bounds

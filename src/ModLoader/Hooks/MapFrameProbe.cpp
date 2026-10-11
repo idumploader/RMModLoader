@@ -110,11 +110,15 @@ namespace {
     struct ScreenProbe : Screen {
         static int (__thiscall Screen::* original_render)(Surface*, int, int, RECT*);
         int __thiscall render_hook(Surface* destination, int x, int y, RECT* rect) {
+            if (!in_graphics_update) preserve_last_frame_before_render();
             auto render = [&] {
                 if (in_graphics_update && render_snapshot_frame(this,destination,x,y,rect)) {
+                    remember_screen_frame(this,destination,x,y,rect,true);
                     return 1;
                 }
-                return (this->*original_render)(destination,x,y,rect);
+                const int result=(this->*original_render)(destination,x,y,rect);
+                if (in_graphics_update && result) remember_screen_frame(this,destination,x,y,rect,false);
+                return result;
             };
             if (!capture_enabled()) return render();
             const auto begin = Clock::now();
@@ -128,9 +132,11 @@ namespace {
     struct PresentationHook : Screen {
         static int (__thiscall Screen::* original_draw)(HDC, int, int);
         int __thiscall draw_hook(HDC target, int left, int top) {
+            if (in_graphics_update) begin_last_frame_presentation();
             begin_snapshot_presentation();
             const int result=(this->*original_draw)(target,left,top);
             end_snapshot_presentation(target,left,top,result);
+            if (in_graphics_update) end_last_frame_presentation(result);
             return result;
         }
     };

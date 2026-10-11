@@ -11,6 +11,10 @@ namespace rm_modloader {
     RenderFrameCounters render_frame_counters();
     // Snapshot ownership and worker backend; Display keeps it off by default.
     void apply_parallel_renderer();
+    void remember_screen_frame(Screen*, Surface*, int, int, RECT*, bool);
+    void begin_last_frame_presentation();
+    void end_last_frame_presentation(int);
+    void preserve_last_frame_before_render();
     // Called on the game thread, outside DllMain, before leaving rgss_main.
     void finish_parallel_renderer();
     // Recursive walker hooks must use only captured state while replaying.

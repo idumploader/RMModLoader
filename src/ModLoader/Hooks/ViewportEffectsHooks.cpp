@@ -5,6 +5,7 @@
 #include "../ModLoader.hpp"
 #include "../RMClasses.hpp"
 #include "../RMGlobal.hpp"
+#include "../BoxBlur.hpp"
 
 #include <mutex>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include <thread>
 #include <condition_variable>
 #include <functional>
+#include <algorithm>
 
 namespace rm_modloader {
 
@@ -319,10 +321,53 @@ namespace rm_modloader {
             });
         }
 
+        DWORD menu_blur_owner = 0;
+        RubyValue menu_blur_bitmap_class = ruby_nil;
+
+        // RGSS Bitmap.blur: clamped 3x3 box, all four channels, floor(sum/9).
+        // Reuse the ViewportEffects pool, but keep intermediate sums unrounded.
+        // Source stays immutable until the barrier; workers never call RGSS/Ruby.
+        bool menu_box_blur(Surface* surface) {
+            const auto& info = surface->info.bitmap->bmiHeader;
+            const int w = info.biWidth, h = info.biHeight;
+            if (w < 3 || h < 3) return true; // original engine's small-bitmap no-op
+            if (info.biBitCount != 32 || size_t(w) * size_t(h) > 16 * 1024 * 1024)
+                return false; // transient output capped at 64 MiB; Ruby uses original
+            auto image = mod_loader->at_base_offset_as<img_off8_t>(img_off8_offset);
+            auto get_stride = mod_loader->at_base_offset_as<stride_t>(stride_offset);
+            const auto* source = image(surface);
+            const int stride = get_stride(surface) / 4;
+            if (!source || (stride > -w && stride < w)) return false;
+            std::vector<uint32_t> output(size_t(w) * h);
+            const int bands = (std::max)(1, (std::min)(g_blur_threads, g_pool.max_workers + 1));
+            blur_rgss_box_3x3(source, stride, w, h, output.data(), bands,
+                [](int count, const auto& job) { g_pool.run(count, job); });
+            auto* dest = const_cast<uint32_t*>(source);
+            for (int y = 0; y < h; ++y)
+                std::memcpy(dest + ptrdiff_t(y) * stride, output.data() + size_t(y) * w, size_t(w) * 4);
+            return true;
+        }
+
+        RubyValue __cdecl menu_bitmap_blur(RubyValue, RubyValue bitmap) {
+            if (GetCurrentThreadId() != menu_blur_owner || rb_type(bitmap) != RUBY_T_DATA ||
+                reinterpret_cast<RubyRBasic*>(bitmap)->klass != menu_blur_bitmap_class)
+                return ruby_false;
+            auto* wrapper = get_rb_data_data<RxBitmap>(bitmap);
+            if (!wrapper || !wrapper->surface) return ruby_false;
+            try {
+                if (!menu_box_blur(wrapper->surface)) return ruby_false;
+            } catch (const std::exception&) { return ruby_false; }
+            // Same mutation notification as Bitmap.blur, through the renderer's
+            // hooked entry point (cache invalidation + attached sprite dirtying).
+            mod_loader->at_base_offset_as<BOOL(__cdecl*)(void*)>(0x06100)(wrapper);
+            return ruby_true;
+        }
+
         // Separable box blur of a BGRA region in place, via the engine's pixel pointer
         // (surface_get_image_off8 = top-row, top-down y*stride+x like the engine itself uses).
-        // Two O(1)-per-pixel sliding-window passes (horizontal -> packed tmp -> vertical). The
-        // engine has no blur primitive, so this is the one genuinely hand-rolled per-pixel cost.
+        // Two O(1)-per-pixel sliding-window passes (horizontal -> packed tmp -> vertical).
+        // This viewport variant truncates its edge window and rounds after each pass;
+        // the menu kernel instead matches RGSS Bitmap.blur exactly.
         // Each pass is parallelised over independent rows (then columns) via the pool.
         void box_blur(uint32_t* base, int stride, int x0, int y0, int x1, int y1, int r) {
             int W = x1 - x0, H = y1 - y0;
@@ -908,6 +953,13 @@ namespace rm_modloader {
     }
 
     void apply_viewport_effects() {
+        // Menu bitmap blur is available even when viewport effects are disabled;
+        // then the same kernel runs inline without creating background workers.
+        mod_loader->add_postinit_handler([] {
+            menu_blur_owner = GetCurrentThreadId();
+            menu_blur_bitmap_class = eval_rb_cstr_noerr("Bitmap");
+            mod_loader->register_ruby_method("menu_bitmap_blur", menu_bitmap_blur);
+        });
         const auto* c = mod_loader->get_config().get("viewport_effects");
         const bool effects_enabled = c && c->get<bool>();
         if (!effects_enabled && !hrfix_map_original_size) {

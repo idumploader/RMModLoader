@@ -3,6 +3,7 @@
 #include "../ModLoader.hpp"
 #include "../RMGlobal.hpp"
 #include "../DisplayGeometry.hpp"
+#include "../DisplayFilter.hpp"
 #include "MapFrameProbe.hpp"
 #include <ddraw.h>
 #include <algorithm>
@@ -14,6 +15,8 @@ namespace rm_modloader {
 namespace {
     bool borderless = false;
     bool preserve_aspect = true;
+    bool smooth_filter = false;
+    uint64_t gdi_filtered = 0, ddraw_filtered = 0, filter_fallbacks = 0;
     bool window_saved = false;
     WINDOWPLACEMENT saved_placement = {sizeof(WINDOWPLACEMENT)};
     LONG_PTR saved_style = 0;
@@ -159,6 +162,20 @@ namespace {
         fill_bars(*destination, image, [&](RECT& bar) {
             original(target, &bar, nullptr, nullptr, DDBLT_COLORFILL | DDBLT_WAIT, &black);
         });
+        // Native Blt does not provide a portable interpolation selection.
+        // Use the same explicit GDI filter as the window path when scaling.
+        DDSURFACEDESC desc = {}; desc.dwSize = sizeof(desc);
+        if ((flags & ~DWORD(DDBLT_WAIT)) == 0 &&
+            (source_rect || SUCCEEDED(source->GetSurfaceDesc(&desc)))) {
+            const int sw = source_rect ? source_rect->right-source_rect->left : int(desc.dwWidth);
+            const int sh = source_rect ? source_rect->bottom-source_rect->top : int(desc.dwHeight);
+            if (sw != image.right-image.left || sh != image.bottom-image.top) {
+                const HRESULT result = stretch_display_surface(target, image, source, source_rect, smooth_filter);
+                if (SUCCEEDED(result)) { ++ddraw_filtered; return result; }
+                if (++filter_fallbacks == 1)
+                    mod_loader->log_warning("Display: explicit scaling filter unavailable on DirectDraw surface; using native Blt\n");
+            }
+        }
         return original(target, &image, source, source_rect, flags, fx);
     }
 
@@ -180,10 +197,11 @@ namespace {
         int right = image.left + int(int64_t(x + w) * (image.right - image.left) / sw);
         int bottom = image.top + int(int64_t(y + h) * (image.bottom - image.top) / sh);
         fill_bars(bounds, image, [&](RECT& bar) { FillRect(target, &bar, (HBRUSH)GetStockObject(BLACK_BRUSH)); });
-        int previous = SetStretchBltMode(target, COLORONCOLOR);
-        BOOL result = StretchBlt(target, left, top, right - left, bottom - top, source, sx, sy, w, h, operation);
-        SetStretchBltMode(target, previous);
-        return result;
+        const RECT output = {left, top, right, bottom};
+        const RECT input = {sx, sy, sx+w, sy+h};
+        const bool result = stretch_display(target, output, source, input, operation, smooth_filter);
+        if (result) ++gdi_filtered;
+        return result ? TRUE : FALSE;
     }
 
     struct DisplayScreen : Screen {
@@ -243,6 +261,23 @@ namespace {
         requested_height = h;
         return ruby_true;
     }
+
+    RubyValue __cdecl set_filter(RubyValue, RubyValue value) {
+        const int filter = rb_parse_int(value);
+        if (filter < 0 || filter > 1) return ruby_false;
+        if (smooth_filter != (filter == 1)) {
+            smooth_filter = filter == 1;
+            InvalidateRect(game_window(), nullptr, TRUE);
+        }
+        return ruby_true;
+    }
+
+    RubyValue __cdecl filter_status(RubyValue) {
+        const auto report = nlohmann::json{{"filter", smooth_filter ? 1 : 0},
+            {"gdi_calls", gdi_filtered}, {"ddraw_calls", ddraw_filtered},
+            {"fallbacks", filter_fallbacks}}.dump();
+        return rb_str_new(report.data(), static_cast<long>(report.size()));
+    }
 }
 
 RECT display_output_bounds(HWND window) {
@@ -261,6 +296,8 @@ void apply_display_hooks() {
     mod_loader->hook_api_function(L"gdi32.dll", "BitBlt", &bitblt_hook, &original_bitblt);
     mod_loader->add_preinit_handler([] {
         mod_loader->register_ruby_method("configure_display", &configure);
+        mod_loader->register_ruby_method("set_display_scaling_filter", &set_filter);
+        mod_loader->register_ruby_method("display_scaling_filter_status", &filter_status);
         original_window_proc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
             game_window(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&display_window_proc)));
     });

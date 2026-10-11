@@ -12,6 +12,7 @@ module ModLoader
                    "1280x960", "1600x900", "1920x1080", "1920x1440", "2560x1440"]
     MODES = [:windowed, :borderless]
     SCALING = [:aspect, :stretch]
+    FILTERS = [:pixelated, :smooth]
     MAP_SIZES = [:render, :original]
 
     class << self
@@ -40,6 +41,22 @@ module ModLoader
       def mode=(value); apply(value, scaling); end
       def scaling=(value); apply(mode, value); end
       def toggle; self.mode = mode == :windowed ? :borderless : :windowed; end
+
+      def filter_available?; ModLoader.respond_to?(:set_display_scaling_filter); end
+      def scaling_filter
+        FILTERS.include?(settings[:scaling_filter]) ? settings[:scaling_filter] : :pixelated
+      end
+      def scaling_filter=(value)
+        return false unless filter_available? && FILTERS.include?(value)
+        return false unless ModLoader.set_display_scaling_filter(FILTERS.index(value))
+        settings[:scaling_filter] = value
+        settings.commit
+        true
+      end
+      def restore_scaling_filter
+        return true unless filter_available?
+        !!ModLoader.set_display_scaling_filter(FILTERS.index(scaling_filter))
+      end
 
       def resolution; ModLoader.hrfix_settings(true)[0, 2].join("x"); end
       def resolutions; (RESOLUTIONS + [resolution]).uniq; end
@@ -176,6 +193,11 @@ module ModLoader
       :description => "Keep aspect ratio adds black bars where needed. Stretch fills the whole window but may distort the image. Applies to both window modes.",
       :values => Display::SCALING, :labels => ["Keep aspect ratio", "Stretch"],
       :get => proc { Display.scaling }, :set => proc { |v| Display.scaling = v })
+    menu.choice("Scaling filter",
+      :description => "Pixelated keeps sharp pixels. Smooth may blur text and cost performance. Changes window scaling only; applies immediately and is saved.",
+      :enabled => proc { Display.filter_available? },
+      :values => Display::FILTERS, :labels => ["Pixelated", "Smooth"],
+      :get => proc { Display.scaling_filter }, :set => proc { |v| Display.scaling_filter = v })
     menu.header("Rendering")
     menu.toggle("Parallel rendering",
       :description => proc { Display.renderer_description },
@@ -191,6 +213,22 @@ module ModLoader
       :min => 32, :max => 512, :step => 16,
       :format => proc { |v| "#{v} MiB" },
       :get => proc { Display.memory_limit_mib }, :set => proc { |v| Display.memory_limit_mib = v })
+    menu.toggle("Last frame menu background",
+      :description => "Use the last displayed image for menu backgrounds. Off takes a fresh image. Applies immediately and is saved. Blur and scene transitions still run normally.",
+      :enabled => proc { defined?(LastFrameSnapshot) && LastFrameSnapshot.available? },
+      :get => proc { defined?(LastFrameSnapshot) && LastFrameSnapshot.enabled? },
+      :set => proc { |v| LastFrameSnapshot.enabled = v if defined?(LastFrameSnapshot) })
+    menu.toggle("Fast menu blur",
+      :description => "Blur menu backgrounds at full resolution with the same pixels as the original blur. Off uses the original method. Applies immediately and is saved.",
+      :enabled => proc { defined?(MenuRendering) && MenuRendering.blur_available? },
+      :get => proc { defined?(MenuRendering) && MenuRendering.fast_blur? },
+      :set => proc { |v| MenuRendering.fast_blur = v if defined?(MenuRendering) })
+    menu.choice("Menu transitions",
+      :description => "Normal keeps the original animation. Fast halves its frame count. Off switches immediately after the scene is ready. Applies to menu crossfades and is saved.",
+      :enabled => proc { defined?(MenuRendering) },
+      :values => [:normal, :fast, :off], :labels => ["Normal", "Fast", "Off"],
+      :get => proc { defined?(MenuRendering) ? MenuRendering.transition_mode : :normal },
+      :set => proc { |v| MenuRendering.transition_mode = v if defined?(MenuRendering) })
     menu.toggle("Renderer warnings",
       :description => "Show a small warning when parallel rendering stops or temporarily uses the original renderer. Checks once per 60 updates; details are in the Parallel rendering description and Loader log.",
       :enabled => proc { ModLoader.respond_to?(:parallel_renderer_health) },
@@ -210,6 +248,7 @@ module ModLoader
   end
 
   Display.apply
+  Display.restore_scaling_filter
   Display.renderer_notices = Display.settings[:renderer_notices] == true
   Display.restore_memory_limit
   Display.restore_renderer

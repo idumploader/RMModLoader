@@ -206,7 +206,13 @@ namespace {
     uint64_t frame_submits=0, frame_collects=0, frame_checks=0;
     uint64_t frame_repeats=0;
     SharedSurface frame_presented;
-    OwnedSurface strip_canvas;
+    SharedSurface strip_canvas;
+    SharedSurface last_screen_frame, last_live_canvas;
+    Surface* last_borrowed_surface=nullptr;
+    bool last_frame_enabled=false, last_frame_valid=false;
+    int last_frame_rows=0;
+    uint64_t last_frame_copies=0, last_frame_hits=0;
+    double last_frame_capture_ms=0, last_frame_read_ms=0;
     bool presentation_active=false, strip_checked=false, strip_ready=false;
     bool frame_validation=false;
     uint64_t strip_frames=0, strip_copies=0;
@@ -247,13 +253,20 @@ namespace {
         // Queue snapshots retain old versions through shared ownership.
     }
     BOOL (__cdecl* original_bitmap_changed)(void*);
+    void invalidate_last_borrow(Surface* source) {
+        if (GetCurrentThreadId()==owner_thread && source && source==last_borrowed_surface) {
+            last_borrowed_surface=nullptr; last_frame_valid=false;
+        }
+    }
     BOOL __cdecl bitmap_changed(void* wrapper) {
+        invalidate_last_borrow(at_address<Surface*>(wrapper,8));
         invalidate_surface(at_address<Surface*>(wrapper, 8));
         return original_bitmap_changed(wrapper);
     }
     RubyValue (__cdecl* original_set_pixel)(RubyValue, RubyValue, RubyValue, RubyValue);
     RubyValue __cdecl set_pixel_hook(RubyValue self, RubyValue x, RubyValue y, RubyValue color) {
         auto* wrapper = get_rb_data_data<unsigned char>(self);
+        if (wrapper) invalidate_last_borrow(at_address<Surface*>(wrapper,8));
         if (wrapper) invalidate_surface(at_address<Surface*>(wrapper, 8));
         return original_set_pixel(self, x, y, color);
     }
@@ -265,14 +278,17 @@ namespace {
             // Native freeze/snap_to_bitmap write through an image DC, bypassing
             // Ruby Bitmap mutation hooks. Drop the cached version after GDI use.
             const auto result=(this->*original_release_dc)();
+            if (!presentation_active) invalidate_last_borrow(this);
             invalidate_surface(this);
             return result;
         }
         void __thiscall destroy_hook() {
+            invalidate_last_borrow(this);
             invalidate_surface(this);
             (this->*original_destroy)();
         }
         int __thiscall init_hook(int w, int h) {
+            invalidate_last_borrow(this);
             invalidate_surface(this);
             return (this->*original_init)(w, h);
         }
@@ -830,6 +846,8 @@ namespace {
         return attempt([&] {
             const int value=rb_parse_int(mode);
             if (value<0 || value>3) throw std::runtime_error("Expected frame mode 0..3");
+            last_borrowed_surface=nullptr;
+            last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
             frame_mode=0;
             discard_worker(); snapshot.reset();
             frame_presented.reset(); frame_repeats=0; frame_age_ms=0;
@@ -865,6 +883,8 @@ namespace {
             pixel_limit_mib=static_cast<unsigned>(mib);
             max_pixel_bytes=size_t(pixel_limit_mib)*1024*1024;
             if (renderer_bytes.load()>max_pixel_bytes) {
+                last_borrowed_surface=nullptr;
+                last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
                 discard_worker();
                 frame_presented.reset(); strip_canvas.reset(); snapshot.reset();
                 delete worker_queue; worker_queue=nullptr;
@@ -1077,7 +1097,7 @@ namespace {
                 throw std::runtime_error("Invalid comparison pixel layout");
             for (int y = 0; y < h; ++y)
                 if (std::memcmp(lp + ptrdiff_t(y) * ls, rp + ptrdiff_t(y) * rs, size_t(w) * 4)) { equal = false; break; }
-        });
+        },true); // Pixel comparison does not access the automatic renderer queue.
         return ok == ruby_true && equal ? ruby_true : ruby_false;
     }
 
@@ -1281,6 +1301,7 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
         frame_copy_ms+=elapsed(copy_start);
         frame_worker_ms+=ready->render_ms;
         ++frame_collects;
+        if (last_frame_enabled) frame_presented=ready->target;
         worker.pop();
         frame_fallback=false; frame_error.clear();
         frame_capacity_fallback=false; frame_capacity_backoff_ms=100;
@@ -1411,6 +1432,8 @@ RenderFrameCounters render_frame_counters() {
 }
 
 void finish_parallel_renderer() {
+    last_borrowed_surface=nullptr;
+    last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
     reset_map_frame_probe();
     frame_mode=0;
     frame_fallback=false;
@@ -1429,6 +1452,88 @@ void register_renderer_api(std::string_view legacy,R(__cdecl* function)(RubyValu
     if (pixel!=std::string::npos) name.replace(pixel,11,"memory_limit");
     mod_loader->register_ruby_method(name,function);
     mod_loader->register_ruby_method(legacy,function);
+}
+
+void begin_last_frame_presentation() {
+    last_borrowed_surface=nullptr;
+    last_frame_valid=false;
+    last_frame_rows=0;
+}
+
+void preserve_last_frame_before_render() {
+    if (!last_frame_valid || !last_borrowed_surface || GetCurrentThreadId()!=owner_thread) return;
+    try {
+        const auto start=Clock::now();
+        const auto& info=last_borrowed_surface->info.bitmap->bmiHeader;
+        const int w=info.biWidth,h=info.biHeight;
+        last_live_canvas=make_surface(w,h);
+        auto* out=pixels(last_live_canvas.get()); const auto* in=pixels(last_borrowed_surface);
+        const int op=stride(last_live_canvas.get()),ip=stride(last_borrowed_surface);
+        for (int row=0;row<h;++row)
+            std::memcpy(out+ptrdiff_t(row)*op,in+ptrdiff_t(row)*ip,size_t(w)*4);
+        last_screen_frame=last_live_canvas;
+        last_borrowed_surface=nullptr;
+        ++last_frame_copies; last_frame_capture_ms+=elapsed(start);
+    } catch (const std::exception&) {
+        last_borrowed_surface=nullptr; last_frame_valid=false;
+        last_screen_frame.reset(); last_live_canvas.reset();
+    }
+}
+
+void remember_screen_frame(Screen* screen,Surface* source,int x,int y,RECT* rect,bool parallel) {
+    if (!last_frame_enabled || !pixels || GetCurrentThreadId()!=owner_thread ||
+        screen!=(*rgss_game)->screen || x || y) return;
+    try {
+        const auto& full=screen->rect;
+        const int w=full.right-full.left, h=full.bottom-full.top;
+        const RECT region=rect ? *rect : full;
+        if (region.left!=full.left || region.right!=full.right ||
+            region.top-full.top!=last_frame_rows || region.bottom>full.bottom) return;
+        const int rows=region.bottom-region.top;
+        if (rows<=0) return;
+        if (parallel && strip_ready && strip_canvas) {
+            last_screen_frame=strip_canvas;
+            last_live_canvas.reset();
+        } else if (parallel && frame_presented && rows==h) {
+            last_screen_frame=frame_presented;
+            last_live_canvas.reset();
+        } else if (source==screen->surface && rows==h &&
+                   source->info.bitmap->bmiHeader.biWidth==w &&
+                   source->info.bitmap->bmiHeader.biHeight==h) {
+            // The engine owns this persistent full-screen buffer. Its lifecycle
+            // and mutation hooks invalidate the borrow; readback owns only its copy.
+            last_screen_frame.reset(); last_live_canvas.reset();
+            last_borrowed_surface=source;
+        } else {
+            const auto start=Clock::now();
+            const auto& info=source->info.bitmap->bmiHeader;
+            if (info.biWidth<w || info.biHeight<rows) return;
+            if (!last_live_canvas || last_live_canvas->info.bitmap->bmiHeader.biWidth!=w ||
+                last_live_canvas->info.bitmap->bmiHeader.biHeight!=h) {
+                last_screen_frame.reset(); last_live_canvas.reset();
+                last_live_canvas=make_surface(w,h);
+            }
+            auto* out=pixels(last_live_canvas.get());
+            const auto* in=pixels(source);
+            const int op=stride(last_live_canvas.get()), ip=stride(source);
+            for (int row=0;row<rows;++row)
+                std::memcpy(out+ptrdiff_t(last_frame_rows+row)*op,in+ptrdiff_t(row)*ip,size_t(w)*4);
+            last_screen_frame=last_live_canvas;
+            ++last_frame_copies;
+            last_frame_capture_ms+=elapsed(start);
+        }
+        last_frame_rows+=rows;
+    } catch (const std::exception&) {
+        last_borrowed_surface=nullptr;
+        last_screen_frame.reset(); last_live_canvas.reset(); last_frame_rows=-1;
+    }
+}
+
+void end_last_frame_presentation(int result) {
+    if (!last_frame_enabled || !*rgss_game || !(*rgss_game)->screen) return;
+    const auto& full=(*rgss_game)->screen->rect;
+    last_frame_valid=result && (last_screen_frame || last_borrowed_surface) && last_frame_rows==full.bottom-full.top;
+    if (!last_frame_valid) { last_screen_frame.reset(); last_borrowed_surface=nullptr; }
 }
 
 void apply_parallel_renderer() {
@@ -1474,6 +1579,45 @@ void apply_parallel_renderer() {
         capture_ms = draw_ms = 0;
         viewport_class = eval_rb_cstr_noerr("Viewport");
         bitmap_class = eval_rb_cstr_noerr("Bitmap");
+        mod_loader->register_ruby_method("last_frame_enable", +[](RubyValue,RubyValue enabled) -> RubyValue {
+            return attempt([&] {
+                last_frame_enabled=enabled==ruby_true;
+                if (!last_frame_enabled) {
+                    last_borrowed_surface=nullptr;
+                    last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
+                    if (frame_mode==2) frame_presented.reset();
+                }
+            },true);
+        });
+        mod_loader->register_ruby_method("last_frame_copy", +[](RubyValue,RubyValue bitmap) -> RubyValue {
+            if (GetCurrentThreadId()!=owner_thread || !last_frame_valid) return ruby_false;
+            return attempt([&] {
+                auto* source=last_borrowed_surface ? last_borrowed_surface : last_screen_frame.get();
+                if (!source) throw std::runtime_error("No completed screen frame");
+                auto* dest=native<Surface>(bitmap,bitmap_class);
+                const auto& info=dest->info.bitmap->bmiHeader;
+                const auto& full=(*rgss_game)->screen->rect;
+                const int w=full.right-full.left, h=full.bottom-full.top;
+                if (info.biWidth!=w || info.biHeight!=h ||
+                    source->info.bitmap->bmiHeader.biWidth!=w ||
+                    source->info.bitmap->bmiHeader.biHeight!=h)
+                    throw std::runtime_error("Last frame dimensions changed");
+                const auto start=Clock::now();
+                invalidate_surface(dest);
+                auto* out=pixels(dest); const auto* in=pixels(source);
+                const int op=stride(dest), ip=stride(source);
+                for (int row=0;row<h;++row)
+                    std::memcpy(out+ptrdiff_t(row)*op,in+ptrdiff_t(row)*ip,size_t(w)*4);
+                ++last_frame_hits; last_frame_read_ms+=elapsed(start);
+            },true);
+        });
+        mod_loader->register_ruby_method("last_frame_status", +[](RubyValue) -> RubyValue {
+            const auto report=nlohmann::json{{"enabled",last_frame_enabled},{"valid",last_frame_valid},
+                {"borrowed",last_borrowed_surface!=nullptr},
+                {"hits",last_frame_hits},{"capture_copies",last_frame_copies},
+                {"capture_ms",last_frame_capture_ms},{"read_ms",last_frame_read_ms}}.dump();
+            return rb_str_new(report.data(),static_cast<long>(report.size()));
+        });
         register_renderer_api("render_snapshot_probe_capture", capture_api);
         register_renderer_api("render_snapshot_probe_draw", draw_api);
         register_renderer_api("render_snapshot_probe_reference", reference_api);

@@ -10,6 +10,8 @@ namespace rm_modloader {
     // (Graphics.snap_to_bitmap full-framebuffer readback + per-frame Bitmap alloc).
     //
     // Enabled by "viewport_effects" or required by HRFix's original map size.
+    // The menu bitmap blur API is always registered; it shares the effects pool
+    // when present and otherwise runs the independent pixel kernel inline.
     // Viewport#source_size(w,h) captures logical source coordinates and scales
     // that layer to the viewport rect; source_size(0,0) restores normal sizing.
     void apply_viewport_effects();
