@@ -14,6 +14,7 @@
 #include "Hooks/ProfilerHooks.hpp"
 #include "Hooks/ParallelRenderer.hpp"
 #include "Hooks/MapFrameProbe.hpp"
+#include "Hooks/GlyphCacheHooks.hpp"
 
 #include <array>
 
@@ -35,6 +36,7 @@ namespace rm_modloader {
 		apply_viewport_effects,
 		apply_profiler_hooks,
 		apply_parallel_renderer,
-		apply_map_frame_probe
+		apply_map_frame_probe,
+		apply_glyph_cache_hooks
 	};
 }

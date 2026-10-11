@@ -75,6 +75,7 @@ add_library(ModLoader SHARED
   "src/ModLoader/Hooks/SteamOverlayHooks.cpp"
   "src/ModLoader/Hooks/SpriteDisposeFixHooks.cpp"
   "src/ModLoader/Hooks/HttpServerHooks.cpp"
+  "src/ModLoader/Hooks/GlyphCacheHooks.cpp"
   "src/ModLoader/Hooks/FocusPauseHooks.cpp"
   "src/ModLoader/Hooks/ViewportEffectsHooks.cpp"
   "src/ModLoader/Hooks/ProfilerHooks.cpp"

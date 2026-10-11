@@ -298,8 +298,9 @@ namespace rm_modloader {
 			mod_loader->log_info("fake_rgss_main: Executed post-init scripts. Starting game\n");
 
 			int error;
-			mod_loader->execute_script("rgsssmain { begin; if defined?(ModLoader::Display); ModLoader::Display.restore_memory_limit; ModLoader::Display.restore_renderer; end; SceneManager.run; ensure; ModLoader::RendererNotice.clear if defined?(ModLoader::RendererNotice); ModLoader.parallel_renderer_finish if ModLoader.respond_to?(:parallel_renderer_finish); end }", "ModLoaderMainRunner", error);
+			mod_loader->execute_script("rgsssmain { begin; if defined?(ModLoader::Display); ModLoader::Display.restore_memory_limit; ModLoader::Display.restore_renderer; end; SceneManager.run; ensure; ModLoader::RendererNotice.clear if defined?(ModLoader::RendererNotice); ModLoader.parallel_renderer_finish if ModLoader.respond_to?(:parallel_renderer_finish); ModLoader.glyph_cache_clear if ModLoader.respond_to?(:glyph_cache_clear); end }", "ModLoaderMainRunner", error);
 			finish_parallel_renderer(); // drain explicit workers before RGSS tears down
+			finish_glyph_cache();
 			if (error) {
 				std::array<WCHAR, 512> error_buffer = {};
 				int error_error = 0; // xD

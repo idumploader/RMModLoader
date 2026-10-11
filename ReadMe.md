@@ -368,6 +368,34 @@ tiles and a manifest in `mod_loader/mapshots/map<ID>/`, hiding the player and
 HUD during capture. The accompanying viewport fix reacquires live map viewports
 and includes RichFog while keeping HUD windows hidden.
 
+## Glyph cache
+
+The loader caches RGSS text glyph metrics and grayscale masks on the Ruby
+thread. It is enabled by default, independently of parallel rendering. Font,
+size, style, horizontal compression, glyph, format and transform distinguish
+entries; RGSS still applies colors, outlines and shadows normally.
+
+The default accounted cache budget is 8 MiB with LRU eviction, at most 4096
+entries and 128 font descriptions. Allocator bookkeeping is additional; this
+cache is separate from the parallel renderer's memory budget. Turning it off,
+F12 and normal exit release cached glyphs. The fixed font table uses about
+12 KiB even when empty. **Optimizations → Glyph cache** switches the cache
+immediately and saves the choice for restart and F12. It defaults to ON;
+the control is disabled with older DLLs that lack the glyph cache API.
+Direct native settings below apply to the current process:
+
+```ruby
+ModLoader.glyph_cache_status        # JSON: payload/owned/peak bytes, hits/misses
+ModLoader.glyph_cache_enable(false) # disable and free entries
+ModLoader.glyph_cache_enable(true)
+ModLoader.glyph_cache_limit_mib(4)   # accepted range: 1..32
+ModLoader.glyph_cache_clear         # free entries and reset statistics
+```
+
+The first occurrence of a glyph still uses Windows GDI. The cache reduces
+repeated glyph extraction and measurement; it does not move text drawing or
+Bitmap snapshot copying onto the renderer worker.
+
 ## Display settings
 
 The F10 menu's **Display** tab provides **Window mode** (Windowed / Borderless
