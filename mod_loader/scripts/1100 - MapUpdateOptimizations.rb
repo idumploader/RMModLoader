@@ -1,13 +1,17 @@
-# Small map optimizations for the original game scripts. Load before BSMP's
-# Sprite_Character wrappers (1240). No offscreen culling or event/AI throttling.
-# Rename this file to .rb.disabled and restart to disable everything, or toggle:
-#   MapUpdateOptimizations.position = false
-#   MapUpdateOptimizations.aura = false
-#   MapUpdateOptimizations.autorun = false
-# When editing $data_common_events entries in place at runtime, call
-#   MapUpdateOptimizations.invalidate_autoruns
-# Replacing/resizing the database and assigning CommonEvent#trigger invalidate
-# automatically. The cache is module-owned and is never written into saves.
+# Map optimizations for the original BS2/VX Ace scripts (Ruby 1.9-compatible).
+# ORDER: load after the game/WdTk scripts and before BSMP sprite wrappers (1240).
+# CONDITIONS: position/object-character replacements require known original
+# sources; aura requires the StarAura API; refresh dedup requires stock on_change
+# and stock/WdTk setters. Unrecognized implementations are left untouched.
+# Refresh dedup applies only to identical Integer/Float/boolean/nil writes;
+# arrays/strings, changed values, explicit on_change and network hooks still run.
+# No event/AI throttling or offscreen culling. OFF calls the original methods.
+# Settings: Mod menu -> Optimizations; applied now and saved in loader NVRAM.
+# Runtime flags: MapUpdateOptimizations.position/aura/autorun/object_character;
+# MapRefreshOptimization.enabled. All default ON.
+# In-place edits of common-event database entries require invalidate_autoruns;
+# replacing/resizing the database and changing CommonEvent.trigger invalidate
+# automatically. Runtime caches are not included in game saves.
 
 $imported ||= {}
 unless $imported["IDL-MapUpdateOptimizations"]
@@ -15,8 +19,8 @@ $imported["IDL-MapUpdateOptimizations"] = "1.0"
 
 module MapUpdateOptimizations
   class << self
-    attr_accessor :position, :aura, :autorun
-    attr_reader :position_installed
+    attr_accessor :position, :aura, :autorun, :object_character
+    attr_reader :position_installed, :object_character_installed
 
     def invalidate_autoruns
       @database = @autorun_candidates = nil
@@ -37,8 +41,28 @@ module MapUpdateOptimizations
     def install_position
       @position_installed = true
     end
+
+    def install_object_character
+      @object_character_installed = true
+    end
   end
-  self.position = self.aura = self.autorun = true
+  self.position = self.aura = self.autorun = self.object_character = true
+end
+
+# The stock VX Ace check allocates two Strings for every non-tile character:
+# @character_name[0, 1] and the '!' literal. Compare the ASCII prefix byte
+# without creating either String. Keep the old method available for rollback.
+object_character_source = Game_CharacterBase.instance_method(:object_character?).source_location
+if object_character_source && (object_character_source[0] == "{0032}" ||
+    File.basename(object_character_source[0]) =~ /\A32 - Game_CharacterBase\.rb\z/)
+  class Game_CharacterBase
+    alias mapopt_original_object_character? object_character?
+    def object_character?
+      return mapopt_original_object_character? unless MapUpdateOptimizations.object_character
+      @tile_id > 0 || @character_name.getbyte(0) == 33
+    end
+  end
+  MapUpdateOptimizations.install_object_character
 end
 
 # Replace only the known VX Ace SP1 wrapper, not an unrelated mod's method.
@@ -100,4 +124,75 @@ class RPG::CommonEvent
   end
 end
 
+end
+
+# Event-page refresh deduplication (keeps its legacy module/import ID).
+# Avoid full event-page refreshes for repeated immutable switch/variable writes.
+# Keep the original setters: static-ID rules and later BSMP/network hooks still run.
+# Explicit on_change and Game_Map.refresh calls remain available to scripts.
+# Runtime rollback: MapRefreshOptimization.enabled = false
+$imported ||= {}
+unless $imported['IDL-MapRefreshOptimization']
+  $imported['IDL-MapRefreshOptimization'] = '1.0'
+
+  module MapRefreshOptimization
+    class << self
+      attr_accessor :enabled
+
+      def installed?
+        (defined?(Game_Switches) && Game_Switches.method_defined?(:map_refresh_original_set)) ||
+          (defined?(Game_Variables) && Game_Variables.method_defined?(:map_refresh_original_set))
+      end
+
+      def immutable?(value)
+        value.nil? || value.equal?(true) || value.equal?(false) ||
+          value.is_a?(Integer) || value.is_a?(Float)
+      end
+
+      def install(klass, number, basename, setter_name = :[]=)
+        return unless klass.method_defined?(setter_name) && klass.method_defined?(:on_change)
+        setter = klass.instance_method(setter_name).source_location
+        change = klass.instance_method(:on_change).source_location
+        # Only the stock refresh notifier and stock/WdTk setters are known here.
+        return unless change && known_source?(change[0], number, basename)
+        return unless setter && (known_source?(setter[0], number, basename) ||
+          known_source?(setter[0], 132, nil))
+        return if klass.method_defined?(:map_refresh_original_set)
+        klass.class_eval do
+          alias_method :map_refresh_original_set, setter_name
+          alias_method :map_refresh_original_on_change, :on_change
+
+          def map_refresh_set(id, value)
+            existed = instance_variable_defined?(:@map_refresh_unchanged_write)
+            previous = @map_refresh_unchanged_write
+            @map_refresh_unchanged_write = MapRefreshOptimization.enabled &&
+              MapRefreshOptimization.immutable?(value) && @data[id].eql?(value)
+            map_refresh_original_set(id, value)
+          ensure
+            if existed
+              @map_refresh_unchanged_write = previous
+            else
+              remove_instance_variable(:@map_refresh_unchanged_write) if
+                instance_variable_defined?(:@map_refresh_unchanged_write)
+            end
+          end
+
+          def on_change
+            return true if MapRefreshOptimization.enabled && @map_refresh_unchanged_write
+            map_refresh_original_on_change
+          end
+          alias_method setter_name, :map_refresh_set
+        end
+      end
+
+      def known_source?(file, number, basename)
+        file == ('{%04d}' % number) ||
+          (basename && File.basename(file) == "#{number} - #{basename}.rb")
+      end
+    end
+    self.enabled = true
+  end
+
+  MapRefreshOptimization.install(Game_Switches, 13, 'Game_Switches') if defined?(Game_Switches)
+  MapRefreshOptimization.install(Game_Variables, 14, 'Game_Variables') if defined?(Game_Variables)
 end
