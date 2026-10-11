@@ -3,6 +3,25 @@ require_relative 'support/modmenu_rgss'
 module ModLoader
   class << self
     attr_accessor :display_calls, :display_accepted, :render_accepted, :render_active, :render_pending, :hrfix_on
+    attr_accessor :snapshot_mode, :snapshot_calls, :snapshot_ready, :cache_accepted, :snapshot_error, :snapshot_limit, :snapshot_limit_accepted
+    def config_get(key); nil; end
+    def fast_render_enabled; @snapshot_ready == false; end
+    def render_snapshot_probe_frame_status; '{"mode":'+(@snapshot_mode || 0).to_s+',"error":"'+(@snapshot_error || '')+'"}'; end
+    def render_snapshot_probe_frame_mode(mode)
+      (@snapshot_calls ||= []) << [:mode,mode]
+      @snapshot_mode=mode
+      true
+    end
+    def render_snapshot_probe_optimization(mode)
+      (@snapshot_calls ||= []) << [:cache,mode]
+      @cache_accepted != false
+    end
+    def render_snapshot_probe_pixel_limit_mib; @snapshot_limit || 128; end
+    def render_snapshot_probe_set_pixel_limit_mib(value)
+      return false unless (32..256).include?(value) && @snapshot_limit_accepted != false
+      @snapshot_limit=value
+      true
+    end
     def configure_display(*args)
       (@display_calls ||= []) << args
       @display_accepted != false
@@ -28,10 +47,91 @@ class ModLoaderDisplayTest < Minitest::Test
     ModLoader.render_pending = [1500, 840, false]
     ModLoader::Display.settings[:mode] = :windowed
     ModLoader::Display.settings[:scaling] = :aspect
+    ModLoader::Display.settings.delete(:wait_for_frame)
+    ModLoader::Display.settings.delete(:parallel_rendering)
+    ModLoader::Display.settings.delete(:pixel_limit_mib)
+    ModLoader.snapshot_ready=ModLoader.cache_accepted=true
+    ModLoader.snapshot_mode=0; ModLoader.snapshot_calls=[]
+    ModLoader.snapshot_error=nil
+    ModLoader.snapshot_limit=128
+    ModLoader.snapshot_limit_accepted=true
   end
 
   def item(label)
     ModLoader::ModMenu.items_for('Display').find { |entry| entry.label == label }
+  end
+
+  def test_parallel_toggle_defaults_to_nonblocking_and_drains_before_cache_change
+    item('Parallel rendering').value=true
+    assert_equal true,ModLoader::Display.settings[:parallel_rendering]
+    assert_equal [[:mode,0],[:cache,2],[:mode,3]], ModLoader.snapshot_calls
+    assert item('Parallel rendering').value
+    refute item('Wait for new frame').value
+    assert item('Wait for new frame').selectable?
+    item('Wait for new frame').value=true
+    assert_equal 2, ModLoader.snapshot_mode
+    item('Parallel rendering').value=false
+    assert_equal false,ModLoader::Display.settings[:parallel_rendering]
+    assert_equal 0, ModLoader.snapshot_mode
+    refute item('Wait for new frame').selectable?
+    item('Parallel rendering').value=true
+    assert_equal 2, ModLoader.snapshot_mode
+  end
+
+  def test_saved_parallel_mode_resumes_after_native_reset
+    item('Parallel rendering').value=true
+    item('Wait for new frame').value=true
+    assert_equal 2,ModLoader.snapshot_mode
+    ModLoader.snapshot_mode=0
+    assert ModLoader::Display.restore_renderer
+    assert_equal 2,ModLoader.snapshot_mode
+    item('Parallel rendering').value=false
+    ModLoader.snapshot_mode=0
+    assert ModLoader::Display.restore_renderer
+    assert_equal 0,ModLoader.snapshot_mode
+  end
+
+  def test_snapshot_limit_slider_saves_value_and_restores_it_on_next_start
+    limit=item('Snapshot limit')
+    assert limit.selectable?
+    assert_equal 128,limit.value
+    limit.value=192
+    assert_equal 192,ModLoader.snapshot_limit
+    assert_equal 192,limit.value
+    assert_equal 192,ModLoader::Display.settings[:pixel_limit_mib]
+    ModLoader.snapshot_limit=128
+    assert ModLoader::Display.restore_pixel_limit
+    assert_equal 192,ModLoader.snapshot_limit
+    ModLoader.snapshot_ready=false
+    refute limit.selectable?
+  end
+
+  def test_failed_limit_change_keeps_saved_value
+    ModLoader.snapshot_limit_accepted=false
+    refute ModLoader::Display.save_pixel_limit(192)
+    refute ModLoader::Display.settings.key?(:pixel_limit_mib)
+    assert_equal 128,ModLoader.snapshot_limit
+  end
+
+  def test_menu_reads_actual_mode_after_native_error_or_reset
+    item('Parallel rendering').value=true
+    ModLoader.snapshot_mode=0
+    refute item('Parallel rendering').value
+    refute item('Wait for new frame').selectable?
+    ModLoader.snapshot_ready=false
+    refute item('Parallel rendering').selectable?
+    refute ModLoader::Display.change_renderer(3)
+  end
+
+  def test_renderer_failure_reason_is_visible_without_console
+    ModLoader.snapshot_error='Pipelined Screen pixels differ from captured reference'
+    assert_includes item('Parallel rendering').description_text, 'Renderer stopped: '
+    assert_includes item('Parallel rendering').description_text, ModLoader.snapshot_error
+    ModLoader.snapshot_mode=3
+    ModLoader.snapshot_error='Custom ViewportEffects require live rendering'
+    assert_includes item('Parallel rendering').description_text, 'Original renderer temporarily active: '
+    ModLoader.snapshot_error=nil
+    refute_includes item('Parallel rendering').description_text, 'Renderer stopped: '
   end
 
   def test_render_menu_only_saves_for_restart_including_custom_startup_size

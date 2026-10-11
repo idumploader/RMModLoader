@@ -68,11 +68,13 @@ namespace rm_modloader {
 		RubyValue* rx_graphics_class = mod_loader->at_base_offset_as<RubyValue*>(0x261B3C);
 
 		if (rb_type(value) == RUBY_T_DATA
-			&& rb_get_value_klass(value) != *rx_bitmap_class) {
-			return get_rb_data_data<RxBitmap>(value)->surface;
+			&& rb_get_value_klass(value) == *rx_bitmap_class) {
+			auto* surface = get_rb_data_data<RxBitmap>(value)->surface;
+			if (!surface) rb_raise(*ruby_error_arg_error, "Bitmap is disposed");
+			return surface;
 		}
 		else if (rb_type(value) == RUBY_T_MODULE
-			&& rb_get_value_klass(value) != *rx_graphics_class) {
+			&& value == *rx_graphics_class) {
 			return mod_loader->get_game()->screen->surface;
 		}
 		else {

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "HRFixHooks.hpp"
+#include "MapFrameProbe.hpp"
 #include "../ModLoader.hpp"
 #include "../Hook.hpp"
 #include "../RMGlobal.hpp"
@@ -101,6 +102,7 @@ namespace rm_modloader {
     void(__cdecl* TilemapMapIDPatch::orig_init_rb_tilemap)() = nullptr;
 
     int RxTilemapSpriteHRFixHook::render_tilemap_tiles_hook(Surface* surf, RECT* in_rect) {
+        MapProbeScope probe(MapProbePart::tilemap);
         static int old_tile_width = -1, old_tile_height = -1;
 
         auto tilesize_width = mod_loader->at_base_offset_as<char*>(0x21E01);

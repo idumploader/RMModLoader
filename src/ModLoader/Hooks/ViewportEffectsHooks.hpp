@@ -1,6 +1,10 @@
 #pragma once
 
 namespace rm_modloader {
+    struct Sprite;
+    // Used by the parallel renderer to reject state stored outside the tree.
+    bool viewport_has_custom_effect(const Sprite* node);
+    bool viewport_snapshot_source_size(const Sprite* node, int& width, int& height, void* attributes=nullptr);
     // Native geometric effects (zoom / angle / wave) for a whole Viewport, reusing the
     // engine's own RxSprite render kernel instead of Zeus Map Effects' Ruby snapshot
     // (Graphics.snap_to_bitmap full-framebuffer readback + per-frame Bitmap alloc).

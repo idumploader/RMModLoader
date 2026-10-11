@@ -13,6 +13,15 @@ endif()
 
 project(rmforge LANGUAGES CXX C VERSION 3.2)
 
+# Match /showIncludes parsing when the caller explicitly selects MSVC's language.
+# Existing build trees can retain a misdecoded localized prefix from detection,
+# silently leaving Ninja with zero header dependencies.
+if(MSVC AND "$ENV{VSLANG}" STREQUAL "1033")
+  set(CMAKE_CL_SHOWINCLUDES_PREFIX "Note: including file: ")
+elseif(MSVC AND "$ENV{VSLANG}" STREQUAL "1049")
+  set(CMAKE_CL_SHOWINCLUDES_PREFIX "Примечание: включение файла: ")
+endif()
+
 include(CMakePackageConfigHelpers)
 
 # Pin the dynamic *release* CRT/STL for every config. The DLL is injected into
@@ -69,6 +78,8 @@ add_library(ModLoader SHARED
   "src/ModLoader/Hooks/FocusPauseHooks.cpp"
   "src/ModLoader/Hooks/ViewportEffectsHooks.cpp"
   "src/ModLoader/Hooks/ProfilerHooks.cpp"
+  "src/ModLoader/Hooks/RenderSnapshotProbe.cpp"
+  "src/ModLoader/Hooks/MapFrameProbe.cpp"
 
   "src/ModLoader/SteamOverlay/DLLResolver.cpp"
   "src/ModLoader/SteamOverlay/IPCStreams.cpp"

@@ -2,8 +2,10 @@
 
 #include "../ModLoader.hpp"
 #include "../SteamOverlay/SteamOverlay.hpp"
+#include "../SteamOverlay/GdiRender.hpp"
 
 #include "../SteamOverlay/DLLResolver.hpp"
+#include <chrono>
 
 namespace rm_modloader {
 
@@ -12,23 +14,86 @@ namespace rm_modloader {
 	static HBITMAP s_memBmp = nullptr;
 	static void* s_memBits = nullptr;
 	static int s_memW = 0, s_memH = 0;
+    static HGDIOBJ s_oldBmp = nullptr;
+    static bool s_overlay_ready=false;
+    static uint64_t s_overlay_frames=0;
+    static double s_overlay_ms=0;
 
-	struct ScreenHook : Screen {
-		static int(__thiscall Screen::* orig_render_all_to_screen)(Surface* a1, int x, int y, RECT* rect);
+    uint64_t steam_overlay_frame_count() { return s_overlay_frames; }
+    double steam_overlay_render_ms() { return s_overlay_ms; }
+    bool steam_overlay_ready() { return s_overlay_ready; }
 
-		int __thiscall render_all_to_screen_hook(Surface* a1, int x, int y, RECT* rect) {
-			static const bool render_top_down = true;
+    static bool ensure_frame_buffer(HDC target, int width, int height) {
+        if (s_memDC && s_memW == width && s_memH == height) return true;
+        if (s_memDC) {
+            SelectObject(s_memDC, s_oldBmp);
+            DeleteObject(s_memBmp);
+            DeleteDC(s_memDC);
+            s_memDC=nullptr;
+            s_memBmp=nullptr;
+            s_memBits=nullptr;
+        }
+        BITMAPINFO info{};
+        info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth=width;
+        info.bmiHeader.biHeight=-height;
+        info.bmiHeader.biPlanes=1;
+        info.bmiHeader.biBitCount=32;
+        info.bmiHeader.biCompression=BI_RGB;
+        s_memDC=CreateCompatibleDC(target);
+        if (!s_memDC) return false;
+        s_memBmp=CreateDIBSection(target,&info,DIB_RGB_COLORS,&s_memBits,nullptr,0);
+        if (!s_memBmp) {
+            DeleteDC(s_memDC);
+            s_memDC=nullptr;
+            return false;
+        }
+        s_oldBmp=SelectObject(s_memDC,s_memBmp);
+        if (!s_oldBmp || s_oldBmp==HGDI_ERROR) {
+            DeleteObject(s_memBmp);
+            DeleteDC(s_memDC);
+            s_memDC=nullptr;
+            s_memBmp=nullptr;
+            s_memBits=nullptr;
+            return false;
+        }
+        s_memW=width;
+        s_memH=height;
+        return true;
+    }
 
-			int ret = (this->*orig_render_all_to_screen)(a1, x, y, rect);
-			SteamOverlay_RenderFrame(reinterpret_cast<uint32_t*>(this->surface->image.bits),
-				this->surface->info.bitmap->bmiHeader.biWidth,
-				this->surface->info.bitmap->bmiHeader.biHeight,
-				render_top_down);
-			return ret;
-		}
-	};
+    struct ScreenHook : Screen {
+        static int(__thiscall Screen::* original_draw)(HDC target, int left, int top);
 
-	int(__thiscall Screen::* ScreenHook::orig_render_all_to_screen)(Surface* a1, int x, int y, RECT* rect) = nullptr;
+        int __thiscall draw_hook(HDC target, int left, int top) {
+            // RGSS draws the screen into a small strip and copies it to target
+            // repeatedly. This outer call ends after every strip has reached
+            // target, while its DC is still valid and before presentation.
+            int result=(this->*original_draw)(target,left,top);
+            if (!result || !s_overlay_ready || !target) return result;
+            const int width=rect.right-rect.left;
+            const int height=rect.bottom-rect.top;
+            if (width<=0 || height<=0 || !ensure_frame_buffer(target,width,height)) return result;
+            const auto begin=std::chrono::steady_clock::now();
+            if (!BitBlt(s_memDC,0,0,width,height,target,left,top,SRCCOPY)) return result;
+            SteamOverlay_RenderFrame(static_cast<uint32_t*>(s_memBits),width,height,false);
+            ++s_overlay_frames;
+            if (g_drew_this_frame) {
+                BITMAPINFO info{};
+                info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+                info.bmiHeader.biWidth=width;
+                info.bmiHeader.biHeight=-height;
+                info.bmiHeader.biPlanes=1;
+                info.bmiHeader.biBitCount=32;
+                info.bmiHeader.biCompression=BI_RGB;
+                SetDIBitsToDevice(target,left,top,width,height,0,0,0,height,s_memBits,&info,DIB_RGB_COLORS);
+            }
+            s_overlay_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
+            return result;
+        }
+    };
+
+    int(__thiscall Screen::* ScreenHook::original_draw)(HDC target, int left, int top)=nullptr;
 
 	void apply_steam_overlay_hooks() {
 		auto steam_overlay_config = mod_loader->get_config().get("steam_overlay");
@@ -44,7 +109,8 @@ namespace rm_modloader {
 				return;
 			}
 
-			mod_loader->hook_method(0x110BE0, &ScreenHook::render_all_to_screen_hook, &ScreenHook::orig_render_all_to_screen);
+            s_overlay_ready=true;
+            mod_loader->hook_method(0x10FB40, &ScreenHook::draw_hook, &ScreenHook::original_draw);
 		});
 
 		mod_loader->log_info("Applied steam overlay hooks\n");

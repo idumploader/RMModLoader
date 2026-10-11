@@ -57,6 +57,101 @@ module ModLoader
       def report_save(result)
         msgbox(ModMenu.tr("Could not save display settings. Check the ModLoader log.")) unless result
       end
+
+      def renderer_available?
+        ModLoader.respond_to?(:render_snapshot_probe_frame_mode) &&
+          ModLoader.respond_to?(:render_snapshot_probe_frame_status) &&
+          ModLoader.respond_to?(:render_snapshot_probe_optimization) &&
+          !ModLoader.fast_render_enabled
+      rescue StandardError
+        false
+      end
+
+      def renderer_mode
+        return 0 unless renderer_available?
+        ModLoader.render_snapshot_probe_frame_status[/"mode"\s*:\s*(\d+)/, 1].to_i
+      end
+
+      def parallel_rendering?; [2,3].include?(renderer_mode); end
+      def wait_for_frame?; parallel_rendering? ? renderer_mode == 2 : settings[:wait_for_frame] == true; end
+
+      def renderer_description
+        if renderer_available?
+          status = ModLoader.render_snapshot_probe_frame_status
+          error = status[/"error"\s*:\s*"([^"\\]*)"/, 1]
+          if error && !error.empty?
+            label = renderer_mode == 0 ? "Renderer stopped: " : "Original renderer temporarily active: "
+            return ModMenu.tr(label) + error
+          end
+        end
+        ModMenu.tr("Applies immediately and is saved for the next launch or F12 reset. Off restores the original renderer. May add visual delay. Requires fast_render to be off at startup.")
+      end
+
+      def change_renderer(mode, notify = true)
+        return false unless renderer_available?
+        # Drain before changing cache policy or replacing an active queue.
+        ok = ModLoader.render_snapshot_probe_frame_mode(0)
+        ok &&= ModLoader.render_snapshot_probe_optimization(2) if mode != 0
+        ok &&= ModLoader.render_snapshot_probe_frame_mode(mode) if mode != 0
+        msgbox(ModMenu.tr("Could not change the renderer. Check the ModLoader log.")) if !ok && notify
+        !!ok
+      end
+
+      def parallel_rendering=(enabled)
+        ok=change_renderer(enabled ? (wait_for_frame? ? 2 : 3) : 0)
+        if ok
+          settings[:parallel_rendering]=!!enabled
+          settings.commit
+        end
+        ok
+      end
+
+      def restore_renderer
+        return true unless settings[:parallel_rendering] == true
+        target=settings[:wait_for_frame] == true ? 2 : 3
+        return true if renderer_mode == target
+        change_renderer(target, false)
+      end
+
+      def wait_for_frame=(enabled)
+        return false if parallel_rendering? && !change_renderer(enabled ? 2 : 3)
+        settings[:wait_for_frame] = !!enabled
+        settings.commit
+        true
+      end
+
+      def pixel_limit_available?
+        renderer_available? &&
+          ModLoader.respond_to?(:render_snapshot_probe_pixel_limit_mib) &&
+          ModLoader.respond_to?(:render_snapshot_probe_set_pixel_limit_mib)
+      end
+
+      def pixel_limit_mib
+        pixel_limit_available? ? ModLoader.render_snapshot_probe_pixel_limit_mib : 128
+      end
+
+      def save_pixel_limit(value, notify = false)
+        return false unless pixel_limit_available? && value.is_a?(Integer) &&
+          value >= 32 && value <= 256
+        ok=ModLoader.render_snapshot_probe_set_pixel_limit_mib(value)
+        if ok
+          settings[:pixel_limit_mib]=value
+          settings.commit
+        elsif notify
+          msgbox(ModMenu.tr("Could not change the snapshot limit. Check the ModLoader log."))
+        end
+        !!ok
+      end
+
+      def pixel_limit_mib=(value); save_pixel_limit(value, true); end
+
+      def restore_pixel_limit
+        value=settings[:pixel_limit_mib]
+        return true if value.nil?
+        return false unless pixel_limit_available? && value.is_a?(Integer) &&
+          value >= 32 && value <= 256
+        !!ModLoader.render_snapshot_probe_set_pixel_limit_mib(value)
+      end
     end
   end
 
@@ -69,6 +164,21 @@ module ModLoader
       :description => "Keep aspect ratio adds black bars where needed. Stretch fills the whole window but may distort the image. Applies to both window modes.",
       :values => Display::SCALING, :labels => ["Keep aspect ratio", "Stretch"],
       :get => proc { Display.scaling }, :set => proc { |v| Display.scaling = v })
+    menu.header("Rendering")
+    menu.toggle("Parallel rendering",
+      :description => proc { Display.renderer_description },
+      :enabled => proc { Display.renderer_available? },
+      :get => proc { Display.parallel_rendering? }, :set => proc { |v| Display.parallel_rendering = v })
+    menu.toggle("Wait for new frame",
+      :description => "Off keeps the game updating and repeats the last image when rendering is late. On waits for each new image and can slow game updates. Applies immediately.",
+      :enabled => proc { Display.renderer_available? && Display.parallel_rendering? },
+      :get => proc { Display.wait_for_frame? }, :set => proc { |v| Display.wait_for_frame = v })
+    menu.slider("Snapshot limit",
+      :description => "Maximum source pixels copied into one frame snapshot. 128 MiB by default. Higher values may help during scene transitions but use more memory. Applies now and is saved for the next launch.",
+      :enabled => proc { Display.pixel_limit_available? },
+      :min => 32, :max => 256, :step => 16,
+      :format => proc { |v| "#{v} MiB" },
+      :get => proc { Display.pixel_limit_mib }, :set => proc { |v| Display.pixel_limit_mib = v })
     menu.header("Requires game restart")
     menu.choice("Render resolution",
       :description => "HRFix internal resolution. Requires HRFix and a full game restart (not F12). Higher values can improve text and high-resolution pictures, but cost performance.",
@@ -84,6 +194,8 @@ module ModLoader
   end
 
   Display.apply
+  Display.restore_pixel_limit
+  Display.restore_renderer
 end
 end
 end

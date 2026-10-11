@@ -1,4 +1,6 @@
 #include "ViewportEffectsHooks.hpp"
+#include "MapFrameProbe.hpp"
+#include "RenderSnapshotProbe.hpp"
 #include "HRFixHooks.hpp"
 #include "../ModLoader.hpp"
 #include "../RMClasses.hpp"
@@ -505,10 +507,46 @@ namespace rm_modloader {
         static void* (__thiscall Sprite::* orig)(Surface*, DWORD*, int*, RECT*);
 
         void* __thiscall walk_hook(Surface* dest, DWORD* origin, int* off, RECT* clip) {
+            if (render_snapshot_probe_drawing()) {
+                // Snapshot metadata and scratch pixels belong to this job.
+                // Never read the live effect map or its shared backbuffer here.
+                static thread_local bool capturing=false;
+                int cw=0,ch=0;
+                Surface* buffer=nullptr;
+                const void* captured_attrs=nullptr;
+                if (!capturing && render_snapshot_viewport_scale(this,cw,ch,buffer,captured_attrs)) {
+                    RECT vr=this->rect;
+                    RECT source{vr.left,vr.top,vr.left+cw,vr.top+ch};
+                    unsigned char attrs[attrs_size];
+                    std::memcpy(attrs,captured_attrs,attrs_size);
+                    RECT full{0,0,source.right,source.bottom};
+                    buffer->left_offset=buffer->top_offset=0;
+                    buffer->rect=full;
+                    e_fill_rect(buffer,&full,0);
+                    {
+                        struct CaptureGuard {
+                            bool& value;
+                            CaptureGuard(bool& v):value(v) { value=true; }
+                            ~CaptureGuard() { value=false; }
+                        } guard(capturing);
+                        (this->*orig)(buffer,origin,off,&source);
+                    }
+                    *reinterpret_cast<DWORD*>(attrs)=0x10000;
+                    dest->left_offset=dest->top_offset=0;
+                    dest->rect={0,0,vr.right,vr.bottom};
+                    e_draw(dest,&vr,buffer,&source,attrs);
+                    return this;
+                }
+                return (this->*orig)(dest, origin, off, clip);
+            }
             VPEffect* eff = resolve_effect(this);
             if (g_in_capture || !eff) {
                 return (this->*orig)(dest, origin, off, clip);
             }
+
+            MapProbeScope probe(MapProbePart::viewport);
+            map_frame_probe_viewport_kind(eff->zoom > 1.0 || eff->rotates() || eff->wave_on()
+                || eff->blur > 0 || eff->zoom_blur > 0 || eff->radial_blur > 0 || eff->pixelize > 1);
 
             RECT vr = this->rect;
             int w = vr.right - vr.left, h = vr.bottom - vr.top;
@@ -540,7 +578,10 @@ namespace rm_modloader {
             // Source coordinates stay logical. Only the final composite scales
             // to vr; UI in other viewports keeps the full render resolution.
             RECT source_clip = captured;
-            (this->*orig)(g_backbuffer, origin, off, eff->source_width > 0 ? &source_clip : clip);
+            {
+                MapProbeScope subtree_probe(MapProbePart::viewport_subtree);
+                (this->*orig)(g_backbuffer, origin, off, eff->source_width > 0 ? &source_clip : clip);
+            }
             g_in_capture = false;
 
             // Blur the captured region in place (before any zoom/rotate blit), so it composes
@@ -849,6 +890,21 @@ namespace rm_modloader {
         }
         RubyValue __cdecl ve_get_threads(RubyValue)     { return rb_make_number(g_blur_threads); }
         RubyValue __cdecl ve_get_max_threads(RubyValue) { return rb_make_number(g_pool.max_workers + 1); }
+    }
+
+    bool viewport_has_custom_effect(const Sprite* node) {
+        return resolve_effect(node) != nullptr;
+    }
+
+    bool viewport_snapshot_source_size(const Sprite* node, int& width, int& height, void* attributes) {
+        const auto* effect=resolve_effect(node);
+        if (!effect || effect->source_width<=0 || effect->source_height<=0 ||
+            effect->zoom>1.0 || effect->rotates() || effect->wave_on() ||
+            effect->blur>0 || effect->zoom_blur>0 || effect->radial_blur>0 || effect->pixelize>1)
+            return false;
+        width=effect->source_width; height=effect->source_height;
+        if (attributes && !grab_attrs(const_cast<Sprite*>(node),attributes,0)) return false;
+        return true;
     }
 
     void apply_viewport_effects() {

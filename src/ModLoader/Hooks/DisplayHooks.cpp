@@ -3,6 +3,7 @@
 #include "../ModLoader.hpp"
 #include "../RMGlobal.hpp"
 #include "../DisplayGeometry.hpp"
+#include "MapFrameProbe.hpp"
 #include <ddraw.h>
 #include <algorithm>
 #include <mutex>
@@ -90,6 +91,19 @@ namespace {
     }
 
     LRESULT CALLBACK display_window_proc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
+        struct TraceScope {
+            bool enabled;
+            UINT message;
+            std::chrono::steady_clock::time_point begin;
+            explicit TraceScope(UINT value) : enabled(map_frame_trace_recording()), message(value) {
+                if (enabled) begin=std::chrono::steady_clock::now();
+            }
+            ~TraceScope() {
+                if (enabled) map_frame_trace_wndproc(
+                    std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count(),
+                    message);
+            }
+        } trace(message);
         if (message == WM_ERASEBKGND) {
             RECT bounds = {};
             GetClientRect(window, &bounds);

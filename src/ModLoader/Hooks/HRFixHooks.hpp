@@ -6,6 +6,7 @@ namespace rm_modloader {
     extern int hrfix_render_width;
     extern int hrfix_render_height;
     extern bool hrfix_map_original_size;
+    bool is_cut_disabled_map(RxTilemap* tilemap);
 
     /**
      * This hooks add new field to RxTilemap (map_id) and registers it's setted to ruby

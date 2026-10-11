@@ -12,6 +12,8 @@
 #include "Hooks/FocusPauseHooks.hpp"
 #include "Hooks/ViewportEffectsHooks.hpp"
 #include "Hooks/ProfilerHooks.hpp"
+#include "Hooks/RenderSnapshotProbe.hpp"
+#include "Hooks/MapFrameProbe.hpp"
 
 #include <array>
 
@@ -31,6 +33,8 @@ namespace rm_modloader {
 		apply_http_server_hooks,
 		apply_focus_pause_hooks,
 		apply_viewport_effects,
-		apply_profiler_hooks
+		apply_profiler_hooks,
+		apply_render_snapshot_probe,
+		apply_map_frame_probe
 	};
 }
