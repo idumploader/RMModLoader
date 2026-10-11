@@ -25,7 +25,7 @@
 # An exception in a handler is isolated -> 500 (poller and other routes live).
 #
 # The server starts lazily on the first frame (after all scripts load); port
-# from mod_loader.json ("http_port") or DEFAULT_PORT.
+# from General settings (NVRAM), mod_loader.json ("http_port") or DEFAULT_PORT.
 #==============================================================================
 
 $imported ||= {}
@@ -287,8 +287,9 @@ module ModLoader
       end
 
       def configured_port
+        return ModLoader::InputSettings.http_port if defined?(ModLoader::InputSettings)
         v = (ModLoader.config_get("http_port") rescue nil)
-        (v.is_a?(Integer) && v > 0) ? v : DEFAULT_PORT
+        (v.is_a?(Integer) && v > 0 && v <= 65535) ? v : DEFAULT_PORT
       end
     end
   end

@@ -347,8 +347,18 @@ The `mod_loader/mod_loader.json` file contains loader settings:
 | `hrfix_map_original_size` | Keep map view/camera at 640×480 and enlarge only the map layer to the render resolution (default `false`). Requires HRFix and a game restart |
 | `steam_overlay` | Render the Steam overlay for games that lack it (default `false`). Best paired with `hrfix_enable` |
 | `sprite_dispose_fix` | Guard against sprite-dispose crashes / use-after-free (default `true`) |
-| `http_port` | Port for the built-in HTTP server (default `27420`) |
+| `http_port` | Port for the built-in HTTP server (default `27420`). A port saved in General takes precedence |
 | `rgss_library` | Override the RGSS runtime DLL path. Normally auto-detected from `Game.ini` (`[Game] Library=`); set only for non-standard / protected games |
+
+## HTTP port setting
+
+The F10 menu's **General** tab provides **HTTP port**. Press Enter to open the
+text field, edit the port with the keyboard (Backspace/Delete and Ctrl+V are
+supported), then press Enter to save or Esc to cancel. Valid ports are 1–65535.
+The setting is saved in `mod_loader/nvram.dat` and applies after restarting
+the game. It takes precedence over `http_port` in `mod_loader.json`; without a
+saved setting the JSON value or default `27420` is used. F12 does not restart
+the native HTTP server. The chosen port must be free when the game starts.
 
 ## Display settings
 
