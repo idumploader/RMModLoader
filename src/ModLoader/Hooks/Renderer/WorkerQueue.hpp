@@ -29,7 +29,9 @@ private:
         bool stopping = false;
         HANDLE thread = nullptr;
 
-        void (*render)(Job&);
+        // Callback owns its exception boundary: it must report failures in Job
+        // without allocating in its fallback and always return for publication.
+        void (*render)(Job&) noexcept;
         static unsigned __stdcall entry(void* context) {
             auto& queue = *static_cast<WorkerQueue*>(context);
             for (;;) {
@@ -54,7 +56,7 @@ private:
 public:
         size_t pending() const { return count; }
         void clear_recycled() { for (auto& work : recycled) work.reset(); }
-        explicit WorkerQueue(void (*render_job)(Job&)) : render(render_job) {
+        explicit WorkerQueue(void (*render_job)(Job&) noexcept) : render(render_job) {
             thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, entry, this, 0, nullptr));
             if (!thread) throw std::runtime_error("Cannot start persistent render worker");
         }

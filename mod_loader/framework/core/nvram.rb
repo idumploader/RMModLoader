@@ -1,14 +1,14 @@
 #==============================================================================
 # ModLoaderNVRAM - persistent key/value store for mods.
 #
-# A small "non-volatile memory" that survives game restarts (and crashes). Data
+# A small "non-volatile memory" persisted across game restarts. Data
 # lives in mod_loader/nvram.dat next to the game and is serialized with Marshal,
 # so any Ruby object can be stored.
 #
 # Two ways to use it:
 #
 #   * Write-through values - for flags, counters, single settings. Every []= /
-#     delete flushes to disk immediately, so a crash never loses them:
+#     delete writes to disk immediately. Writes are not crash-atomic:
 #       ModLoader.nvram[:runs] = (ModLoader.nvram[:runs] || 0) + 1
 #       ModLoader.nvram[:last_map] = $game_map.map_id
 #
@@ -43,15 +43,29 @@ module ModLoader
     end
 
     def []=(key, value)
+      had = @data.key?(key)
+      previous = @data[key]
       @data[key] = value
-      save
+      begin
+        save
+      rescue Exception
+        had ? @data[key] = previous : @data.delete(key)
+        raise
+      end
       value
     end
 
     def delete(key)
       had = @data.key?(key)
       value = @data.delete(key)
-      save if had
+      if had
+        begin
+          save
+        rescue Exception
+          @data[key] = value
+          raise
+        end
+      end
       value
     end
 
@@ -69,9 +83,17 @@ module ModLoader
     end
 
     def clear
+      previous_data = @data.dup
+      previous_sections = @sections.dup
       @data.clear
       @sections.clear
-      save
+      begin
+        save
+      rescue Exception
+        @data.replace(previous_data)
+        @sections.replace(previous_sections)
+        raise
+      end
     end
 
     # Flush the whole store to disk. Called automatically by []= / delete /

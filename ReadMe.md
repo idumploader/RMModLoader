@@ -332,9 +332,14 @@ it replaces scene startup and neutralizes input for repeatable idle measurements
 ### Internal script components and lifecycle
 
 The native renderer keeps surface allocation, RGSS surface bindings and versioned
-copies in `Hooks/Renderer/SurfaceResources`. `MemoryBudget` accounts owned payloads,
-`SnapshotReplay` supplies immutable tile/Plane replay, and `WorkerQueue` owns job
-scheduling. `ParallelRenderer.cpp` coordinates capture, frame modes and Ruby APIs;
+copies in `Hooks/Renderer/SurfaceResources`. `MemoryBudget` accounts owned payloads;
+`SnapshotCapture` owns copied trees, using a temporary game-thread capture context;
+`SnapshotExecution` replays them without Ruby values or live cache references.
+`SnapshotReplay` supplies tile/Plane draw implementations and `WorkerQueue` owns
+job scheduling. `RendererService` owns frame modes, queue policy and last-frame
+presentation behind a typed native API. `RubyBindings` validates and decodes Ruby
+values and registers methods/aliases; protected Ruby calls unwind C++ scopes before
+propagating Ruby exceptions. `ParallelRenderer.cpp` is the startup adapter and
 `RenderIntegration` owns the engine render/presentation hooks. `HookRegistry` owns
 MinHook chains and preserves cleanup ownership when installation or removal fails.
 
@@ -368,6 +373,10 @@ package lists their names. Independent game scripts and BSMP keep their location
 It supports the native loader's basename-only entrypoints and standalone Ruby
 loads. Component guards still control repeated evaluation, so ModResetter can
 reload them after clearing `$imported`; Ruby's `require` cache is not involved.
+Native startup and Ruby reload share the priority contract: signed int64 prefix
+before `" - "`, invalid names last, then complete filename for equal priorities.
+NVRAM write failures restore its in-memory backing state and rethrow the error;
+the file write itself is not crash-atomic.
 Distribute the complete framework directory with its matching entrypoints and
 DLL. Replacing only the former single-file entrypoints is insufficient.
 

@@ -148,6 +148,20 @@ class ParallelRendererTest < Minitest::Test
       end
     end
   end
+  def test_all_worker_entrypoints_keep_the_repeats_error_contract
+    target, viewport = Bitmap.new, Viewport.new
+    calls = [proc { |n| P.start(target, n) },
+             proc { |n| P.submit_frame(target, n) },
+             proc { |n| P.submit(viewport, target, n) }]
+    calls.each do |call|
+      [0, 10001, 1.5].each do |value|
+        error = assert_raises(ArgumentError) { call.call(value) }
+        assert_equal 'Expected Integer repeats in 1..10000', error.message
+      end
+    end
+    assert_empty ModLoader.calls
+  end
+
   def test_worker_rejects_invalid_arguments_before_native_access
     target = Bitmap.new
     [0, -1, 10001, 1.5, '2'].each { |n| assert_raises(ArgumentError) { P.start(target, n) } }

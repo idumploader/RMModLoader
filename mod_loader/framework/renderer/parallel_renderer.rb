@@ -39,7 +39,7 @@ module ModLoader
       def submit_frame(template, repeats = 1)
         require_available
         validate(template, ::Bitmap)
-        raise ArgumentError, "Expected Integer repeats in 1..10000" unless repeats.is_a?(Integer) && repeats >= 1 && repeats <= 10000
+        validate_repeats(repeats)
         check(ModLoader.parallel_renderer_submit(nil, template, repeats))
       end
 
@@ -60,7 +60,7 @@ module ModLoader
       def start(template, repeats = 1)
         require_available
         validate(template, ::Bitmap)
-        raise ArgumentError, "Expected Integer repeats in 1..10000" unless repeats.is_a?(Integer) && repeats >= 1 && repeats <= 10000
+        validate_repeats(repeats)
         check(ModLoader.parallel_renderer_start(template, repeats))
       end
 
@@ -77,7 +77,7 @@ module ModLoader
         require_available
         validate(viewport, ::Viewport)
         validate(template, ::Bitmap)
-        raise ArgumentError, "Expected Integer repeats in 1..10000" unless repeats.is_a?(Integer) && repeats >= 1 && repeats <= 10000
+        validate_repeats(repeats)
         check(ModLoader.parallel_renderer_submit(viewport, template, repeats))
       end
 
@@ -144,6 +144,11 @@ module ModLoader
 
       def require_available
         raise "Parallel rendering is unavailable; check fast_render and the x86 DLL" unless available?
+      end
+
+      def validate_repeats(repeats)
+        raise ArgumentError, "Expected Integer repeats in 1..10000" unless
+          repeats.is_a?(Integer) && repeats >= 1 && repeats <= 10000
       end
 
       def validate(object, klass)

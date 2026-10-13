@@ -189,6 +189,18 @@ module ModResetter
     @prepared_reload = true
   end
 
+  def self.script_priority(filename)
+    maximum = (1 << 63) - 1
+    delimiter = filename.index(" - ")
+    return maximum unless delimiter
+    # Like istringstream >> int64_t, accept leading whitespace/sign and stop
+    # after the decimal digits; reject an out-of-range integer.
+    match = /\A[ \t\r\n\v\f]*([+-]?[0-9]+)/.match(filename[0, delimiter])
+    return maximum unless match
+    value = match[1].to_i
+    value >= -(1 << 63) && value <= maximum ? value : maximum
+  end
+
   def self.execute_all_scripts
     prepare_reload unless @prepared_reload
     @prepared_reload = false
@@ -198,21 +210,14 @@ module ModResetter
     # version guards on every script would skip re-execution after a reset.
     $imported.delete_if { |key, _| key.is_a?(String) && key.start_with?("IDL-") && key != "IDL-ModResetter" } if $imported
 
-    files_match_re = /(\d+) ?- ?\w+\.rb/
-
     scripts_dir = File.join(ModLoader.data_directory, "scripts")
-    scripts_files = Dir.entries(scripts_dir)
-    scripts_files.reject! do |file|
-      not file.end_with?(".rb")
+    scripts_files = Dir.entries(scripts_dir).select do |file|
+      File.extname(file) == ".rb" && !File.directory?(File.join(scripts_dir, file))
     end
-
-    scripts_files.sort! do |left, right|
-      left_number = right_number = 0
-
-      left_number = $1.to_i if left =~ files_match_re
-      right_number = $1.to_i if right =~ files_match_re
-
-      left_number <=> right_number
+    # Match native ScriptOrder: parse a signed int64 prefix before " - ";
+    # invalid names sort last and equal priorities use the complete filename.
+    scripts_files.sort_by! do |file|
+      [script_priority(file), file.encode('UTF-16LE').unpack('v*')]
     end
 
     scripts_files.each do |filename|
