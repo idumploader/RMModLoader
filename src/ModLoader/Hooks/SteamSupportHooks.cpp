@@ -533,6 +533,34 @@ namespace rm_modloader {
 
 	RubyValue BasicNetworkPacket::klass = 0;
 
+	using IncomingMessages = std::vector<std::pair<uint64_t, std::string>>;
+
+	// No Ruby calls while Steam owns messages. Each Ruby entry point retains its
+	// own static staging buffer: Ruby longjmp skips stack destructors, and merging
+	// the buffers would also make one API's callback invalidate the other's data.
+	static int receive_and_stage_messages(ISteamNetworkingMessages* net, int channel,
+		int max_messages, IncomingMessages& incoming) {
+		constexpr int internal_max_messages = 10;
+		SteamNetworkingMessage_t* messages[internal_max_messages];
+		int count = net->ReceiveMessagesOnChannel(channel, messages, std::min(internal_max_messages, max_messages));
+		incoming.clear();
+		if (count <= 0) return count;
+		// Also release the entire batch if copying a payload throws a C++ exception.
+		struct BatchRelease {
+			SteamNetworkingMessage_t** messages;
+			int count;
+			~BatchRelease() {
+				for (int i = 0; i < count; ++i) messages[i]->Release();
+			}
+		} release{ messages, count };
+		incoming.reserve(count);
+		for (int i = 0; i < count; ++i) {
+			incoming.emplace_back(messages[i]->m_identityPeer.GetSteamID64(),
+				std::string(static_cast<const char*>(messages[i]->GetData()), messages[i]->GetSize()));
+		}
+		return count;
+	}
+
 	struct SteamAPI {
 		static RubyValue klass;
 
@@ -687,27 +715,9 @@ namespace rm_modloader {
 				return ruby_nil;
 			}
 
-			constexpr int internal_max_messages = 10;
-			SteamNetworkingMessage_t* messages[internal_max_messages];
-			int message_count = net->ReceiveMessagesOnChannel(channel_id, messages, std::min(internal_max_messages, max_messages));
-
+			static IncomingMessages incoming;
+			int message_count = receive_and_stage_messages(net, channel_id, max_messages, incoming);
 			debug_mod_loader_log("SteamAPI read messages: got {} messages\n", message_count);
-
-			// Drain Steam-owned messages and release them up front so a Ruby handler that
-			// raises (longjmp, which skips C++ destructors) can't leak SteamNetworkingMessage_t.
-			// The staging buffer is static/reused, not a stack local: a longjmp would abandon
-			// a stack object's heap, but this one simply persists and is cleared next call.
-			// Game-thread only (Steam callbacks run on the same thread as the Ruby VM).
-			static std::vector<std::pair<uint64_t, std::string>> incoming;
-			incoming.clear();
-			incoming.reserve(message_count);
-			for (int i = 0; i < message_count; ++i) {
-				incoming.emplace_back(
-					messages[i]->m_identityPeer.GetSteamID64(),
-					std::string(static_cast<const char*>(messages[i]->GetData()), messages[i]->GetSize())
-				);
-				messages[i]->Release();
-			}
 
 			for (auto& [user_id, message_data] : incoming) {
 				rb_funcall(recv, method, 2,
@@ -801,23 +811,8 @@ namespace rm_modloader {
 			int max_messages = rb_parse_int(max_messages_value);
 			RubyID method = rb_sym2id(method_value);
 
-			constexpr int internal_max_messages = 10;
-			SteamNetworkingMessage_t* messages[internal_max_messages];
-			int message_count = net->ReceiveMessagesOnChannel(channel_id, messages, std::min(internal_max_messages, max_messages));
-
-			// Drain and release Steam-owned messages before dispatching to Ruby (see
-			// read_messages_on_channel_ruby): static/reused buffer so a raising handler's
-			// longjmp can't leak it. Game-thread only.
-			static std::vector<std::pair<uint64_t, std::string>> incoming;
-			incoming.clear();
-			incoming.reserve(message_count);
-			for (int i = 0; i < message_count; ++i) {
-				incoming.emplace_back(
-					messages[i]->m_identityPeer.GetSteamID64(),
-					std::string(static_cast<const char*>(messages[i]->GetData()), messages[i]->GetSize())
-				);
-				messages[i]->Release();
-			}
+			static IncomingMessages incoming;
+			receive_and_stage_messages(net, channel_id, max_messages, incoming);
 
 			// reusable_packet_value is a GC-managed Ruby object: a longjmp out of rb_funcall
 			// leaves it for the GC, so reusing one instance across messages is leak-safe.

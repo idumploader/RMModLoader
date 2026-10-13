@@ -1,5 +1,10 @@
 #include "ParallelRenderer.hpp"
+#include "Renderer/MemoryBudget.hpp"
+#include "Renderer/SurfaceResources.hpp"
+#include "Renderer/SnapshotReplay.hpp"
+#include "Renderer/WorkerQueue.hpp"
 #include "MapFrameProbe.hpp"
+#include "RenderIntegration.hpp"
 #include "ViewportEffectsHooks.hpp"
 #include "HRFixHooks.hpp"
 #include "SteamOverlayHooks.hpp"
@@ -10,9 +15,6 @@
 #include <chrono>
 #include <atomic>
 #include <array>
-#include <mutex>
-#include <condition_variable>
-#include <process.h>
 #include <cstring>
 #include <memory>
 #include <stdexcept>
@@ -25,187 +27,48 @@
 namespace rm_modloader {
 namespace {
     using Clock = std::chrono::steady_clock;
-    using Walk = void* (__thiscall*)(Sprite*, Surface*, DWORD*, int*, RECT*);
-    using New = void* (__cdecl*)(unsigned int);
-    using SurfaceCtor = Surface* (__thiscall*)(Surface*, int);
-    using SurfaceInit = int (__thiscall*)(Surface*, int, int);
-    using SurfaceFree = void* (__thiscall*)(Surface*, char);
-    using Pixels = unsigned char* (__thiscall*)(Surface*);
-    using Stride = int (__thiscall*)(Surface*);
-
-    Walk walk;
-    New allocate;
-    SurfaceCtor surface_ctor;
-    SurfaceInit surface_init;
-    SurfaceFree surface_free;
-    Pixels pixels;
-    Stride stride;
+    using renderer::OwnedSurface;
+    using renderer::SharedSurface;
+    using renderer::make_surface;
+    using renderer::pixels;
+    using renderer::stride;
     RubyValue viewport_class, bitmap_class;
     // A worker must not suppress effects on the game's concurrent render walk.
     thread_local bool drawing = false;
     constexpr size_t max_nodes = 8192;
-    constexpr unsigned default_pixel_limit_mib = 256;
-    unsigned pixel_limit_mib = default_pixel_limit_mib;
-    size_t max_pixel_bytes = size_t(default_pixel_limit_mib) * 1024 * 1024;
-    std::atomic<size_t> renderer_bytes=0, renderer_peak_bytes=0;
-    struct SnapshotCapacity : std::runtime_error {
-        SnapshotCapacity() : std::runtime_error("Renderer exceeds " +
-            std::to_string(pixel_limit_mib) + " MiB memory limit") {}
-    };
-    void reserve_memory(size_t bytes) {
-        size_t used=renderer_bytes.load();
-        do {
-            if (used>max_pixel_bytes || bytes>max_pixel_bytes-used) throw SnapshotCapacity();
-        } while (!renderer_bytes.compare_exchange_weak(used,used+bytes));
-        auto peak=renderer_peak_bytes.load();
-        while (peak<used+bytes && !renderer_peak_bytes.compare_exchange_weak(peak,used+bytes)) {}
-    }
-    struct MemoryCharge {
-        size_t bytes=0;
-        MemoryCharge()=default;
-        MemoryCharge(const MemoryCharge&)=delete;
-        ~MemoryCharge() { renderer_bytes.fetch_sub(bytes); }
-        void add(size_t amount) { reserve_memory(amount); bytes+=amount; }
-        void clear() { renderer_bytes.fetch_sub(bytes); bytes=0; }
-    };
+    using renderer::default_pixel_limit_mib;
+    using renderer::pixel_limit_mib;
+    using renderer::max_pixel_bytes;
+    using renderer::renderer_bytes;
+    using renderer::renderer_peak_bytes;
+    using renderer::SnapshotCapacity;
+    using renderer::MemoryCharge;
     constexpr size_t max_table_bytes = 64 * 1024 * 1024;
     bool tilemap_hrfix = false;
-    using TileDraw = void (__thiscall*)(RxTilemapSprite*, Surface*, int, int, int);
-    using ShadowDraw = int (__stdcall*)(Surface*, int, int, char);
-    using FlashDraw = int (__thiscall*)(Surface*, RECT*, Surface*, RECT*, void*);
-    TileDraw tile_draw, table_edge_draw;
-    ShadowDraw shadow_draw;
-    FlashDraw flash_draw;
-    std::array<void*, 12> tile_vtable{};
-    std::array<void*, 12> plane_vtable{};
-    using SurfaceDraw = int (__thiscall*)(Surface*, RECT*, Surface*, RECT*, void*);
-    SurfaceDraw surface_draw;
+    using renderer::TileSpriteSnapshot;
+    using renderer::tile_vtable;
+    using renderer::plane_vtable;
 
-    // RGSS Plane 0x1c7f0, with the viewport origin baked into ox/oy at capture.
-    // No lookup in the global live viewport registry is performed by the worker.
-    int __fastcall draw_plane_snapshot(RxPlane* self, void*, Surface* dest, RECT*) {
-        if (!self->surface90) return 1;
-        const auto source_rect = at_address<RECT>(self, 0x100);
-        const int width = int((source_rect.right-source_rect.left)*self->doubleD8);
-        const int height = int((source_rect.bottom-source_rect.top)*self->doubleE0);
-        if (!width || !height) return 1;
-        alignas(4) unsigned char attrs[0x38];
-        std::memcpy(attrs, reinterpret_cast<unsigned char*>(self)+0x94, sizeof(attrs));
-        auto& blend = at_address<DWORD>(attrs,0);
-        const int gray = at_address<int>(self,0xf4);
-        if (gray > 0) { blend |= 0x80000; at_address<int>(attrs,0x2c)=gray; }
-        const int red=at_address<int>(self,0xe8), green=at_address<int>(self,0xec), blue=at_address<int>(self,0xf0);
-        if (red || green || blue) {
-            blend |= 0x100;
-            const int rgb[3]{blue,green,red};
-            for (int i=0;i<3;++i) {
-                at_address<int16_t>(attrs,0x1c+2*i)=int16_t((std::max)(rgb[i],0));
-                at_address<int16_t>(attrs,0x24+2*i)=int16_t((std::max)(-rgb[i],0));
-            }
-            at_address<int16_t>(attrs,0x22)=at_address<int16_t>(attrs,0x2a)=0;
-        }
-        const DWORD color=at_address<DWORD>(self,0xf8);
-        if (color >> 24) { blend |= 0x40; at_address<DWORD>(attrs,8)=color; }
-        auto mod = [](int n,int d) { const int r=n%d; return r<0 ? r+d : r; };
-        const int ox=mod(at_address<int>(self,0xcc),width), oy=mod(at_address<int>(self,0xd0),height);
-        for (int64_t y=-oy;y<self->rect.bottom;y+=height) {
-            for (int64_t x=-ox;x<self->rect.right;x+=width) {
-                RECT rect{LONG(x),LONG(y),LONG(x+width),LONG(y+height)};
-                if (!surface_draw(dest,&rect,self->surface90,nullptr,attrs)) return 0;
-            }
-        }
-        return 1;
-    }
-
-    struct TileSpriteSnapshot : RxTilemapSprite { int columns, rows; };
-    // Independent loop: never enters HRFix's self-modifying 0x21d40 loop.
-    // Helpers 0x212f0 / 0x219e0 use immutable pattern tables and this snapshot's
-    // map/flags/frame/atlases; all destination state belongs to this job.
-    int __fastcall draw_tile_snapshot(TileSpriteSnapshot* self, void*, Surface* dest, RECT* clip) {
-        const auto* map = self->tilemap;
-        if (!map->map_data) return 1;
-        auto get = [map](int x, int y, unsigned z) -> int {
-            if (x < 0 || y < 0 || x >= int(map->width) || y >= int(map->height) || z >= 4) return -1;
-            return map->map_data[x + size_t(map->width) * (y + size_t(map->height) * z)];
-        };
-        auto flags = [map](int id) -> int {
-            return unsigned(id) < map->flags_count ? map->flags[id] : 0;
-        };
-        auto table = [&flags](int id) { return id >= 2816 && id < 4352 && (flags(id) & 0x80); };
-        const auto* flash = map->flash_data;
-        const int fw = int(map->flash_data_width), fh = int(map->flash_data_height);
-        const unsigned frame = map->frame_count;
-        for (int y = 0; y < self->rows; ++y) {
-            if (32*y < clip->top-32 || 32*y >= clip->bottom) continue;
-            const int my = y + int(map->offset_y_tiles);
-            if (my < 0) continue;
-            for (int x = 0; x < self->columns; ++x) {
-                const int mx = x + int(map->offset_x_tiles);
-                if (mx < 0) continue;
-                const int tx = mx % int(map->width), ty = my % int(map->height);
-                if (!self->unkD0) {
-                    const int a = get(tx, ty, 0), b = get(tx, ty, 1);
-                    tile_draw(self, dest, x*32, y*32, a);
-                    tile_draw(self, dest, x*32, y*32, b);
-                    shadow_draw(dest, x*32, y*32, char(get(tx, ty, 3)));
-                    if (!(a >= 4352 && a < 8192) && !table(b)) {
-                        const int above = get(tx, ty-1, 1);
-                        if (table(above)) table_edge_draw(self, dest, x*32, y*32, above);
-                    }
-                }
-                const int upper = get(tx, ty, 2);
-                const bool star = (flags(upper) & 0x10) != 0;
-                if ((!self->unkD0 && !star) || (self->unkD0 == 1 && star))
-                    tile_draw(self, dest, x*32, y*32, upper);
-                const int color = flash ? flash[mx % fw + size_t(fw) * (my % fh)] : 0;
-                if (color > 0) {
-                    alignas(4) unsigned char attrs[0x38]{};
-                    at_address<int>(attrs, 0) = 2;
-                    for (int i = 0; i < 3; ++i) at_address<int16_t>(attrs, 8+i*2) = 128;
-                    int pulse = (frame >> 2) % 8;
-                    if (pulse >= 4) pulse = 8-pulse;
-                    pulse += 4;
-                    at_address<int16_t>(attrs, 0x14) = int16_t(pulse * ((color & 0xf00) >> 5) / 8);
-                    at_address<int16_t>(attrs, 0x12) = int16_t(pulse * ((color & 0xf0) >> 1) / 8);
-                    at_address<int16_t>(attrs, 0x10) = int16_t(pulse * (8*(color & 0xf)) / 8);
-                    RECT rect{x*32, y*32, x*32+32, y*32+32};
-                    flash_draw(dest, &rect, nullptr, nullptr, attrs);
-                }
-            }
-        }
-        return 1;
-    }
-
-    struct SurfaceDeleter {
-        size_t bytes=0;
-        void operator()(Surface* p) const {
-            if (p) { surface_free(p, 1); renderer_bytes.fetch_sub(bytes); }
-        }
-    };
-    using OwnedSurface = std::unique_ptr<Surface, SurfaceDeleter>;
-    using SharedSurface = std::shared_ptr<Surface>;
-    OwnedSurface make_surface(int width,int height) {
-        // HRFix expands this special strip size inside the hooked initializer.
-        // Reserve its actual storage before that initializer allocates it.
-        if (tilemap_hrfix && width==hrfix_render_width && height==41)
-            height=hrfix_render_height;
-        const size_t bytes=size_t(width)*height*4+sizeof(Surface);
-        MemoryCharge reservation;
-        reservation.add(bytes);
-        auto* memory=static_cast<Surface*>(allocate(sizeof(Surface)));
-        if (!memory) throw std::bad_alloc();
-        OwnedSurface result(surface_ctor(memory,32),SurfaceDeleter{bytes});
-        reservation.bytes=0;
-        if (!surface_init(result.get(),width,height))
-            throw std::runtime_error("Cannot allocate renderer surface");
-        return result;
-    }
     OwnedSurface rotation_scratch;
     DWORD owner_thread = 0;
-    int frame_mode = 0;
-    uint64_t frame_submits=0, frame_collects=0, frame_checks=0;
-    uint64_t frame_repeats=0;
-    SharedSurface frame_presented;
+    struct FrameState {
+        int mode = 0;
+        uint64_t submits=0, collects=0, checks=0;
+        uint64_t repeats=0;
+        SharedSurface presented;
+        bool validation=false;
+        double age_ms=0;
+        Clock::time_point last_present{};
+        uint64_t intervals=0, intervals_over25=0, intervals_over40=0, skipped=0;
+        double interval_ms=0, interval_max_ms=0;
+        double submit_ms=0, wait_ms=0, copy_ms=0, worker_ms=0;
+        std::string error;
+        bool fallback=false;
+        uint64_t fallbacks=0;
+        bool capacity_fallback=false;
+        Clock::time_point retry_at{};
+        unsigned capacity_backoff_ms=100;
+    } frames;
     SharedSurface strip_canvas;
     SharedSurface last_screen_frame, last_live_canvas;
     Surface* last_borrowed_surface=nullptr;
@@ -214,43 +77,17 @@ namespace {
     uint64_t last_frame_copies=0, last_frame_hits=0;
     double last_frame_capture_ms=0, last_frame_read_ms=0;
     bool presentation_active=false, strip_checked=false, strip_ready=false;
-    bool frame_validation=false;
     uint64_t strip_frames=0, strip_copies=0;
     uint64_t strip_checks=0;
-    double frame_age_ms=0;
-    Clock::time_point frame_last_present{};
-    uint64_t frame_intervals=0, frame_intervals_over25=0, frame_intervals_over40=0, frame_skipped=0;
-    double frame_interval_ms=0, frame_interval_max_ms=0;
-    double frame_submit_ms=0, frame_wait_ms=0, frame_copy_ms=0, frame_worker_ms=0;
-    std::string frame_error;
-    bool frame_fallback=false;
-    uint64_t frame_fallbacks=0;
-    bool frame_capacity_fallback=false;
-    Clock::time_point frame_retry_at{};
-    unsigned frame_capacity_backoff_ms=100;
     struct LiveViewportEffect : std::runtime_error {
         LiveViewportEffect() : std::runtime_error("Custom ViewportEffects require live rendering") {}
     };
     int optimization = 0; // 0: baseline, 1: source cache, 2: cache + target pool
-    struct CacheEntry { SharedSurface surface; size_t bytes; };
-    std::unordered_map<Surface*, CacheEntry> surface_cache;
-    size_t cache_bytes = 0;
-    uint64_t source_copied_bytes = 0, cache_hits = 0, cache_misses = 0, target_reuses = 0;
-
-    void clear_surface_cache() {
-        // Destruction calls our lifetime hook: detach entries before releasing them.
-        decltype(surface_cache) old;
-        old.swap(surface_cache);
-        cache_bytes = 0;
-    }
+    renderer::SurfaceCache surface_cache;
+    uint64_t target_reuses=0;
+    void clear_surface_cache() { surface_cache.clear(); }
     void invalidate_surface(Surface* source) {
-        if (GetCurrentThreadId() != owner_thread) return;
-        auto found = surface_cache.find(source);
-        if (found == surface_cache.end()) return;
-        auto keep_alive = std::move(found->second.surface);
-        cache_bytes -= found->second.bytes;
-        surface_cache.erase(found);
-        // Queue snapshots retain old versions through shared ownership.
+        if (GetCurrentThreadId()==owner_thread) surface_cache.invalidate(source);
     }
     BOOL (__cdecl* original_bitmap_changed)(void*);
     void invalidate_last_borrow(Surface* source) {
@@ -383,47 +220,9 @@ namespace {
             const size_t bytes = size_t(w) * size_t(h) * 4;
             if (bytes > max_pixel_bytes - pixel_bytes)
                 throw SnapshotCapacity();
-            if (source_tree && optimization) {
-                auto cached = surface_cache.find(source);
-                if (cached != surface_cache.end()) {
-                    auto* c = cached->second.surface.get();
-                    if (c->info.bitmap->bmiHeader.biWidth == w && c->info.bitmap->bmiHeader.biHeight == h &&
-                        c->left_offset == source->left_offset && c->top_offset == source->top_offset &&
-                        std::memcmp(&c->rect, &source->rect, sizeof(RECT)) == 0) {
-                        surfaces.emplace(source, cached->second.surface);
-                        pixel_bytes += bytes;
-                        ++cache_hits;
-                        return c;
-                    }
-                    invalidate_surface(source);
-                }
-            }
-            auto target=make_surface(w,h);
-            const int src_stride = stride(source), dst_stride = stride(target.get());
-            auto* src = pixels(source);
-            auto* dst = pixels(target.get());
-            if (!src || !dst || src_stride == 0 || dst_stride == 0 ||
-                (src_stride > -w * 4 && src_stride < w * 4) ||
-                (dst_stride > -w * 4 && dst_stride < w * 4))
-                throw std::runtime_error("Invalid surface pixel layout");
-            for (int y = 0; y < h; ++y)
-                std::memcpy(dst + ptrdiff_t(y) * dst_stride, src + ptrdiff_t(y) * src_stride, size_t(w) * 4);
-            target->left_offset = source->left_offset;
-            target->top_offset = source->top_offset;
-            target->rect = source->rect;
-            auto* result = target.get();
-            SharedSurface shared(std::move(target));
-            surfaces.emplace(source, shared);
-            if (source_tree) {
-                source_copied_bytes += bytes;
-                ++cache_misses;
-                if (optimization) {
-                    if (cache_bytes > max_pixel_bytes || bytes > max_pixel_bytes - cache_bytes)
-                        clear_surface_cache();
-                    surface_cache.emplace(source, CacheEntry{shared, bytes});
-                    cache_bytes += bytes;
-                }
-            }
+            auto shared=surface_cache.copy(source,source_tree,optimization!=0);
+            auto* result=shared.get();
+            surfaces.emplace(source,std::move(shared));
             pixel_bytes += bytes;
             return result;
         }
@@ -587,7 +386,7 @@ namespace {
     template<typename F>
     RubyValue attempt(F&& action, bool allow_frame_mode = false) {
         try {
-            if (frame_mode && !allow_frame_mode)
+            if (frames.mode && !allow_frame_mode)
                 throw std::runtime_error("Disable automatic frame mode before manual snapshot operations");
             if (GetCurrentThreadId() != owner_thread)
                 throw std::runtime_error("Parallel renderer must run on the game thread");
@@ -637,7 +436,7 @@ namespace {
         destination->rect = clip;
         DWORD origin[2]{};
         int offset[2]{};
-        walk(root, destination, origin, offset, &clip);
+        renderer::render_walk(root,destination,origin,offset,&clip);
     }
 
     struct WorkerJob {
@@ -682,92 +481,14 @@ namespace {
         work.render_ms = elapsed(start);
     }
 
-    struct WorkerQueue {
-        static constexpr size_t capacity = 2;
-        // Only the owner thread changes slots, head, count and serial.
-        std::array<std::unique_ptr<WorkerJob>, capacity> slots;
-        std::array<std::unique_ptr<WorkerJob>, capacity> recycled;
-        size_t head = 0, count = 0;
-        uint64_t serial = 0;
-        std::mutex mutex;
-        std::condition_variable wake;
-        std::array<WorkerJob*, capacity> ready{};
-        size_t ready_head = 0, ready_count = 0;
-        bool stopping = false;
-        HANDLE thread = nullptr;
-
-        static unsigned __stdcall entry(void* context) {
-            auto& queue = *static_cast<WorkerQueue*>(context);
-            for (;;) {
-                WorkerJob* work;
-                {
-                    std::unique_lock lock(queue.mutex);
-                    queue.wake.wait(lock, [&] { return queue.stopping || queue.ready_count != 0; });
-                    if (queue.stopping) return 0;
-                    work = queue.ready[queue.ready_head];
-                    queue.ready_head = (queue.ready_head + 1) % capacity;
-                    --queue.ready_count;
-                }
-                render_worker_job(*work);
-                {
-                    std::lock_guard lock(queue.mutex);
-                    work->done.store(true, std::memory_order_release);
-                }
-                // No access to work after publishing completion: collect may free it.
-                queue.wake.notify_all();
-            }
-        }
-        WorkerQueue() {
-            thread = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, entry, this, 0, nullptr));
-            if (!thread) throw std::runtime_error("Cannot start persistent render worker");
-        }
-        WorkerJob* front() { return count ? slots[head].get() : nullptr; }
-        void wait(WorkerJob& work) {
-            std::unique_lock lock(mutex);
-            wake.wait(lock, [&] { return work.done.load(std::memory_order_acquire); });
-        }
-        void enqueue(std::unique_ptr<WorkerJob> work) {
-            if (count == capacity) throw std::runtime_error("Render queue is full (two pending frames)");
-            // Lock before moving ownership, so enqueue cannot lose a captured tree.
-            std::lock_guard lock(mutex);
-            work->frame_id = ++serial;
-            auto* ptr = work.get();
-            slots[(head + count) % capacity] = std::move(work);
-            ++count;
-            ready[(ready_head + ready_count) % capacity] = ptr;
-            ++ready_count;
-            wake.notify_all();
-        }
-        std::unique_ptr<WorkerJob> take_recycled() {
-            if (optimization == 2)
-                for (auto& work : recycled)
-                    if (work && work->target.use_count()==1) return std::move(work);
-            return std::make_unique<WorkerJob>();
-        }
-        void pop() {
-            auto work = std::move(slots[head]);
-            head = (head + 1) % capacity;
-            --count;
-            work->tree.reset();
-            if (optimization == 2)
-                for (auto& slot : recycled) if (!slot) { slot = std::move(work); break; }
-        }
-        void drain() { while (auto* work = front()) { wait(*work); pop(); } }
-        ~WorkerQueue() {
-            drain();
-            { std::lock_guard lock(mutex); stopping = true; }
-            wake.notify_all();
-            WaitForSingleObject(thread, INFINITE);
-            CloseHandle(thread);
-        }
-    };
+    using WorkerQueue = renderer::WorkerQueue<WorkerJob, 2>;
     // Explicit lifecycle outside DllMain; never join under the DLL loader lock.
     WorkerQueue* worker_queue = nullptr;
     WorkerQueue& queue() {
-        if (!worker_queue) worker_queue = new WorkerQueue;
+        if (!worker_queue) worker_queue = new WorkerQueue(&render_worker_job);
         return *worker_queue;
     }
-    void discard_worker() { if (worker_queue) worker_queue->drain(); }
+    void discard_worker() { if (worker_queue) worker_queue->drain(optimization==2); }
 
     // Reject live-only viewport composition before allocating/copying full-screen
     // targets or drawing the bootstrap frame. Original-map-size scaling also uses
@@ -798,7 +519,7 @@ namespace {
     std::unique_ptr<WorkerJob> prepare_surface_job(Surface* source, int repeats) {
         if (repeats < 1 || repeats > 10000)
             throw std::runtime_error("Worker repeats must be between 1 and 10000");
-        auto next = queue().take_recycled();
+        auto next = queue().take_recycled(optimization==2);
         Snapshot staging;
         const auto* info = source->info.bitmap;
         if (!info || info->bmiHeader.biBitCount != 32 || info->bmiHeader.biCompression != BI_RGB)
@@ -842,15 +563,31 @@ namespace {
         return prepare_surface_job(native<Surface>(bitmap,bitmap_class),rb_parse_int(count));
     }
 
+    void submit_screen_job(WorkerQueue& worker,Screen* screen,Surface* dest,
+        Clock::time_point submit_start,bool timestamp_capture) {
+        auto job=prepare_surface_job(dest,1);
+        if (timestamp_capture) job->captured_at=Clock::now();
+        job->tree=capture_tree(ruby_nil);
+        if (frames.validation && frames.submits<6) {
+            Snapshot validation;
+            validation.copy_surface(dest);
+            job->expected=std::move(validation.surfaces.at(dest));
+            draw(screen,job->expected.get());
+        }
+        worker.enqueue(std::move(job));
+        ++frames.submits;
+        frames.submit_ms+=elapsed(submit_start);
+    }
+
     RubyValue __cdecl frame_mode_api(RubyValue, RubyValue mode) {
         return attempt([&] {
             const int value=rb_parse_int(mode);
             if (value<0 || value>3) throw std::runtime_error("Expected frame mode 0..3");
             last_borrowed_surface=nullptr;
             last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
-            frame_mode=0;
+            frames.mode=0;
             discard_worker(); snapshot.reset();
-            frame_presented.reset(); frame_repeats=0; frame_age_ms=0;
+            frames.presented.reset(); frames.repeats=0; frames.age_ms=0;
             strip_canvas.reset(); strip_checked=strip_ready=false;
             strip_frames=strip_copies=0;
             strip_checks=0;
@@ -858,14 +595,14 @@ namespace {
                 delete worker_queue; worker_queue=nullptr;
                 rotation_scratch.reset(); clear_surface_cache();
             }
-            frame_last_present={}; frame_intervals=frame_intervals_over25=frame_intervals_over40=frame_skipped=0;
-            frame_interval_ms=frame_interval_max_ms=0;
-            frame_submits=frame_collects=frame_checks=0;
-            frame_submit_ms=frame_wait_ms=frame_copy_ms=frame_worker_ms=0;
-            frame_error.clear();
-            frame_fallback=false; frame_fallbacks=0;
-            frame_capacity_fallback=false; frame_retry_at={}; frame_capacity_backoff_ms=100;
-            frame_mode=value;
+            frames.last_present={}; frames.intervals=frames.intervals_over25=frames.intervals_over40=frames.skipped=0;
+            frames.interval_ms=frames.interval_max_ms=0;
+            frames.submits=frames.collects=frames.checks=0;
+            frames.submit_ms=frames.wait_ms=frames.copy_ms=frames.worker_ms=0;
+            frames.error.clear();
+            frames.fallback=false; frames.fallbacks=0;
+            frames.capacity_fallback=false; frames.retry_at={}; frames.capacity_backoff_ms=100;
+            frames.mode=value;
         }, true);
     }
 
@@ -886,41 +623,41 @@ namespace {
                 last_borrowed_surface=nullptr;
                 last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
                 discard_worker();
-                frame_presented.reset(); strip_canvas.reset(); snapshot.reset();
+                frames.presented.reset(); strip_canvas.reset(); snapshot.reset();
                 delete worker_queue; worker_queue=nullptr;
                 clear_surface_cache(); rotation_scratch.reset();
                 strip_checked=strip_ready=false;
             }
-            frame_retry_at={}; // a raised limit may allow the next frame immediately
-            frame_capacity_backoff_ms=100;
+            frames.retry_at={}; // a raised limit may allow the next frame immediately
+            frames.capacity_backoff_ms=100;
         },true);
     }
 
     RubyValue __cdecl frame_status_api(RubyValue) {
-        const auto report=nlohmann::json{{"mode",frame_mode},{"submits",frame_submits},
-            {"collects",frame_collects},{"checks",frame_checks},{"submit_ms",frame_submit_ms},
-            {"wait_ms",frame_wait_ms},{"copy_ms",frame_copy_ms},{"worker_ms",frame_worker_ms},
-            {"repeated_frames",frame_repeats},{"age_ms",frame_age_ms},
-            {"present_intervals",frame_intervals},{"present_interval_ms",frame_interval_ms},
-            {"present_interval_max_ms",frame_interval_max_ms},{"present_over25",frame_intervals_over25},
-            {"present_over40",frame_intervals_over40},{"skipped_results",frame_skipped},
-            {"fallback",frame_fallback},{"fallback_frames",frame_fallbacks},
-            {"capacity_fallback",frame_capacity_fallback},{"capacity_backoff_ms",frame_capacity_backoff_ms},
+        const auto report=nlohmann::json{{"mode",frames.mode},{"submits",frames.submits},
+            {"collects",frames.collects},{"checks",frames.checks},{"submit_ms",frames.submit_ms},
+            {"wait_ms",frames.wait_ms},{"copy_ms",frames.copy_ms},{"worker_ms",frames.worker_ms},
+            {"repeated_frames",frames.repeats},{"age_ms",frames.age_ms},
+            {"present_intervals",frames.intervals},{"present_interval_ms",frames.interval_ms},
+            {"present_interval_max_ms",frames.interval_max_ms},{"present_over25",frames.intervals_over25},
+            {"present_over40",frames.intervals_over40},{"skipped_results",frames.skipped},
+            {"fallback",frames.fallback},{"fallback_frames",frames.fallbacks},
+            {"capacity_fallback",frames.capacity_fallback},{"capacity_backoff_ms",frames.capacity_backoff_ms},
             {"pixel_limit_mib",pixel_limit_mib},
             {"memory_limit_mib",pixel_limit_mib},{"memory_bytes",renderer_bytes.load()},
             {"memory_peak_bytes",renderer_peak_bytes.load()},{"worker_running",worker_queue!=nullptr},
-            {"validation",frame_validation},{"strip_frames",strip_frames},{"strip_copies",strip_copies},
+            {"validation",frames.validation},{"strip_frames",strip_frames},{"strip_copies",strip_copies},
             {"strip_checks",strip_checks},
-            {"source_copied_bytes",source_copied_bytes},{"cache_hits",cache_hits},{"cache_misses",cache_misses},
+            {"source_copied_bytes",surface_cache.statistics().copied_bytes},{"cache_hits",surface_cache.statistics().hits},{"cache_misses",surface_cache.statistics().misses},
             {"overlay_ready",steam_overlay_ready()},{"overlay_frames",steam_overlay_frame_count()},
             {"overlay_ms",steam_overlay_render_ms()},
-            {"error",frame_error}}.dump();
+            {"error",frames.error}}.dump();
         return rb_str_new(report.data(),static_cast<long>(report.size()));
     }
 
     RubyValue __cdecl start_api(RubyValue, RubyValue bitmap, RubyValue count) {
         return attempt([&] {
-            if (worker_queue && worker_queue->count) throw std::runtime_error("Worker result is pending; collect or clear it first");
+            if (worker_queue && worker_queue->pending()) throw std::runtime_error("Worker result is pending; collect or clear it first");
             if (!snapshot) throw std::runtime_error("No captured snapshot");
             const auto start = Clock::now();
             auto next = prepare_job(bitmap, count);
@@ -935,7 +672,7 @@ namespace {
     RubyValue __cdecl submit_api(RubyValue, RubyValue viewport, RubyValue bitmap, RubyValue count) {
         return attempt([&] {
             auto& worker = queue();
-            if (worker.count == WorkerQueue::capacity)
+            if (worker.pending() == WorkerQueue::capacity)
                 throw std::runtime_error("Render queue is full (two pending frames)");
             const auto start = Clock::now();
             auto next = prepare_job(bitmap, count);
@@ -973,7 +710,7 @@ namespace {
             last_worker_repeats = job->completed.load(std::memory_order_relaxed);
             last_frame_id = job->frame_id;
             if (job->restore_snapshot) snapshot = std::move(job->tree);
-            worker_queue->pop();
+            worker_queue->pop(optimization==2);
             last_collect_ms = elapsed(copy_start);
         });
     }
@@ -1024,7 +761,7 @@ namespace {
     // timer. Ruby cannot change the live tree during this synchronous call.
     RubyValue benchmark_api(RubyValue viewport, RubyValue bitmap, RubyValue count, bool use_snapshot) {
         return attempt([&] {
-            if (worker_queue && worker_queue->count) throw std::runtime_error("Clear pending frames before benchmarking live rendering");
+            if (worker_queue && worker_queue->pending()) throw std::runtime_error("Clear pending frames before benchmarking live rendering");
             const int frames = rb_parse_int(count);
             if (frames < 1 || frames > 10000) throw std::runtime_error("Expected 1..10000 benchmark frames");
             auto* original_root = live_root(viewport);
@@ -1067,12 +804,12 @@ namespace {
         return attempt([&] {
             const int mode = rb_parse_int(value);
             if (mode < 0 || mode > 2) throw std::runtime_error("Expected optimization mode 0..2");
-            if (worker_queue && worker_queue->count) throw std::runtime_error("Collect or clear pending frames before switching optimization");
+            if (worker_queue && worker_queue->pending()) throw std::runtime_error("Collect or clear pending frames before switching optimization");
             snapshot.reset();
             clear_surface_cache();
-            if (worker_queue) for (auto& work : worker_queue->recycled) work.reset();
+            if (worker_queue) worker_queue->clear_recycled();
             optimization = mode;
-            source_copied_bytes = cache_hits = cache_misses = target_reuses = 0;
+            surface_cache.reset_counters(); target_reuses=0;
         });
     }
     RubyValue __cdecl invalidate_api(RubyValue, RubyValue bitmap) {
@@ -1107,8 +844,8 @@ namespace {
         const std::string text = nlohmann::json{
             {"original_frames", original_frames}, {"original_clear_ms", original_clear_ms},
             {"original_draw_ms", original_draw_ms}, {"original_total_ms", original_total_ms},
-            {"optimization", optimization}, {"source_copied_bytes", source_copied_bytes},
-            {"cache_hits", cache_hits}, {"cache_misses", cache_misses}, {"cache_bytes", cache_bytes},
+            {"optimization", optimization}, {"source_copied_bytes", surface_cache.statistics().copied_bytes},
+            {"cache_hits", surface_cache.statistics().hits}, {"cache_misses", surface_cache.statistics().misses}, {"cache_bytes", surface_cache.statistics().bytes},
             {"target_reuses", target_reuses},
             {"mode", job ? "worker" : "synchronous"}, {"captured", bool(snapshot)},
             {"worker_pending", job != nullptr}, {"worker_done", done},
@@ -1118,7 +855,7 @@ namespace {
             {"worker_ms", done ? job->render_ms : 0}, {"worker_error", done ? job->error : ""},
             {"last_worker_thread", last_worker_thread}, {"last_worker_ms", last_worker_ms},
             {"last_worker_repeats", last_worker_repeats},
-            {"queue_depth", worker_queue ? worker_queue->count : 0}, {"queue_capacity", WorkerQueue::capacity},
+            {"queue_depth", worker_queue ? worker_queue->pending() : 0}, {"queue_capacity", WorkerQueue::capacity},
             {"next_frame", job ? job->frame_id : 0}, {"last_frame", last_frame_id},
             {"last_submit_ms", last_submit_ms}, {"last_wait_ms", last_wait_ms}, {"last_collect_ms", last_collect_ms},
             {"nodes", snapshot ? snapshot->nodes.size() : 0},
@@ -1148,21 +885,21 @@ bool render_snapshot_viewport_scale(const Sprite* node,int& width,int& height,Su
 }
 
 static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) {
-    if (!frame_mode || GetCurrentThreadId()!=owner_thread) return false;
+    if (!frames.mode || GetCurrentThreadId()!=owner_thread) return false;
     // A transition can briefly keep the map and battle render trees alive.
     // Retry an oversized snapshot after a short pause, without recopying up to
     // 128 MiB on every frame while both trees coexist.
-    if (frame_capacity_fallback && Clock::now()<frame_retry_at) {
-        ++frame_fallbacks;
+    if (frames.capacity_fallback && Clock::now()<frames.retry_at) {
+        ++frames.fallbacks;
         return false;
     }
     try {
         const auto& size=dest->info.bitmap->bmiHeader;
         const auto* previous=worker_queue ? worker_queue->front() : nullptr;
-        if ((frame_presented && (frame_presented->info.bitmap->bmiHeader.biWidth!=size.biWidth ||
-             frame_presented->info.bitmap->bmiHeader.biHeight!=size.biHeight)) ||
+        if ((frames.presented && (frames.presented->info.bitmap->bmiHeader.biWidth!=size.biWidth ||
+             frames.presented->info.bitmap->bmiHeader.biHeight!=size.biHeight)) ||
             (previous && (previous->width!=size.biWidth || previous->height!=size.biHeight))) {
-            discard_worker(); frame_presented.reset();
+            discard_worker(); frames.presented.reset();
             delete worker_queue; worker_queue=nullptr;
         }
         if (screen!=(*rgss_game)->screen || x || y ||
@@ -1171,17 +908,17 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
         const auto start=Clock::now();
         size_t effect_nodes=0;
         check_frame_effects(screen,effect_nodes);
-        if (frame_mode==1) {
+        if (frames.mode==1) {
             auto tree=capture_tree(ruby_nil);
-            frame_submit_ms+=elapsed(start);
+            frames.submit_ms+=elapsed(start);
             const auto render_start=Clock::now();
             draw(tree->nodes.front()->get(),dest,tree.get());
-            frame_worker_ms+=elapsed(render_start);
-            ++frame_submits; ++frame_collects;
+            frames.worker_ms+=elapsed(render_start);
+            ++frames.submits; ++frames.collects;
             return true;
         }
         auto& worker=queue();
-        if (frame_mode==3) {
+        if (frames.mode==3) {
             // One rendering job plus at most one queued snapshot keeps the worker
             // busy between Graphics.update calls without an unbounded backlog.
             // Present only the newest completed result and never wait here.
@@ -1196,91 +933,69 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
                         if (std::memcmp(expected+ptrdiff_t(row)*expected_pitch,
                             ready->target_pixels+ptrdiff_t(row)*ready->pitch,size_t(ready->width)*4))
                             throw std::runtime_error("Nonblocking Screen pixels differ from captured reference");
-                    ++frame_checks;
+                    ++frames.checks;
                 }
-                frame_presented=ready->target;
-                frame_worker_ms+=ready->render_ms;
-                frame_age_ms+=elapsed(ready->captured_at);
-                ++frame_collects;
-                if (received) ++frame_skipped;
+                frames.presented=ready->target;
+                frames.worker_ms+=ready->render_ms;
+                frames.age_ms+=elapsed(ready->captured_at);
+                ++frames.collects;
+                if (received) ++frames.skipped;
                 received=true;
-                worker.pop();
+                worker.pop(optimization==2);
                 ready=worker.front();
             }
             if (received) {
                 const auto presented_at=Clock::now();
-                if (frame_last_present!=Clock::time_point{}) {
-                    const double interval=std::chrono::duration<double,std::milli>(presented_at-frame_last_present).count();
-                    ++frame_intervals; frame_interval_ms+=interval;
-                    frame_interval_max_ms=(std::max)(frame_interval_max_ms,interval);
-                    if (interval>25) ++frame_intervals_over25;
-                    if (interval>40) ++frame_intervals_over40;
+                if (frames.last_present!=Clock::time_point{}) {
+                    const double interval=std::chrono::duration<double,std::milli>(presented_at-frames.last_present).count();
+                    ++frames.intervals; frames.interval_ms+=interval;
+                    frames.interval_max_ms=(std::max)(frames.interval_max_ms,interval);
+                    if (interval>25) ++frames.intervals_over25;
+                    if (interval>40) ++frames.intervals_over40;
                 }
-                frame_last_present=presented_at;
-            } else if (worker.count) {
-                ++frame_repeats;
+                frames.last_present=presented_at;
+            } else if (worker.pending()) {
+                ++frames.repeats;
             }
-            if (!frame_presented) {
+            if (!frames.presented) {
                 // Bootstrap once with a current image, never an uninitialized buffer.
                 Snapshot initial;
                 initial.copy_surface(dest);
-                frame_presented=std::move(initial.surfaces.at(dest));
-                draw(screen,frame_presented.get());
+                frames.presented=std::move(initial.surfaces.at(dest));
+                draw(screen,frames.presented.get());
             }
-            if (worker.count<WorkerQueue::capacity) {
-                const auto submit_start=Clock::now();
-                auto job=prepare_surface_job(dest,1);
-                job->captured_at=Clock::now();
-                job->tree=capture_tree(ruby_nil);
-                if (frame_validation && frame_submits<6) {
-                    Snapshot validation;
-                    validation.copy_surface(dest);
-                    job->expected=std::move(validation.surfaces.at(dest));
-                    draw(screen,job->expected.get());
-                }
-                worker.enqueue(std::move(job));
-                ++frame_submits;
-                frame_submit_ms+=elapsed(submit_start);
+            if (worker.pending()<WorkerQueue::capacity) {
+                submit_screen_job(worker,screen,dest,Clock::now(),true);
             }
-            if (frame_presented->info.bitmap->bmiHeader.biWidth!=dest->info.bitmap->bmiHeader.biWidth ||
-                frame_presented->info.bitmap->bmiHeader.biHeight!=dest->info.bitmap->bmiHeader.biHeight)
+            if (frames.presented->info.bitmap->bmiHeader.biWidth!=dest->info.bitmap->bmiHeader.biWidth ||
+                frames.presented->info.bitmap->bmiHeader.biHeight!=dest->info.bitmap->bmiHeader.biHeight)
                 throw std::runtime_error("Screen resized with a pending frame");
             const auto copy_start=Clock::now();
             invalidate_surface(dest);
             auto* out=pixels(dest);
-            const auto* source=pixels(frame_presented.get());
-            const int pitch=stride(dest), source_pitch=stride(frame_presented.get());
+            const auto* source=pixels(frames.presented.get());
+            const int pitch=stride(dest), source_pitch=stride(frames.presented.get());
             const int width=dest->info.bitmap->bmiHeader.biWidth, height=dest->info.bitmap->bmiHeader.biHeight;
             for (int row=0;row<height;++row)
                 std::memcpy(out+ptrdiff_t(row)*pitch,source+ptrdiff_t(row)*source_pitch,size_t(width)*4);
-            frame_copy_ms+=elapsed(copy_start);
-            frame_fallback=false; frame_error.clear();
-            frame_capacity_fallback=false; frame_capacity_backoff_ms=100;
+            frames.copy_ms+=elapsed(copy_start);
+            frames.fallback=false; frames.error.clear();
+            frames.capacity_fallback=false; frames.capacity_backoff_ms=100;
             return true;
         }
-        const bool priming=worker.count==0;
-        auto job=prepare_surface_job(dest,1);
-        job->tree=capture_tree(ruby_nil);
-        if (frame_validation && frame_submits<6) {
-            Snapshot validation;
-            validation.copy_surface(dest);
-            job->expected=std::move(validation.surfaces.at(dest));
-            draw(screen,job->expected.get());
-        }
-        worker.enqueue(std::move(job));
-        ++frame_submits;
-        frame_submit_ms+=elapsed(start);
+        const bool priming=worker.pending()==0;
+        submit_screen_job(worker,screen,dest,start,false);
         // Show the original first frame, then present the previous completed job.
         // One job remains outstanding so the next Ruby update overlaps rendering.
         if (priming) {
-            frame_fallback=false; frame_error.clear();
-            frame_capacity_fallback=false; frame_capacity_backoff_ms=100;
+            frames.fallback=false; frames.error.clear();
+            frames.capacity_fallback=false; frames.capacity_backoff_ms=100;
             return false;
         }
         auto* ready=worker.front();
         const auto wait_start=Clock::now();
         worker.wait(*ready);
-        frame_wait_ms+=elapsed(wait_start);
+        frames.wait_ms+=elapsed(wait_start);
         if (!ready->error.empty()) throw std::runtime_error(ready->error);
         if (ready->width!=dest->info.bitmap->bmiHeader.biWidth || ready->height!=dest->info.bitmap->bmiHeader.biHeight)
             throw std::runtime_error("Screen resized with a pending frame");
@@ -1290,7 +1005,7 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
             for (int row=0;row<ready->height;++row)
                 if (std::memcmp(expected+ptrdiff_t(row)*expected_pitch,ready->target_pixels+ptrdiff_t(row)*ready->pitch,size_t(ready->width)*4))
                     throw std::runtime_error("Pipelined Screen pixels differ from captured reference");
-            ++frame_checks;
+            ++frames.checks;
         }
         const auto copy_start=Clock::now();
         invalidate_surface(dest);
@@ -1298,38 +1013,38 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
         const int pitch=stride(dest);
         for (int row=0;row<ready->height;++row)
             std::memcpy(out+ptrdiff_t(row)*pitch,ready->target_pixels+ptrdiff_t(row)*ready->pitch,size_t(ready->width)*4);
-        frame_copy_ms+=elapsed(copy_start);
-        frame_worker_ms+=ready->render_ms;
-        ++frame_collects;
-        if (last_frame_enabled) frame_presented=ready->target;
-        worker.pop();
-        frame_fallback=false; frame_error.clear();
-        frame_capacity_fallback=false; frame_capacity_backoff_ms=100;
+        frames.copy_ms+=elapsed(copy_start);
+        frames.worker_ms+=ready->render_ms;
+        ++frames.collects;
+        if (last_frame_enabled) frames.presented=ready->target;
+        worker.pop(optimization==2);
+        frames.fallback=false; frames.error.clear();
+        frames.capacity_fallback=false; frames.capacity_backoff_ms=100;
         return true;
     } catch (const std::exception& error) {
-        frame_error=error.what();
+        frames.error=error.what();
         // Known live-only effects temporarily use the original renderer in either
         // parallel mode. Waiting for frames must not turn a transient effect into
         // a permanent shutdown of the renderer.
         // Retry on the next update; once the effect ends, asynchronous frames resume.
         const bool capacity=dynamic_cast<const SnapshotCapacity*>(&error)!=nullptr;
-        frame_capacity_fallback=(frame_mode==2 || frame_mode==3) && capacity;
-        frame_fallback=(frame_mode==2 || frame_mode==3) &&
+        frames.capacity_fallback=(frames.mode==2 || frames.mode==3) && capacity;
+        frames.fallback=(frames.mode==2 || frames.mode==3) &&
             (capacity || dynamic_cast<const LiveViewportEffect*>(&error));
-        if (frame_fallback) {
-            ++frame_fallbacks;
-            if (frame_capacity_fallback) {
-                frame_retry_at=Clock::now()+std::chrono::milliseconds(frame_capacity_backoff_ms);
-                frame_capacity_backoff_ms=(std::min)(frame_capacity_backoff_ms*2u,2000u);
+        if (frames.fallback) {
+            ++frames.fallbacks;
+            if (frames.capacity_fallback) {
+                frames.retry_at=Clock::now()+std::chrono::milliseconds(frames.capacity_backoff_ms);
+                frames.capacity_backoff_ms=(std::min)(frames.capacity_backoff_ms*2u,2000u);
             }
         }
         else {
-            frame_mode=0;
-            mod_loader->log_warning("Frame snapshot disabled: {}", frame_error);
+            frames.mode=0;
+            mod_loader->log_warning("Frame snapshot disabled: {}", frames.error);
         }
         discard_worker();
-        frame_presented.reset(); frame_last_present={};
-        if (capacity || frame_mode==0) {
+        frames.presented.reset(); frames.last_present={};
+        if (capacity || frames.mode==0) {
             snapshot.reset(); strip_canvas.reset(); strip_ready=false;
             delete worker_queue; worker_queue=nullptr;
             clear_surface_cache(); rotation_scratch.reset();
@@ -1344,7 +1059,7 @@ void begin_snapshot_presentation() {
 }
 void end_snapshot_presentation(HDC target,int left,int top,int result) {
     presentation_active=false;
-    if (!frame_validation || !strip_ready || !strip_canvas || !target || !result || strip_checks>=6) return;
+    if (!frames.validation || !strip_ready || !strip_canvas || !target || !result || strip_checks>=6) return;
     try {
         const int width=strip_canvas->info.bitmap->bmiHeader.biWidth;
         const int height=strip_canvas->info.bitmap->bmiHeader.biHeight;
@@ -1359,17 +1074,17 @@ void end_snapshot_presentation(HDC target,int left,int top,int result) {
                 throw std::runtime_error("Assembled strip pixels differ from the full frame");
         ++strip_checks;
     } catch (const std::exception& error) {
-        frame_error=error.what(); frame_mode=0;
-        discard_worker(); snapshot.reset(); frame_presented.reset();
+        frames.error=error.what(); frames.mode=0;
+        discard_worker(); snapshot.reset(); frames.presented.reset();
         strip_canvas.reset(); strip_ready=false;
         delete worker_queue; worker_queue=nullptr;
         clear_surface_cache(); rotation_scratch.reset();
-        mod_loader->log_warning("Parallel renderer validation failed: {}",frame_error);
+        mod_loader->log_warning("Parallel renderer validation failed: {}",frames.error);
     }
 }
 
 bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) {
-    if (!frame_mode || GetCurrentThreadId()!=owner_thread) return false;
+    if (!frames.mode || GetCurrentThreadId()!=owner_thread) return false;
     const auto& full=screen->rect;
     const int width=full.right-full.left, height=full.bottom-full.top;
     const auto& info=dest->info.bitmap->bmiHeader;
@@ -1404,21 +1119,21 @@ bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) 
         for (int row=0;row<h;++row)
             std::memcpy(out+ptrdiff_t(row)*pitch,source+ptrdiff_t(top+row)*source_pitch+size_t(left)*4,size_t(w)*4);
         ++strip_copies;
-        frame_copy_ms+=elapsed(copy_start);
+        frames.copy_ms+=elapsed(copy_start);
         return true;
     } catch (const std::exception& error) {
-        frame_error=error.what();
+        frames.error=error.what();
         const bool capacity=dynamic_cast<const SnapshotCapacity*>(&error)!=nullptr;
-        frame_capacity_fallback=frame_fallback=capacity && (frame_mode==2 || frame_mode==3);
-        if (frame_fallback) {
-            ++frame_fallbacks;
-            frame_retry_at=Clock::now()+std::chrono::milliseconds(frame_capacity_backoff_ms);
-            frame_capacity_backoff_ms=(std::min)(frame_capacity_backoff_ms*2u,2000u);
+        frames.capacity_fallback=frames.fallback=capacity && (frames.mode==2 || frames.mode==3);
+        if (frames.fallback) {
+            ++frames.fallbacks;
+            frames.retry_at=Clock::now()+std::chrono::milliseconds(frames.capacity_backoff_ms);
+            frames.capacity_backoff_ms=(std::min)(frames.capacity_backoff_ms*2u,2000u);
         } else {
-            frame_mode=0;
-            mod_loader->log_warning("Parallel renderer disabled: {}",frame_error);
+            frames.mode=0;
+            mod_loader->log_warning("Parallel renderer disabled: {}",frames.error);
         }
-        discard_worker(); snapshot.reset(); frame_presented.reset(); strip_canvas.reset();
+        discard_worker(); snapshot.reset(); frames.presented.reset(); strip_canvas.reset();
         delete worker_queue; worker_queue=nullptr;
         clear_surface_cache(); rotation_scratch.reset();
         return false;
@@ -1426,20 +1141,21 @@ bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) 
 }
 
 RenderFrameCounters render_frame_counters() {
-    return {frame_mode, frame_collects, frame_skipped, frame_repeats,
-            frame_fallbacks, frame_intervals, frame_interval_ms,
-            frame_submit_ms, frame_copy_ms, frame_wait_ms, frame_worker_ms};
+    return {frames.mode, frames.collects, frames.skipped, frames.repeats,
+            frames.fallbacks, frames.intervals, frames.interval_ms,
+            frames.submit_ms, frames.copy_ms, frames.wait_ms, frames.worker_ms};
 }
 
 void finish_parallel_renderer() {
+    reset_render_integration();
     last_borrowed_surface=nullptr;
     last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
     reset_map_frame_probe();
-    frame_mode=0;
-    frame_fallback=false;
-    frame_capacity_fallback=false; frame_retry_at={}; frame_capacity_backoff_ms=100;
+    frames.mode=0;
+    frames.fallback=false;
+    frames.capacity_fallback=false; frames.retry_at={}; frames.capacity_backoff_ms=100;
     rotation_scratch.reset();
-    frame_presented.reset();
+    frames.presented.reset();
     strip_canvas.reset(); strip_checked=strip_ready=false; presentation_active=false;
     delete worker_queue; worker_queue = nullptr; snapshot.reset(); clear_surface_cache();
 }
@@ -1481,7 +1197,7 @@ void preserve_last_frame_before_render() {
 }
 
 void remember_screen_frame(Screen* screen,Surface* source,int x,int y,RECT* rect,bool parallel) {
-    if (!last_frame_enabled || !pixels || GetCurrentThreadId()!=owner_thread ||
+    if (!last_frame_enabled || !renderer::surface_resources_ready() || GetCurrentThreadId()!=owner_thread ||
         screen!=(*rgss_game)->screen || x || y) return;
     try {
         const auto& full=screen->rect;
@@ -1494,8 +1210,8 @@ void remember_screen_frame(Screen* screen,Surface* source,int x,int y,RECT* rect
         if (parallel && strip_ready && strip_canvas) {
             last_screen_frame=strip_canvas;
             last_live_canvas.reset();
-        } else if (parallel && frame_presented && rows==h) {
-            last_screen_frame=frame_presented;
+        } else if (parallel && frames.presented && rows==h) {
+            last_screen_frame=frames.presented;
             last_live_canvas.reset();
         } else if (source==screen->surface && rows==h &&
                    source->info.bitmap->bmiHeader.biWidth==w &&
@@ -1546,24 +1262,10 @@ void apply_parallel_renderer() {
     static_assert(offsetof(Sprite, child_end) == 0x88);
     // RGSS301 is enforced by the loader. The walker may already be detoured by
     // ViewportEffects; its hook explicitly bypasses live effects during replay.
-    walk = at_offset<Walk>(rgss_module, 0x110820);
-    tile_draw = at_offset<TileDraw>(rgss_module, 0x212f0);
-    table_edge_draw = at_offset<TileDraw>(rgss_module, 0x219e0);
-    shadow_draw = at_offset<ShadowDraw>(rgss_module, 0x21b70);
-    flash_draw = at_offset<FlashDraw>(rgss_module, 0x10c250);
-    std::memcpy(tile_vtable.data(), at_offset<void*>(rgss_module, 0x1a91ec), sizeof(tile_vtable));
-    tile_vtable[9] = reinterpret_cast<void*>(&draw_tile_snapshot);
-    surface_draw = at_offset<SurfaceDraw>(rgss_module,0x10bb00);
-    std::memcpy(plane_vtable.data(),at_offset<void*>(rgss_module,0x1a8b40),sizeof(plane_vtable));
-    plane_vtable[9]=reinterpret_cast<void*>(&draw_plane_snapshot);
-    const auto* hrfix_config = mod_loader->get_config().get("hrfix_enable");
-    tilemap_hrfix = hrfix_config && hrfix_config->get<bool>();
-    allocate = at_offset<New>(rgss_module, 0x17e979);
-    surface_ctor = at_offset<SurfaceCtor>(rgss_module, 0x10b120);
-    surface_init = at_offset<SurfaceInit>(rgss_module, 0x10b3b0);
-    surface_free = at_offset<SurfaceFree>(rgss_module, 0x10b280);
-    pixels = at_offset<Pixels>(rgss_module, 0x11f9f0);
-    stride = at_offset<Stride>(rgss_module, 0x007e30);
+    renderer::initialize_snapshot_replay();
+    const auto* hrfix_config=mod_loader->get_config().get("hrfix_enable");
+    tilemap_hrfix=hrfix_config && hrfix_config->get<bool>();
+    renderer::initialize_surface_resources(tilemap_hrfix);
     // IDA: every standard Bitmap pixel writer except set_pixel calls 0x6100.
     // Hook the native entries, so Ruby aliases also remain covered.
     mod_loader->hook_function(0x6100, &bitmap_changed, &original_bitmap_changed);
@@ -1585,7 +1287,7 @@ void apply_parallel_renderer() {
                 if (!last_frame_enabled) {
                     last_borrowed_surface=nullptr;
                     last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
-                    if (frame_mode==2) frame_presented.reset();
+                    if (frames.mode==2) frames.presented.reset();
                 }
             },true);
         });
@@ -1633,20 +1335,26 @@ void apply_parallel_renderer() {
         register_renderer_api("render_snapshot_probe_original_benchmark", original_benchmark_api);
         register_renderer_api("render_snapshot_probe_frame_mode", frame_mode_api);
         register_renderer_api("render_snapshot_probe_frame_status", frame_status_api);
+        mod_loader->register_ruby_method("parallel_renderer_current_mode", +[](RubyValue) -> RubyValue {
+            return rb_make_number(frames.mode);
+        });
+        mod_loader->register_ruby_method("parallel_renderer_last_error", +[](RubyValue) -> RubyValue {
+            return rb_str_new(frames.error.data(),static_cast<long>(frames.error.size()));
+        });
         mod_loader->register_ruby_method("parallel_renderer_health", +[](RubyValue) -> RubyValue {
             // No status JSON or heap allocation on the notification polling path.
-            return rb_make_number(frame_error.empty() ? 0 : frame_mode==0 ? 2 : frame_capacity_fallback ? 3 : 1);
+            return rb_make_number(frames.error.empty() ? 0 : frames.mode==0 ? 2 : frames.capacity_fallback ? 3 : 1);
         });
         mod_loader->register_ruby_method("parallel_renderer_validation", +[](RubyValue, RubyValue enabled) -> RubyValue {
             return attempt([&] {
-                frame_validation=enabled==ruby_true;
+                frames.validation=enabled==ruby_true;
             },true);
         });
         register_renderer_api("render_snapshot_probe_pixel_limit_mib", pixel_limit_get_api);
         register_renderer_api("render_snapshot_probe_set_pixel_limit_mib", pixel_limit_set_api);
         register_renderer_api("render_snapshot_probe_frame_barrier", +[](RubyValue) -> RubyValue {
             return attempt([] {
-                if (frame_mode) { discard_worker(); frame_presented.reset(); frame_last_present={}; }
+                if (frames.mode) { discard_worker(); frames.presented.reset(); frames.last_present={}; }
             },true);
         });
         register_renderer_api("render_snapshot_probe_finish", +[](RubyValue) -> RubyValue {

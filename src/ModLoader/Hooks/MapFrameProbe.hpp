@@ -5,6 +5,8 @@ namespace rm_modloader {
     void apply_map_frame_probe();
     enum class MapProbePart { tilemap, viewport, viewport_subtree, count };
     bool map_frame_probe_recording();
+    bool map_frame_probe_capture_enabled();
+    void map_frame_probe_rendered(double ms);
     void map_frame_probe_add(MapProbePart part, double ms);
     void map_frame_probe_viewport_kind(bool custom);
     void map_frame_trace_dispatch(double ms, unsigned calls);

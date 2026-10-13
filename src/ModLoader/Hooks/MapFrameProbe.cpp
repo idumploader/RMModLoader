@@ -13,7 +13,6 @@ namespace rm_modloader {
 namespace {
     using Clock = std::chrono::steady_clock;
     thread_local bool active = false;
-    thread_local bool in_graphics_update = false;
     thread_local bool frame_trace_active = false;
     DWORD owner = 0;
     double graphics_ms = 0, render_ms = 0, scheduler_ms = 0;
@@ -52,11 +51,6 @@ namespace {
     bool capture_enabled() { return (active || frame_trace_active) && GetCurrentThreadId() == owner; }
     RubyValue (__cdecl* original_update)(RubyValue);
     RubyValue __cdecl update_hook(RubyValue self) {
-        struct Scope {
-            bool previous = in_graphics_update;
-            Scope() { in_graphics_update=true; }
-            ~Scope() { in_graphics_update=previous; }
-        } scope;
         if (!capture_enabled()) return original_update(self);
         const auto begin = Clock::now();
         frame_trace_dispatch_ms=0;
@@ -107,40 +101,6 @@ namespace {
         }
         return result;
     }
-    struct ScreenProbe : Screen {
-        static int (__thiscall Screen::* original_render)(Surface*, int, int, RECT*);
-        int __thiscall render_hook(Surface* destination, int x, int y, RECT* rect) {
-            if (!in_graphics_update) preserve_last_frame_before_render();
-            auto render = [&] {
-                if (in_graphics_update && render_snapshot_frame(this,destination,x,y,rect)) {
-                    remember_screen_frame(this,destination,x,y,rect,true);
-                    return 1;
-                }
-                const int result=(this->*original_render)(destination,x,y,rect);
-                if (in_graphics_update && result) remember_screen_frame(this,destination,x,y,rect,false);
-                return result;
-            };
-            if (!capture_enabled()) return render();
-            const auto begin = Clock::now();
-            const auto result = render();
-            render_ms += elapsed(begin);
-            ++renders;
-            return result;
-        }
-    };
-    int (__thiscall Screen::* ScreenProbe::original_render)(Surface*, int, int, RECT*) = nullptr;
-    struct PresentationHook : Screen {
-        static int (__thiscall Screen::* original_draw)(HDC, int, int);
-        int __thiscall draw_hook(HDC target, int left, int top) {
-            if (in_graphics_update) begin_last_frame_presentation();
-            begin_snapshot_presentation();
-            const int result=(this->*original_draw)(target,left,top);
-            end_snapshot_presentation(target,left,top,result);
-            if (in_graphics_update) end_last_frame_presentation(result);
-            return result;
-        }
-    };
-    int (__thiscall Screen::* PresentationHook::original_draw)(HDC, int, int) = nullptr;
     struct FrameProbe : GameFrame {
         static int (__thiscall GameFrame::* original_schedule)();
         int __thiscall schedule_hook() {
@@ -218,6 +178,8 @@ namespace {
     }
 }
 bool map_frame_probe_recording() { return recording(); }
+bool map_frame_probe_capture_enabled() { return capture_enabled(); }
+void map_frame_probe_rendered(double ms) { render_ms += ms; ++renders; }
 bool map_frame_trace_recording() { return frame_trace_active && GetCurrentThreadId()==owner; }
 void map_frame_trace_dispatch(double ms, unsigned calls) {
     if (map_frame_trace_recording()) {
@@ -238,7 +200,7 @@ void map_frame_trace_wndproc(double ms, unsigned message) {
         frame_trace_wndproc_message=message;
     }
 }
-void reset_map_frame_probe() { active=false; frame_trace_active=false; in_graphics_update=false; }
+void reset_map_frame_probe() { active=false; frame_trace_active=false; }
 void map_frame_probe_add(MapProbePart part, double ms) {
     const auto index = static_cast<int>(part);
     parts_ms[index] += ms;
@@ -251,10 +213,7 @@ void map_frame_probe_viewport_kind(bool custom) {
 void apply_map_frame_probe() {
     // RGSS301 IDA: Graphics.update = update_game_frame + F12 + scheduler.
     // 0x2590 includes message dispatch and FPS waiting, not only sleep.
-    // 0x110be0 composites the real screen tree, including tilemaps/windows.
     mod_loader->hook_function(0xb080, &update_hook, &original_update);
-    mod_loader->hook_method(0x110be0, &ScreenProbe::render_hook, &ScreenProbe::original_render);
-    mod_loader->hook_method(0x10fb40, &PresentationHook::draw_hook, &PresentationHook::original_draw);
     mod_loader->hook_method(0x2590, &FrameProbe::schedule_hook, &FrameProbe::original_schedule);
     mod_loader->add_preinit_handler([] {
         active = false;
