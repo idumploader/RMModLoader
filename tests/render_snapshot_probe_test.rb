@@ -57,7 +57,7 @@ module ModLoader
   end
 end
 
-script = File.expand_path('../mod_loader/scripts/996 - ParallelRenderer.rb', __dir__)
+script = File.expand_path('../mod_loader/framework/renderer/parallel_renderer.rb', __dir__)
 original_update = Graphics.method(:update)
 load script
 raise 'probe installed an unsolicited frame hook' unless original_update == Graphics.method(:update)

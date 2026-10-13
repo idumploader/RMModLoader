@@ -1,5 +1,5 @@
 require 'minitest/autorun'
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderTextInput.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/text_input.rb', __dir__)
 
 class ModLoaderTextInputTest < Minitest::Test
   T = ModLoader::TextInput

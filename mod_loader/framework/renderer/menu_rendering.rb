@@ -60,6 +60,10 @@ unless $imported['ModLoader-MenuRendering']
     end
   end
 
+  if defined?(ModLoader::Lifecycle)
+    ModLoader::Lifecycle.register(:before_run, :menu_rendering, 30) { ModLoader::MenuRendering.reset }
+  end
+
   class Bitmap
     alias_method :menu_rendering_original_blur, :blur
     def blur

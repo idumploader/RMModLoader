@@ -32,7 +32,7 @@ module ModLoader
     end
   end
 end
-load File.expand_path('../mod_loader/scripts/996 - ParallelRenderer.rb', __dir__)
+load File.expand_path('../mod_loader/framework/renderer/parallel_renderer.rb', __dir__)
 
 class RendererNoticeTest < Minitest::Test
   def setup

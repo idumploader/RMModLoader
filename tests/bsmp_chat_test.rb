@@ -1,7 +1,7 @@
 require 'minitest/autorun'
 require_relative 'support/bsmp_rgss'
 ModLoader::Keyboard.constants(false).each { |name| ModLoader::Keyboard.send(:remove_const, name) }
-load File.expand_path('../mod_loader/scripts/7 - ModLoaderKeyboard.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/keyboard.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/1200 - BSMP Bootstrap.rb', __dir__)
 module Graphics
   class << self; attr_accessor :frame_count; end

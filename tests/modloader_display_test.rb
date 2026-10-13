@@ -13,6 +13,8 @@ module ModLoader
     def config_get(key); nil; end
     def fast_render_enabled; @snapshot_ready == false; end
     def parallel_renderer_health; 0; end
+    def parallel_renderer_current_mode; @snapshot_mode || 0; end
+    def parallel_renderer_last_error; @snapshot_error || ''; end
     def parallel_renderer_frame_status; '{"mode":'+(@snapshot_mode || 0).to_s+',"error":"'+(@snapshot_error || '')+'"}'; end
     def parallel_renderer_frame_mode(mode)
       (@snapshot_calls ||= []) << [:mode,mode]
@@ -44,7 +46,8 @@ module ModLoader
     end
   end
 end
-load File.expand_path('../mod_loader/scripts/13 - ModLoaderDisplay.rb', __dir__)
+load File.expand_path('../mod_loader/framework/renderer/settings.rb', __dir__)
+load File.expand_path('../mod_loader/framework/display/settings.rb', __dir__)
 
 class ModLoaderDisplayTest < Minitest::Test
   def setup
@@ -70,6 +73,24 @@ class ModLoaderDisplayTest < Minitest::Test
 
   def item(label)
     ModLoader::ModMenu.items_for('Display').find { |entry| entry.label == label }
+  end
+
+  def test_renderer_description_reads_structured_error_including_quotes_and_escapes
+    ModLoader.snapshot_error = "failure: \"quoted\" path C:\\renderer\nnext line"
+    assert_includes item('Parallel rendering').description_text, ModLoader.snapshot_error
+  end
+
+  def test_renderer_preferences_work_without_display_ui
+    display = ModLoader::Display
+    ModLoader.send(:remove_const, :Display)
+    begin
+      assert ModLoader::RendererSettings.send(:parallel_rendering=, true)
+      assert_equal 3, ModLoader.snapshot_mode
+      assert ModLoader::RendererSettings.save_memory_limit(192)
+      assert_equal 192, ModLoader::RendererSettings.settings[:memory_limit_mib]
+    ensure
+      ModLoader.const_set(:Display, display)
+    end
   end
 
   def test_parallel_toggle_defaults_to_nonblocking_and_drains_before_cache_change

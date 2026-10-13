@@ -1,9 +1,9 @@
 require 'minitest/autorun'
-load File.expand_path('../mod_loader/scripts/7 - ModLoaderKeyboard.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/keyboard.rb', __dir__)
 # Numeric-prefix peers may load in either order; native dependencies are lazy.
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderTextInput.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderClipboard.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/line_input.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/text_input.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/clipboard.rb', __dir__)
 
 module ModLoader
   def self.input_press?(*); false; end

@@ -1,5 +1,5 @@
 require 'minitest/autorun'
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderClipboard.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/clipboard.rb', __dir__)
 
 # Observe native ownership rules without reading or changing the host clipboard.
 class ClipboardNativeFixture

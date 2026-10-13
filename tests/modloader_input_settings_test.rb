@@ -3,9 +3,9 @@ require 'tmpdir'
 
 # Use real virtual keys and the real editor/persistence with inert RGSS drawing.
 ModLoader::Keyboard.constants.each { |key| ModLoader::Keyboard.send(:remove_const, key) }
-load File.expand_path('../mod_loader/scripts/7 - ModLoaderKeyboard.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/9 - ModLoaderNVRAM.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/keyboard.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/line_input.rb', __dir__)
+load File.expand_path('../mod_loader/framework/core/nvram.rb', __dir__)
 module ModLoader
   class << self
     attr_accessor :test_store, :test_port, :listen_calls
@@ -18,8 +18,8 @@ module ModLoader
     def self.character(key); (0x30..0x39).include?(key) ? key.chr : ''; end
   end
 end
-load File.expand_path('../mod_loader/scripts/14 - ModLoaderInputSettings.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/1040 - HttpRouter.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/settings.rb', __dir__)
+load File.expand_path('../mod_loader/framework/http/router.rb', __dir__)
 
 class ModLoaderInputSettingsTest < Minitest::Test
   S = ModLoader::InputSettings

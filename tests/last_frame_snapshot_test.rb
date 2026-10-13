@@ -44,7 +44,7 @@ module SceneManager
   end
   def self.background_bitmap; @background_bitmap; end
 end
-load File.expand_path('../mod_loader/scripts/997 - LastFrameSnapshot.rb',__dir__)
+load File.expand_path('../mod_loader/framework/renderer/last_frame_snapshot.rb',__dir__)
 class LastFrameSnapshotTest < Minitest::Test
   def setup
     ModLoader::Display.settings.delete(:last_frame_menu_background)
@@ -77,7 +77,7 @@ class LastFrameSnapshotTest < Minitest::Test
   def test_saved_off_is_restored_on_script_reload
     ModLoader::LastFrameSnapshot.enabled=false
     ModLoader.enabled=true
-    load File.expand_path('../mod_loader/scripts/997 - LastFrameSnapshot.rb',__dir__)
+    load File.expand_path('../mod_loader/framework/renderer/last_frame_snapshot.rb',__dir__)
     refute ModLoader.enabled
     SceneManager.snapshot_for_background
     assert_equal :current,SceneManager.background_bitmap.blurred

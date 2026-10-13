@@ -3,10 +3,10 @@ require_relative 'support/modmenu_rgss'
 # Use real VK codes and the constructor's deactivate call: the old fixture
 # skipped that call and could only exercise reopening an already allocated window.
 ModLoader::Keyboard.constants(false).each { |name| ModLoader::Keyboard.send(:remove_const, name) }
-load File.expand_path('../mod_loader/scripts/7 - ModLoaderKeyboard.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderTextInput.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderClipboard.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/keyboard.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/text_input.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/clipboard.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/line_input.rb', __dir__)
 module ModLoader
   def self.version; '2.5'; end
 end
@@ -60,11 +60,26 @@ class Window_Selectable < Window_Base
   def contents_height; [super - super % line_height, line_height].max; end
 end
 class Scene_MenuBase < Scene_Base; end
-load File.expand_path('../mod_loader/scripts/700 - ExecutorScene.rb', __dir__)
+load File.expand_path('../mod_loader/framework/console/executor_scene.rb', __dir__)
 
 class ExecutorWindowTest < Minitest::Test
   K = ModLoader::Keyboard
   C = ModLoader::InputCapture
+
+  def test_framework_component_preserves_guard_on_reload
+    implementation = File.expand_path('../mod_loader/framework/console/executor_scene.rb', __dir__)
+    execute = ExecutorEnvironment.method(:execute)
+    initialize_window = Executor_Window.instance_method(:initialize)
+    history = ExecutorModule::COMMANDS_HISTORY
+    assert_equal implementation, execute.source_location.first
+    assert_equal implementation, initialize_window.source_location.first
+
+    load File.expand_path('../mod_loader/framework/console/executor_scene.rb', __dir__)
+    assert_equal execute, ExecutorEnvironment.method(:execute)
+    assert_equal initialize_window, Executor_Window.instance_method(:initialize)
+    assert_same history, ExecutorModule::COMMANDS_HISTORY
+    assert_equal '1.0', $imported['IDL-ExecutorScene']
+  end
 
   def setup
     ModLoader::Hotkeys.reset

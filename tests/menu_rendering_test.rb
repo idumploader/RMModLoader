@@ -52,7 +52,7 @@ class Scene_Title < Scene_Base
   def transition_speed; 20; end
 end
 class Scene_Battle < Scene_Base; end
-load File.expand_path('../mod_loader/scripts/998 - MenuRendering.rb', __dir__)
+load File.expand_path('../mod_loader/framework/renderer/menu_rendering.rb', __dir__)
 class MenuRenderingTest < Minitest::Test
   def setup
     ModLoader::Display.settings.clear
@@ -122,7 +122,7 @@ class MenuRenderingTest < Minitest::Test
     control.transition_mode = :fast
     Scene_Menu.new.pre_terminate
     before = Graphics.method(:menu_rendering_original_transition)
-    load File.expand_path('../mod_loader/scripts/998 - MenuRendering.rb', __dir__)
+    load File.expand_path('../mod_loader/framework/renderer/menu_rendering.rb', __dir__)
     assert_equal before, Graphics.method(:menu_rendering_original_transition)
     assert_nil control.previous_scene_class
     refute control.fast_blur?

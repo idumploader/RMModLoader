@@ -137,8 +137,9 @@ module SceneManager
   class << self; attr_accessor :scene; end
   def self.run; end
 end
-load File.expand_path('../../mod_loader/scripts/8 - ModLoaderInput.rb', __dir__)
-load File.expand_path('../../mod_loader/scripts/10 - ModMenu.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/loader.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/input/capture.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/modmenu/bootstrap.rb', __dir__)
 
 class TestChildWindow < ModMenu_CommandWindow
   attr_reader :confirmations

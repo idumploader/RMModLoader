@@ -42,7 +42,7 @@ end
 module SceneManager
   def self.run; :scene_started; end
 end
-load File.expand_path('../mod_loader/scripts/15 - ModLoaderOptimizations.rb', __dir__)
+load File.expand_path('../mod_loader/framework/core/optimizations.rb', __dir__)
 class ModLoaderOptimizationsTest < Minitest::Test
   O = ModLoader::Optimizations
   def setup

@@ -253,8 +253,8 @@ end
 # RGSS native modal dialog; recorded instead of opening a desktop window.
 def msgbox(message); ($message_boxes ||= []) << message; end
 
-load File.expand_path('../../mod_loader/scripts/8 - ModLoaderTextInput.rb', __dir__)
-load File.expand_path('../../mod_loader/scripts/8 - ModLoaderClipboard.rb', __dir__)
-load File.expand_path('../../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/input/text_input.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/input/clipboard.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/input/line_input.rb', __dir__)
 
-load File.expand_path('../../mod_loader/scripts/8 - ModLoaderInput.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/input/capture.rb', __dir__)

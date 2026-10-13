@@ -75,112 +75,53 @@ module ModLoader
         msgbox(ModMenu.tr("Could not save display settings. Check the ModLoader log.")) unless result
       end
 
-      def renderer_available?
-        ModLoader.respond_to?(:parallel_renderer_frame_mode) &&
-          ModLoader.respond_to?(:parallel_renderer_frame_status) &&
-          ModLoader.respond_to?(:parallel_renderer_optimization) &&
-          !ModLoader.fast_render_enabled
-      rescue StandardError
-        false
-      end
-
-      def renderer_mode
-        return 0 unless renderer_available?
-        ModLoader.parallel_renderer_frame_status[/"mode"\s*:\s*(\d+)/, 1].to_i
-      end
-
-      def parallel_rendering?; [2,3].include?(renderer_mode); end
-      def wait_for_frame?; parallel_rendering? ? renderer_mode == 2 : settings[:wait_for_frame] == true; end
-
-      def renderer_description
-        if renderer_available?
-          status = ModLoader.parallel_renderer_frame_status
-          error = status[/"error"\s*:\s*"([^"\\]*)"/, 1]
-          if error && !error.empty?
-            label = renderer_mode == 0 ? "Renderer stopped: " : "Original renderer temporarily active: "
-            return ModMenu.tr(label) + error
-          end
-        end
-        ModMenu.tr("Applies immediately and is saved for the next launch or F12 reset. Off restores the original renderer. May add visual delay. Requires fast_render to be off at startup.")
-      end
-
-      def change_renderer(mode, notify = true)
-        return false unless renderer_available?
-        # Drain before changing cache policy or replacing an active queue.
-        ok = ModLoader.parallel_renderer_frame_mode(0)
-        ok &&= ModLoader.parallel_renderer_optimization(2) if mode != 0
-        ok &&= ModLoader.parallel_renderer_frame_mode(mode) if mode != 0
-        msgbox(ModMenu.tr("Could not change the renderer. Check the ModLoader log.")) if !ok && notify
-        !!ok
-      end
-
-      def parallel_rendering=(enabled)
-        ok=change_renderer(enabled ? (wait_for_frame? ? 2 : 3) : 0)
-        if ok
-          settings[:parallel_rendering]=!!enabled
-          settings.commit
-        end
+      def renderer_available?; RendererSettings.renderer_available?; end
+      def renderer_mode; RendererSettings.renderer_mode; end
+      def parallel_rendering?; RendererSettings.parallel_rendering?; end
+      def wait_for_frame?; RendererSettings.wait_for_frame?; end
+      def restore_renderer; RendererSettings.restore_renderer; end
+      def renderer_notices?; RendererSettings.renderer_notices?; end
+      def memory_limit_available?; RendererSettings.memory_limit_available?; end
+      def memory_limit_mib; RendererSettings.memory_limit_mib; end
+      def restore_memory_limit; RendererSettings.restore_memory_limit; end
+      def parallel_rendering=(value)
+        ok = RendererSettings.send(:parallel_rendering=, value)
+        report_renderer_change(ok)
         ok
       end
-
-      def restore_renderer
-        return true unless settings[:parallel_rendering] == true
-        target=settings[:wait_for_frame] == true ? 2 : 3
-        return true if renderer_mode == target
-        change_renderer(target, false)
+      def wait_for_frame=(value)
+        ok = RendererSettings.send(:wait_for_frame=, value)
+        report_renderer_change(ok)
+        ok
       end
-
-      def wait_for_frame=(enabled)
-        return false if parallel_rendering? && !change_renderer(enabled ? 2 : 3)
-        settings[:wait_for_frame] = !!enabled
-        settings.commit
-        true
+      def renderer_notices=(value); RendererSettings.renderer_notices = value; end
+      def change_renderer(mode, notify = true)
+        return false unless renderer_available?
+        ok = RendererSettings.change_renderer(mode)
+        report_renderer_change(ok) if notify
+        ok
       end
-
-      def renderer_notices?; @renderer_notices == true; end
-      def renderer_notices=(enabled)
-        @renderer_notices = !!enabled
-        settings[:renderer_notices] = @renderer_notices
-        settings.commit
-        RendererNotice.clear if !@renderer_notices && defined?(RendererNotice)
+      def report_renderer_change(ok)
+        msgbox(ModMenu.tr("Could not change the renderer. Check the ModLoader log.")) unless ok
       end
-
-      def memory_limit_available?
-        renderer_available? &&
-          ModLoader.respond_to?(:parallel_renderer_memory_limit_mib) &&
-          ModLoader.respond_to?(:parallel_renderer_set_memory_limit_mib)
-      end
-
-      def memory_limit_mib
-        memory_limit_available? ? ModLoader.parallel_renderer_memory_limit_mib : 256
-      end
-
       def save_memory_limit(value, notify = false)
-        return false unless memory_limit_available? && value.is_a?(Integer) &&
-          value >= 32 && value <= 512
-        ok=ModLoader.parallel_renderer_set_memory_limit_mib(value)
-        if ok
-          settings[:memory_limit_mib]=value
-          settings.commit
-        elsif notify
-          msgbox(ModMenu.tr("Could not change the renderer memory limit. Check the ModLoader log."))
-        end
-        !!ok
+        ok = RendererSettings.save_memory_limit(value)
+        msgbox(ModMenu.tr("Could not change the renderer memory limit. Check the ModLoader log.")) if !ok && notify
+        ok
       end
-
       def memory_limit_mib=(value); save_memory_limit(value, true); end
-
-      def restore_memory_limit
-        value=settings[:memory_limit_mib]
-        return true if value.nil?
-        return false unless memory_limit_available? && value.is_a?(Integer) &&
-          value >= 32 && value <= 512
-        !!ModLoader.parallel_renderer_set_memory_limit_mib(value)
-      end
       alias pixel_limit_mib memory_limit_mib
       alias pixel_limit_mib= memory_limit_mib=
       alias save_pixel_limit save_memory_limit
       alias restore_pixel_limit restore_memory_limit
+      def renderer_description
+        error = RendererSettings.last_error if renderer_available?
+        if error && !error.empty?
+          label = renderer_mode == 0 ? "Renderer stopped: " : "Original renderer temporarily active: "
+          return ModMenu.tr(label) + error
+        end
+        ModMenu.tr("Applies immediately and is saved for the next launch or F12 reset. Off restores the original renderer. May add visual delay. Requires fast_render to be off at startup.")
+      end
     end
   end
 
@@ -247,6 +188,9 @@ module ModLoader
       :set => proc { |v| Display.report_save(Display.save_render(Display.resolution, v)) })
   end
 
+  if defined?(Lifecycle)
+    Lifecycle.register(:before_run, :display_filter, 10) { Display.restore_scaling_filter }
+  end
   Display.apply
   Display.restore_scaling_filter
   Display.renderer_notices = Display.settings[:renderer_notices] == true

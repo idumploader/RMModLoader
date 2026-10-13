@@ -45,7 +45,8 @@ class Viewport
 end
 class Spriteset_Weather
   attr_reader :original_calls
-  def initialize; @ox = @oy = 0; end
+  def initialize; @ox = @oy = 0; @sprites = []; end
+  def add_sprite; @sprites << Struct.new(:viewport, :z).new; end
   def create_new_particle(sprite); @original_calls = (@original_calls || 0) + 1; end
 end
 class Spriteset_Map

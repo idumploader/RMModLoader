@@ -111,8 +111,8 @@ module ModLoader
         require_available
         raise ArgumentError, "Expected Integer limit in 32..512 MiB" unless
           value.is_a?(Integer) && value >= 32 && value <= 512
-        if defined?(ModLoader::Display) && ModLoader::Display.respond_to?(:save_memory_limit)
-          check(ModLoader::Display.save_memory_limit(value))
+        if defined?(ModLoader::RendererSettings)
+          check(ModLoader::RendererSettings.save_memory_limit(value))
         else
           check(ModLoader.parallel_renderer_set_memory_limit_mib(value))
         end
@@ -204,6 +204,10 @@ module ModLoader
       end
     end
   end
+end
+
+if defined?(ModLoader::Lifecycle)
+  ModLoader::Lifecycle.register(:cleanup, :renderer_notice, 10) { ModLoader::RendererNotice.clear }
 end
 
 if defined?(::Graphics) && Graphics.respond_to?(:update) &&

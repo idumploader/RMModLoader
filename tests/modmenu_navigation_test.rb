@@ -1,7 +1,7 @@
 require 'tmpdir'
 require 'fileutils'
 require_relative 'support/modmenu_rgss'
-load File.expand_path('../mod_loader/scripts/9 - ModLoaderNVRAM.rb', __dir__)
+load File.expand_path('../mod_loader/framework/core/nvram.rb', __dir__)
 
 class ModMenuNavigationTest < Minitest::Test
   M = ModLoader::ModMenu

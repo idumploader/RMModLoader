@@ -9,9 +9,9 @@ end
 class Window_Selectable < Window_Base; end
 class Scene_MenuBase < Scene_Base; end
 class Game_Temp; end
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderLineInput.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/700 - ExecutorScene.rb', __dir__)
-load File.expand_path('../mod_loader/scripts/705 - ExecutorDefaultCommands.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/line_input.rb', __dir__)
+load File.expand_path('../mod_loader/framework/console/executor_scene.rb', __dir__)
+load File.expand_path('../mod_loader/framework/console/default_commands.rb', __dir__)
 class RGSSReset < Exception; end
 
 class ModLoaderInputTest < Minitest::Test

@@ -3,7 +3,7 @@ require 'ostruct'
 require 'open3'
 require 'rbconfig'
 require_relative 'support/hrfix_map_rgss'
-load File.expand_path('../mod_loader/scripts/410 - HRFixMapSize.rb', __dir__)
+load File.expand_path('../mod_loader/framework/renderer/hrfix_map_size.rb', __dir__)
 
 class HRFixMapSizeTest < Minitest::Test
   def setup
@@ -72,7 +72,7 @@ class HRFixMapSizeTest < Minitest::Test
 
   def test_default_render_mode_does_not_install_map_overrides
     fixture = File.expand_path('support/hrfix_map_rgss.rb', __dir__)
-    script = File.expand_path('../mod_loader/scripts/410 - HRFixMapSize.rb', __dir__)
+    script = File.expand_path('../mod_loader/framework/renderer/hrfix_map_size.rb', __dir__)
     code = "load ARGV[0]; load ARGV[1]; m = Game_Map.new; s = Spriteset_Map.new; s.create_viewports; abort unless [m.screen_tile_x, m.screen_tile_y] == [40, 30] && s.viewport1.source.nil?"
     out, status = Open3.capture2e({'HRFIX_TEST_MAP' => 'render'}, RbConfig.ruby, '-e', code, fixture, script)
     assert status.success?, out

@@ -37,7 +37,7 @@ module SceneManager
 end
 class FakeRGSSReset < Exception; end
 
-load File.expand_path('../mod_loader/scripts/995 - NativeProfiler.rb', __dir__)
+load File.expand_path('../mod_loader/framework/diagnostics/native_profiler.rb', __dir__)
 
 class NativeProfilerRubyTest < Minitest::Test
   P = ModLoader::Profiler

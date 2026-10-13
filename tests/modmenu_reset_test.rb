@@ -4,8 +4,9 @@ require 'fileutils'
 # original Input/Scene methods, then re-evaluate scripts from an isolated dir.
 fixture = File.join(__dir__, 'support/modmenu_rgss.rb')
 eval(File.read(fixture).split("load File.expand_path").first, TOPLEVEL_BINDING, fixture)
-load File.expand_path('../mod_loader/scripts/8 - ModLoaderInput.rb', __dir__)
-resetter = File.expand_path('../mod_loader/scripts/1 - ModResetter.rb', __dir__)
+load File.expand_path('../mod_loader/framework/loader.rb', __dir__)
+load File.expand_path('../mod_loader/framework/input/capture.rb', __dir__)
+resetter = File.expand_path('../mod_loader/framework/core/resetter.rb', __dir__)
 eval(File.read(resetter).split("\nModResetter.snapshot_all_if_needed").first + "\nend\n", TOPLEVEL_BINDING, resetter)
 ModResetter.instance_variable_set(:@classes_snapshot,
   [Input, Scene_Base].map { |cls| ModResetter.snapshot_for_class(cls, cls.name.to_sym) })
@@ -15,7 +16,8 @@ class ModMenuResetTest < Minitest::Test
     Dir.mktmpdir do |dir|
       scripts = File.join(dir, 'scripts')
       Dir.mkdir(scripts)
-      FileUtils.cp(File.expand_path('../mod_loader/scripts/10 - ModMenu.rb', __dir__), scripts)
+      File.write(File.join(scripts, '10 - ModMenu Fixture.rb'), "ModLoader::Framework.load('modmenu/bootstrap.rb')")
+      FileUtils.cp_r(File.expand_path('../mod_loader/framework', __dir__), dir)
       File.write(File.join(scripts, '12 - Register.rb'), <<'CODE')
 ModLoader::ModMenu.category('Test', :id => :fixture) do |m|
   m.submenu('Child') { |child| child.toggle('Flag', :key => 'reset.flag', :default => true) }

@@ -44,7 +44,7 @@ A mod loader for **RPG Maker VX Ace** — allows you to execute custom Ruby scri
 
 ## Parallel rendering
 
-With the matching x86 DLL and `997 - LastFrameSnapshot.rb`,
+With the matching x86 DLL, `990 - ModLoader Runtime.rb` and the framework directory,
 `Graphics.last_frame_to_bitmap` returns an independent, filled Bitmap of the
 last completed game screen, without submitting or waiting for another render.
 Dispose it like any other Bitmap. If there is no valid frame (startup, reset,
@@ -80,7 +80,7 @@ The Ruby methods below expose the snapshot engine for diagnostics and testing.
 The canonical native API uses `parallel_renderer_*`; old `render_snapshot_probe_*`
 methods and the `RenderSnapshotProbe` Ruby alias remain available.
 
-With the matching x86 DLL and `996 - ParallelRenderer.rb`, the methods can
+With the matching x86 DLL, `990 - ModLoader Runtime.rb` and the framework directory, the methods can
 also capture and draw a snapshot explicitly:
 
 ```ruby
@@ -329,6 +329,48 @@ timers do not read the clock. Profiling is disabled by default.
 `tests/map080_rgss_benchmark.rb` is intended only for an isolated game copy:
 it replaces scene startup and neutralizes input for repeatable idle measurements.
 
+### Internal script components and lifecycle
+
+The native renderer keeps surface allocation, RGSS surface bindings and versioned
+copies in `Hooks/Renderer/SurfaceResources`. `MemoryBudget` accounts owned payloads,
+`SnapshotReplay` supplies immutable tile/Plane replay, and `WorkerQueue` owns job
+scheduling. `ParallelRenderer.cpp` coordinates capture, frame modes and Ruby APIs;
+`RenderIntegration` owns the engine render/presentation hooks. `HookRegistry` owns
+MinHook chains and preserves cleanup ownership when installation or removal fails.
+
+Script priorities are numeric; equal priorities load in filename order. Native
+preinit/postinit handlers run in registration order. `framework/core/lifecycle.rb`
+provides keyed `register(:before_run/:cleanup, key, priority)` callbacks for each
+`rgss_main` iteration, including F12. Cleanup attempts all registered callbacks.
+
+`framework/renderer/settings.rb` separates native `RendererControl` from NVRAM-backed
+`RendererSettings`; Display provides menu presentation. The matching DLL exposes
+`parallel_renderer_current_mode` and `parallel_renderer_last_error` getters.
+Bundled ModLoader implementations live under `mod_loader/framework`: `core`,
+`input`, `display`, `renderer`, `modmenu`, `console`, `http`, `diagnostics` and
+`tools`. The numbered files in `mod_loader/scripts` are startup entrypoints;
+seven groups preserve loading stages around independent game scripts and BSMP:
+
+| Entry point | Components |
+| --- | --- |
+| `1 - ModLoader Core.rb` | Lifecycle, input, NVRAM, ModMenu, I18n, settings |
+| `245 - ModLoader Backend.rb` | Zeus native backend |
+| `400 - ModLoader HRFix.rb` | HRFix and map size |
+| `700 - ModLoader Console.rb` | Console, commands, game dumper |
+| `990 - ModLoader Runtime.rb` | Crash log, profiler, renderer and menu rendering |
+| `1040 - ModLoader HTTP.rb` | HTTP router |
+| `1400 - ModLoader Tools.rb` | Map snapshot tools |
+
+Remove the old ModLoader entrypoints when installing this layout; the matching
+package lists their names. Independent game scripts and BSMP keep their locations.
+
+`framework/loader.rb` evaluates components as UTF-8 with an absolute filename.
+It supports the native loader's basename-only entrypoints and standalone Ruby
+loads. Component guards still control repeated evaluation, so ModResetter can
+reload them after clearing `$imported`; Ruby's `require` cache is not involved.
+Distribute the complete framework directory with its matching entrypoints and
+DLL. Replacing only the former single-file entrypoints is insufficient.
+
 ## Built-in Scripts
 
 | Script | Description |
@@ -451,7 +493,7 @@ preserved; a failed save leaves the selected settings unchanged and shows an
 error. The running HRFix patches remain unchanged until restart. These options
 are disabled if HRFix is disabled. Use the updated native DLL and scripts together.
 
-This requires the updated native DLL as well as `13 - ModLoaderDisplay.rb`.
+This requires the updated native DLL, `1 - ModLoader Core.rb` and the framework directory.
 The engine's exclusive fullscreen requests are kept windowed; use the Display
 tab to switch presentation modes. No fullscreen hotkey is assigned by default.
 An optional Ruby script can register one through the shared hotkey registry:

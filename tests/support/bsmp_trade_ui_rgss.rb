@@ -120,5 +120,6 @@ fix_path = File.join(scripts, '299 - WindowFix.rb')
 fix = File.read(fix_path).split('class Window_Base < Window', 2).last.split('class Window_Status', 2).first
 eval('class Window_Base' + fix, TOPLEVEL_BINDING, fix_path)
 
-load File.expand_path('../../mod_loader/scripts/10 - ModMenu.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/loader.rb', __dir__)
+load File.expand_path('../../mod_loader/framework/modmenu/bootstrap.rb', __dir__)
 load File.expand_path('../../mod_loader/bsmp/ui/window.rb', __dir__)
