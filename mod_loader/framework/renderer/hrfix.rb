@@ -4,7 +4,7 @@
 #
 # Passive — hooks engine classes (Game_Map scroll, Game_Interpreter picture
 # commands 231/232, Spriteset_Map/Battle, Window_Base, Game_Troop). No user
-# commands. RESIZE_BLACKLIST excludes specific images from scaling.
+# commands. Pictures use original resource dimensions and automatic fullscreen detection.
 #
 # Config gate:  ModLoader.hrfix_enabled
 # Version note: on versions other than "2.4"/"2.5" also enables the tileset
@@ -20,31 +20,8 @@ if ModLoader.hrfix_enabled
 #Graphics.resize_screen(1920, 1080)
 
 module HRFix
-  ORIG_PICTURE_IMG_WIDTH = 680.0
-  ORIG_PICTURE_IMG_HEIGHT = 480.0
   ENABLE_PICTURE_RESIZING = true
 
-  RESIZE_BLACKLIST = [
-    "h01", "h02", "h03", "h04",
-    "h05", "h06", "h07", "h08",
-    "h09", "h10", "h11", "h12",
-    "h13", "z02",
-
-    "夢霊　アヒル", "夢霊　シンドバッド", "夢霊　ピーターパン",
-    "夢霊　ピノッキオ", "夢霊　ヘングレ (1)", "夢霊　ヘングレ (2)",
-    "夢霊　ロバ<", "夢霊　ロビン", "夢霊　星の王子様",
-    "夢霊カタリナ", "夢霊パトラッシュ", "夢霊ハンス", "夢霊ブレーメン",
-    "夢霊ブレーメン２", "夢霊ブレーメン３", "夢霊ブレーメン４",
-    "ムード", "ムード２", "ムード３", "イナバ",
-    "次女立ち絵", "次女立ち絵1", "次女立ち絵2", "次女立ち絵3",
-    "あしながおじさん", "イーディス立ち絵", "イーディス立ち絵1",
-    "イーディス立ち絵2", "ロリーナ立ち絵", "ロリーナ立ち絵1",
-    "ロリーナ立ち絵2", "ロリーナ立ち絵3", "ロリーナ立ち絵4",
-    "人形立ち絵", "鎧を履いた騎士",
-
-    # DLC
-    "剑光",
-  ]
 end
 
 class Spriteset_Map
@@ -137,138 +114,8 @@ class Game_Map
 end
 
 if HRFix::ENABLE_PICTURE_RESIZING
-
-class Game_Interpreter
-  alias hrfix_orig_command_231 command_231
-  alias hrfix_orig_command_232 command_232
-
-  # Update picture scale_x, scale_y according to it's original size
-  # params:
-  #   bitmap_name Name of the bitmap in cache
-  # returns: [[x, y], [scale_x, scale_y]]
-  def hrfix_get_fixed_dimensions(bitmap_name, x, y)
-    bitmap = Cache.picture(bitmap_name)
-
-    scale_factor = [Graphics.width / 640.0, Graphics.height / 480.0].min
-    new_scale_x = @params[6] * scale_factor * (HRFix::ORIG_PICTURE_IMG_WIDTH / bitmap.width)
-    new_scale_y = @params[7] * scale_factor * (HRFix::ORIG_PICTURE_IMG_HEIGHT / bitmap.height)
-
-    new_x = (Graphics.width - (bitmap.width * new_scale_x / 100)) / 2
-    new_y = (Graphics.height - (bitmap.height * new_scale_y / 100)) / 2
-
-    return [[new_x, new_y], [new_scale_x, new_scale_y]]
-  end
-
-  # WARNING: COPIED SOURCE FROM RPG MAKER
-  # ShowPicture
-  # params:
-  #  0: picture_id
-  #  1: name
-  #  2: origin
-  #  3: pos_from_vars
-  #  4: x_or_var_id
-  #  5: y_or_var_id
-  #  6: scale_x
-  #  7: scale_y
-  #  8: alpha
-  #  9: blend_mode
-  def command_231
-    if @params[3] == 0    # 直接指定
-      x = @params[4]
-      y = @params[5]
-    else                  # 変数で指定
-      x = $game_variables[@params[4]]
-      y = $game_variables[@params[5]]
-    end
-
-    if not HRFix::RESIZE_BLACKLIST.include?(@params[1])
-      origin, dimensions = hrfix_get_fixed_dimensions(@params[1], x, y)
-    else
-      scale_x = Graphics.width / 640.0
-      scale_y = Graphics.height / 480.0
-      origin = [x * scale_x, y * scale_y]
-      dimensions = [@params[6] * scale_x, @params[7] * scale_y]
-    end
-
-    screen.pictures[@params[0]].show(@params[1], @params[2], origin[0], origin[1],
-      dimensions[0], dimensions[1], @params[8], @params[9])
-  end
-
-  # WARNING: COPIED SOURCE FROM RPG MAKER
-  # MovePicture
-  def command_232
-    if @params[3] == 0    # 直接指定
-      x = @params[4]
-      y = @params[5]
-    else                  # 変数で指定
-      x = $game_variables[@params[4]]
-      y = $game_variables[@params[5]]
-    end
-
-    picture_name = screen.pictures[@params[0]].name
-    if not HRFix::RESIZE_BLACKLIST.include?(picture_name)
-      origin, dimensions = hrfix_get_fixed_dimensions(picture_name, x, y)
-    else
-      scale_x = Graphics.width / 640.0
-      scale_y = Graphics.height / 480.0
-      origin = [x * scale_x, y * scale_y]
-      dimensions = [@params[6] * scale_x, @params[7] * scale_y]
-    end
-
-    screen.pictures[@params[0]].move(@params[2], origin[0], origin[1],
-      dimensions[0], dimensions[1], @params[8], @params[9], @params[10])
-    wait(@params[10]) if @params[11]
-  end
+  ModLoader::Framework.load('renderer/hrfix_pictures.rb')
 end
-
-class Spriteset_Map
-  def update_pictures
-    $game_map.screen.pictures.each do |pic|
-      @picture_sprites[pic.number] ||= Sprite_Picture.new(@viewport2, pic)
-      @picture_sprites[pic.number].update
-    end
-  end
-end
-
-# class Sprite_Picture < Sprite
-  # def hrfix_get_fixed_dimensions(bitmap, x, y)
-    # scale_factor = [Graphics.width / 640.0, Graphics.height / 480.0].min
-    # new_scale_x = scale_factor * (HRFix::ORIG_PICTURE_IMG_WIDTH / bitmap.width)
-    # new_scale_y = scale_factor * (HRFix::ORIG_PICTURE_IMG_HEIGHT / bitmap.height)
-
-    # new_x = (Graphics.width - (bitmap.width * new_scale_x / 100)) / 2
-    # new_y = (Graphics.height - (bitmap.height * new_scale_y / 100)) / 2
-
-    # return [[new_x, new_y], [new_scale_x, new_scale_y]]
-  # end
-
-  # def update_bitmap
-    # # self.bitmap = Bitmap.new(Graphics.width, Graphics.height)
-    # # bitmap = Cache.picture(@picture.name)
-    # # self.bitmap.stretch_blt(self.bitmap.rect, bitmap, bitmap.rect)
-    # new_bitmap = Cache.picture(@picture.name)
-    # if new_bitmap != @picture_bitmap
-      # origin, dimensions = hrfix_get_fixed_dimensions(new_bitmap, @picture.x, @picture.y)
-
-      # new_rect = Rect.new(origin[0], origin[1], new_bitmap.rect.width * dimensions[0], new_bitmap.rect.height * dimensions[1])
-      # p new_rect
-
-      # self.bitmap = Bitmap.new(Graphics.width, Graphics.height)
-      # self.bitmap.stretch_blt(new_rect, new_bitmap, new_bitmap.rect)
-      # # self.bitmap = new_bitmap
-    # end
-    # @picture_bitmap = new_bitmap
-
-    # # if @back_sprite == nil
-      # # self.viewport.color = Color.new(255, 0, 0, 1)
-      # # @back_sprite = Sprite.new(self.viewport)
-      # # @back_sprite.bitmap = Bitmap.new(Graphics.width, Graphics.height)
-      # # @back_sprite.z = 100
-    # # end
-  # end
-# end
-
-end # HRFix::ENABLE_PICTURE_RESIZING
 
 class Window_Base
   alias hrfix_orig_draw_item_name draw_item_name

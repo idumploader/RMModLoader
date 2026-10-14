@@ -326,6 +326,12 @@ class ModMenu_CommandWindow < Window_Command
 end
 
 module ModMenu_ItemDrawing
+  # RGSS text_size excludes some glyph overhang/outline pixels. Giving
+  # draw_text exactly that width can trigger compression even for short labels.
+  def menu_text_width(text)
+    text_size(text).width + ModLoader::ModMenu.ui_pixels(4)
+  end
+
   def description_text
     current_ext ? current_ext.description_text : ''
   end
@@ -386,13 +392,13 @@ module ModMenu_ItemDrawing
   # All options on one line, right-aligned as a block: the current one is bright,
   # the rest dimmed. Falls back to "<  current  >" when the block won't fit.
   def draw_inline_options(rect, labels, current)
-    total = labels.inject(0) { |w, s| w + contents.text_size(s).width }
+    total = labels.inject(0) { |w, s| w + menu_text_width(s) }
     total += (labels.size - 1) * ModLoader::ModMenu.ui_pixels(INLINE_GAP)
     if total <= rect.width
       x = rect.x + rect.width - total
       labels.each_with_index do |s, i|
         change_color(normal_color, i == current)
-        w = contents.text_size(s).width
+        w = menu_text_width(s)
         draw_text(x, rect.y, w, rect.height, s, 0)
         x += w + ModLoader::ModMenu.ui_pixels(INLINE_GAP)
       end

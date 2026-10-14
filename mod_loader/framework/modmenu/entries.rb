@@ -149,7 +149,7 @@ module ModMenu
     end
 
     def label_width(window)
-      window.text_size(label_text).width
+      window.menu_text_width(label_text)
     end
 
     # Override per kind. Default: plain right-aligned string.
@@ -200,7 +200,7 @@ module ModMenu
     def on_right(window); step(+1); end
 
     def label_width(window)
-      window.slider_group(self).map { |item| window.text_size(item.label_text).width }.max
+      window.slider_group(self).map { |item| window.menu_text_width(item.label_text) }.max
     end
 
     def draw_value(window, rect)
@@ -211,7 +211,7 @@ module ModMenu
     # Reserve endpoints too, so ordinary digit changes and an "off" label do
     # not move the gauge. The current value covers custom intermediate formats.
     def value_width(window)
-      [min, max, value].map { |number| window.text_size(formatted(number)).width }.max
+      [min, max, value].map { |number| window.menu_text_width(formatted(number)) }.max
     end
 
     private

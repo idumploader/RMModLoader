@@ -72,6 +72,16 @@ class ModMenuLayoutTest < Minitest::Test
     assert_separate_fields(row)
   end
 
+  def test_short_labels_and_inline_values_reserve_glyph_overhang
+    item = M::ToggleItem.new('Wait for new frame', :default => true,
+      :off_text => 'OFF', :on_text => 'ВКЛ')
+    item.draw(@window, Rect.new(0, 0, 600, 27))
+    padding = M.ui_pixels(4)
+    @window.text_draws.each do |rect, text, _align|
+      assert_operator rect.width, :>=, @window.text_size(text).width + padding
+    end
+  end
+
   def test_short_title_leaves_all_remaining_width_for_options
     labels = ['Low detail', 'Medium detail', 'High detail']
     item = M::ChoiceItem.new('Mode', :values => [:low, :medium, :high],

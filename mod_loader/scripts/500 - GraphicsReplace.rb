@@ -45,17 +45,36 @@ module Cache
 
     file_path = path
     file_path = GraphicsReplace::REPLACE_DIR + path if File.exist?(GraphicsReplace::REPLACE_DIR + path + ".png")
-    @cache[path] = Bitmap.new(file_path)
+    source = Bitmap.new(file_path)
+    original_size = [source.width, source.height]
+    original_known = true
+    if file_path != path && path.start_with?("Graphics/Pictures/")
+      original = nil
+      begin
+        original = Bitmap.new(path)
+        original_size = [original.width, original.height]
+      rescue StandardError => error
+        # Replacement-only resources have no reliable original dimensions.
+        original_known = false
+        p "GraphicsReplace: original picture size unavailable for #{path}: #{error.message}"
+      ensure
+        original.dispose if original && !original.disposed?
+      end
+    end
+    @cache[path] = source
 
     resize_size = GraphicsReplace::RESIZE_MAPPING[path]
     if resize_size != nil
       bitmap = Bitmap.new(*resize_size)
       bitmap.stretch_blt(bitmap.rect, @cache[path], @cache[path].rect)
       @cache[path] = bitmap
+      source.dispose
       p "#{path} resized to {#{resize_size.join(',')}}"
     end
 
-    @cache[path]
+    bitmap = @cache[path]
+    bitmap.graphics_replace_set_sizes(original_size, original_known)
+    bitmap
   end
 end
 
@@ -69,6 +88,16 @@ class Scene_Map
 end
 
 class Bitmap
+  attr_reader :graphics_replace_original_size,
+              :graphics_replace_actual_size,
+              :graphics_replace_original_known
+
+  def graphics_replace_set_sizes(original_size, original_known = true)
+    @graphics_replace_original_size = original_size.dup.freeze
+    @graphics_replace_actual_size = [width, height].freeze
+    @graphics_replace_original_known = original_known
+  end
+
   alias replacer_orig_initialize initialize
 
   # def initialize(*args)
