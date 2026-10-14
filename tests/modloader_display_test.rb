@@ -5,6 +5,25 @@ module ModLoader
     attr_accessor :display_calls, :display_accepted, :render_accepted, :render_active, :render_pending, :hrfix_on
     attr_accessor :snapshot_mode, :snapshot_calls, :snapshot_ready, :cache_accepted, :snapshot_error, :snapshot_limit, :snapshot_limit_accepted
     attr_accessor :filter_mode, :filter_accepted
+    attr_accessor :render_threads, :parallel_stretch, :direct_output, :render_options_accepted
+    def parallel_renderer_workers; @render_threads || 1; end
+    def parallel_renderer_parallel_stretch; !!@parallel_stretch; end
+    def parallel_renderer_direct_output; !!@direct_output; end
+    def parallel_renderer_set_workers(value)
+      return false if @render_options_accepted == false
+      @render_threads=value
+      true
+    end
+    def parallel_renderer_set_parallel_stretch(value)
+      return false if @render_options_accepted == false
+      @parallel_stretch=value
+      true
+    end
+    def parallel_renderer_set_direct_output(value)
+      return false if @render_options_accepted == false
+      @direct_output=value
+      true
+    end
     def set_display_scaling_filter(value)
       return false if @filter_accepted == false
       @filter_mode=value
@@ -63,6 +82,9 @@ class ModLoaderDisplayTest < Minitest::Test
     ModLoader::Display.settings.delete(:parallel_rendering)
     ModLoader::Display.settings.delete(:memory_limit_mib)
     ModLoader::Display.settings.delete(:pixel_limit_mib)
+    [:render_threads,:parallel_stretch,:direct_output].each {|key| ModLoader::Display.settings.delete(key)}
+    ModLoader.render_threads=1;ModLoader.parallel_stretch=ModLoader.direct_output=false
+    ModLoader.render_options_accepted=true
     ModLoader.snapshot_ready=ModLoader.cache_accepted=true
     ModLoader.snapshot_mode=0; ModLoader.snapshot_calls=[]
     ModLoader.snapshot_error=nil
@@ -90,6 +112,72 @@ class ModLoaderDisplayTest < Minitest::Test
       assert_equal 192, ModLoader::RendererSettings.settings[:memory_limit_mib]
     ensure
       ModLoader.const_set(:Display, display)
+    end
+  end
+
+  def test_render_options_save_and_restore_with_mode_after_restart
+    refute item('Parallel viewport scaling').selectable?
+    refute item('Direct frame output').selectable?
+    item('Parallel rendering').value=true
+    item('Render threads').value=3
+    assert item('Parallel viewport scaling').selectable?
+    item('Parallel viewport scaling').value=true
+    item('Direct frame output').value=true
+    assert_equal 3,ModLoader::Display.settings[:render_threads]
+    assert_equal true,ModLoader::Display.settings[:parallel_stretch]
+    assert_equal true,ModLoader::Display.settings[:direct_output]
+    ModLoader.render_threads=1;ModLoader.parallel_stretch=ModLoader.direct_output=false;ModLoader.snapshot_mode=0
+    assert ModLoader::Display.restore_renderer
+    assert_equal [3,true,true,3],[ModLoader.render_threads,ModLoader.parallel_stretch,ModLoader.direct_output,ModLoader.snapshot_mode]
+    item('Render threads').value=1
+    refute item('Parallel viewport scaling').selectable?
+    assert item('Parallel viewport scaling').value
+  end
+
+  def test_render_option_restore_applies_even_when_mode_is_already_active
+    ModLoader::Display.settings[:render_threads]=2
+    ModLoader::Display.settings[:parallel_stretch]=true
+    ModLoader::Display.settings[:direct_output]=false
+    ModLoader::Display.settings[:parallel_rendering]=true
+    ModLoader.snapshot_mode=3;ModLoader.direct_output=true
+    assert ModLoader::Display.restore_renderer
+    assert_equal [2,true,false,3],[ModLoader.render_threads,ModLoader.parallel_stretch,ModLoader.direct_output,ModLoader.snapshot_mode]
+  end
+
+  def test_failed_or_invalid_render_options_do_not_change_saved_preferences
+    settings=ModLoader::RendererSettings
+    assert settings.send(:render_threads=,2)
+    refute settings.send(:render_threads=,4)
+    refute settings.send(:render_threads=,'3')
+    refute settings.send(:parallel_stretch=,'true')
+    ModLoader.render_options_accepted=false
+    refute settings.send(:render_threads=,3)
+    refute settings.send(:direct_output=,true)
+    assert_equal 2,settings.settings[:render_threads]
+    refute settings.settings.key?(:direct_output)
+  end
+
+  def test_corrupt_render_options_are_ignored_and_older_dll_restores_mode
+    settings=ModLoader::RendererSettings
+    settings.settings[:render_threads]=99
+    settings.settings[:parallel_stretch]='true'
+    settings.settings[:direct_output]=:enabled
+    settings.settings[:parallel_rendering]=true
+    assert settings.restore_renderer
+    assert_equal [1,false,false,3],[ModLoader.render_threads,ModLoader.parallel_stretch,ModLoader.direct_output,ModLoader.snapshot_mode]
+    singleton=class << ModLoader; self; end
+    singleton.send(:alias_method,:saved_threads_setter,:parallel_renderer_set_workers)
+    singleton.send(:remove_method,:parallel_renderer_set_workers)
+    begin
+      settings.settings[:render_threads]=3
+      ModLoader.snapshot_mode=0
+      refute item('Render threads').selectable?
+      assert settings.restore_renderer
+      assert_equal 3,ModLoader.snapshot_mode
+      assert_equal 1,ModLoader.render_threads
+    ensure
+      singleton.send(:alias_method,:parallel_renderer_set_workers,:saved_threads_setter)
+      singleton.send(:remove_method,:saved_threads_setter)
     end
   end
 

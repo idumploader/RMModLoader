@@ -6,6 +6,7 @@
 #include "SnapshotReplay.hpp"
 #include "SnapshotCapture.hpp"
 #include "SnapshotExecution.hpp"
+#include "RasterWorkers.hpp"
 #include "../MapFrameProbe.hpp"
 #include "../RenderIntegration.hpp"
 #include "../ViewportEffectsHooks.hpp"
@@ -60,6 +61,8 @@ namespace {
         uint64_t intervals=0, intervals_over25=0, intervals_over40=0, skipped=0;
         double interval_ms=0, interval_max_ms=0;
         double submit_ms=0, wait_ms=0, copy_ms=0, worker_ms=0;
+        double prepare_ms=0, capture_tree_ms=0, enqueue_ms=0;
+        double worker_tilemap_ms=0,worker_viewport_source_ms=0,worker_viewport_stretch_ms=0;
         std::string error;
         bool fallback=false;
         uint64_t fallbacks=0;
@@ -78,6 +81,12 @@ namespace {
     uint64_t strip_frames=0, strip_copies=0;
     uint64_t strip_checks=0;
     int optimization = 0; // 0: baseline, 1: source cache, 2: cache + target pool
+    int render_workers=1;
+    bool direct_output_enabled=false;
+    bool parallel_stretch_enabled=false;
+    bool direct_output_requested=false, direct_output_ready=false;
+    uint64_t direct_presentations=0;
+    unsigned direct_checks=0;
     renderer::SurfaceCache surface_cache;
     uint64_t target_reuses=0;
     void require_operation(bool allow_frame_mode=false) {
@@ -153,7 +162,8 @@ namespace {
     // Explicit lifecycle outside DllMain; never join under the DLL loader lock.
     FrameQueue* worker_queue = nullptr;
     FrameQueue& queue() {
-        if (!worker_queue) worker_queue = new FrameQueue(&renderer::render_worker_job);
+        renderer::ensure_raster_workers();
+        if (!worker_queue) worker_queue=new FrameQueue(&renderer::render_worker_job);
         return *worker_queue;
     }
     void discard_worker() { if (worker_queue) worker_queue->drain(optimization==2); }
@@ -183,7 +193,7 @@ namespace {
         return next;
     }
 
-    std::unique_ptr<WorkerJob> prepare_surface_job(Surface* source, int repeats) {
+    std::unique_ptr<WorkerJob> prepare_surface_job(Surface* source,int repeats,bool preserve_background=true) {
         if (repeats < 1 || repeats > 10000)
             throw std::runtime_error("Worker repeats must be between 1 and 10000");
         auto next = queue().take_recycled(optimization==2);
@@ -192,8 +202,12 @@ namespace {
         if (!info || info->bmiHeader.biBitCount != 32 || info->bmiHeader.biCompression != BI_RGB)
             throw std::runtime_error("Only 32-bit BI_RGB templates are supported");
         if (!next->target || next->width != info->bmiHeader.biWidth || next->height != info->bmiHeader.biHeight) {
-            staging.copy_surface(capture_context(),source);
-            next->target = std::move(staging.surfaces.at(source));
+            if (preserve_background) {
+                staging.copy_surface(capture_context(),source);
+                next->target=std::move(staging.surfaces.at(source));
+            } else {
+                next->target=SharedSurface(make_surface(info->bmiHeader.biWidth,info->bmiHeader.biHeight));
+            }
         } else {
             ++target_reuses;
         }
@@ -201,20 +215,25 @@ namespace {
         next->height = next->target->info.bitmap->bmiHeader.biHeight;
         next->pitch = stride(next->target.get());
         next->target_pixels = pixels(next->target.get());
-        const size_t background_bytes=size_t(next->width)*next->height*4;
+        const size_t background_bytes=preserve_background ? size_t(next->width)*next->height*4 : 0;
         if (next->background_bytes!=background_bytes) {
             next->background.reset(); next->background_memory.clear(); next->background_bytes=0;
-            next->background_memory.add(background_bytes);
-            next->background=std::make_unique<unsigned char[]>(background_bytes);
+            if (background_bytes) {
+                next->background_memory.add(background_bytes);
+                next->background=std::make_unique<unsigned char[]>(background_bytes);
+            }
             next->background_bytes=background_bytes;
         }
-        const auto* src = pixels(source);
-        const int src_pitch = stride(source);
-        if (!src || (src_pitch > -next->width * 4 && src_pitch < next->width * 4))
-            throw std::runtime_error("Invalid template pixel layout");
-        for (int y = 0; y < next->height; ++y)
-            std::memcpy(next->background.get() + size_t(y) * next->width * 4,
-                src + ptrdiff_t(y) * src_pitch, size_t(next->width) * 4);
+        if (preserve_background) {
+            const auto* src=pixels(source);
+            const int src_pitch=stride(source);
+            if (!src || (src_pitch>-next->width*4 && src_pitch<next->width*4))
+                throw std::runtime_error("Invalid template pixel layout");
+            for (int y=0;y<next->height;++y)
+                std::memcpy(next->background.get()+size_t(y)*next->width*4,
+                            src+ptrdiff_t(y)*src_pitch,size_t(next->width)*4);
+        }
+        next->initialize_background=preserve_background;
         next->repeats = repeats;
         next->completed.store(0);
         next->done.store(false);
@@ -228,16 +247,24 @@ namespace {
 
     void submit_screen_job(FrameQueue& worker,Screen* screen,Surface* dest,
         Clock::time_point submit_start,bool timestamp_capture) {
-        auto job=prepare_surface_job(dest,1);
+        const auto prepare_start=Clock::now();
+        // A full Screen begins with Screen::render_clearbg (slot9), which
+        // replaces every pixel. Only manual/partial APIs need the old Bitmap.
+        auto job=prepare_surface_job(dest,1,false);
+        frames.prepare_ms+=elapsed(prepare_start);
         if (timestamp_capture) job->captured_at=Clock::now();
+        const auto capture_start=Clock::now();
         job->tree=capture_tree((*rgss_game)->screen,false);
+        frames.capture_tree_ms+=elapsed(capture_start);
         if (frames.validation && frames.submits<6) {
             Snapshot validation;
             validation.copy_surface(capture_context(),dest);
             job->expected=std::move(validation.surfaces.at(dest));
             draw(screen,job->expected.get());
         }
+        const auto enqueue_start=Clock::now();
         worker.enqueue(std::move(job));
+        frames.enqueue_ms+=elapsed(enqueue_start);
         ++frames.submits;
         frames.submit_ms+=elapsed(submit_start);
     }
@@ -258,12 +285,16 @@ void set_mode(int value) {
     strip_checks=0;
     if (!value) {
         delete worker_queue; worker_queue=nullptr;
+        renderer::reset_raster_workers();
         rotation_scratch.reset(); clear_surface_cache();
     }
     frames.last_present={}; frames.intervals=frames.intervals_over25=frames.intervals_over40=frames.skipped=0;
     frames.interval_ms=frames.interval_max_ms=0;
     frames.submits=frames.collects=frames.checks=0;
+    direct_checks=0;
     frames.submit_ms=frames.wait_ms=frames.copy_ms=frames.worker_ms=0;
+    frames.prepare_ms=frames.capture_tree_ms=frames.enqueue_ms=0;
+    frames.worker_tilemap_ms=frames.worker_viewport_source_ms=frames.worker_viewport_stretch_ms=0;
     frames.error.clear();
     frames.fallback=false; frames.fallbacks=0;
     frames.capacity_fallback=false; frames.retry_at={}; frames.capacity_backoff_ms=100;
@@ -284,6 +315,7 @@ void set_memory_limit(int mib) {
         discard_worker();
         frames.presented.reset(); strip_canvas.reset(); snapshot.reset();
         delete worker_queue; worker_queue=nullptr;
+        renderer::reset_raster_workers();
         clear_surface_cache(); rotation_scratch.reset();
         strip_checked=strip_ready=false;
     }
@@ -291,6 +323,32 @@ void set_memory_limit(int mib) {
     frames.capacity_backoff_ms=100;
 
 }
+void set_workers(int value) {
+    require_operation(true);
+    if (value<1 || value>3) throw std::runtime_error("Expected 1..3 render workers");
+    if (value==render_workers) return;
+    const int mode=frames.mode;
+    set_mode(0); // Join every old worker before changing independent frame ownership.
+    render_workers=value;
+    renderer::set_raster_worker_count(value);
+    set_mode(mode);
+}
+int workers() { return render_workers; }
+void set_direct_output(bool value) {
+    require_operation(true);
+    direct_output_enabled=value;
+}
+bool direct_output() { return direct_output_enabled; }
+void set_parallel_stretch(bool value) {
+    require_operation(true);
+    if (parallel_stretch_enabled==value) return;
+    const int mode=frames.mode;
+    set_mode(0);
+    parallel_stretch_enabled=value;
+    renderer::set_parallel_stretch(value);
+    set_mode(mode);
+}
+bool parallel_stretch() { return parallel_stretch_enabled; }
 void start(Surface* source,int repeats) {
     require_operation(false);
     if (worker_queue && worker_queue->pending()) throw std::runtime_error("Worker result is pending; collect or clear it first");
@@ -307,7 +365,7 @@ void start(Surface* source,int repeats) {
 void submit(Sprite* root,bool detached,Surface* source,int repeats) {
     require_operation(false);
     auto& worker = queue();
-    if (worker.pending() == FrameQueue::capacity)
+    if (worker.pending()==FrameQueue::capacity)
         throw std::runtime_error("Render queue is full (two pending frames)");
     const auto start = Clock::now();
     auto next = prepare_surface_job(source,repeats);
@@ -449,6 +507,13 @@ std::string frame_status() {
         const auto report=nlohmann::json{{"mode",frames.mode},{"submits",frames.submits},
     {"collects",frames.collects},{"checks",frames.checks},{"submit_ms",frames.submit_ms},
     {"wait_ms",frames.wait_ms},{"copy_ms",frames.copy_ms},{"worker_ms",frames.worker_ms},
+    {"workers",render_workers},{"queue_limit",FrameQueue::capacity},
+    {"direct_output",direct_output_enabled},{"direct_presentations",direct_presentations},
+    {"direct_checks",direct_checks},
+    {"parallel_stretch",parallel_stretch_enabled},
+    {"prepare_ms",frames.prepare_ms},{"capture_tree_ms",frames.capture_tree_ms},{"enqueue_ms",frames.enqueue_ms},
+    {"worker_tilemap_ms",frames.worker_tilemap_ms},{"worker_viewport_source_ms",frames.worker_viewport_source_ms},
+    {"worker_viewport_stretch_ms",frames.worker_viewport_stretch_ms},
     {"repeated_frames",frames.repeats},{"age_ms",frames.age_ms},
     {"present_intervals",frames.intervals},{"present_interval_ms",frames.interval_ms},
     {"present_interval_max_ms",frames.interval_max_ms},{"present_over25",frames.intervals_over25},
@@ -488,7 +553,8 @@ std::string status() {
     {"worker_ms", done ? job->render_ms : 0}, {"worker_error", done ? std::string(renderer::job_error(*job)) : ""},
     {"last_worker_thread", last_worker_thread}, {"last_worker_ms", last_worker_ms},
     {"last_worker_repeats", last_worker_repeats},
-    {"queue_depth", worker_queue ? worker_queue->pending() : 0}, {"queue_capacity", FrameQueue::capacity},
+    {"queue_depth",worker_queue ? worker_queue->pending() : 0},
+    {"queue_capacity",FrameQueue::capacity},
     {"next_frame", job ? job->frame_id : 0}, {"last_frame", last_frame_id},
     {"last_submit_ms", last_submit_ms}, {"last_wait_ms", last_wait_ms}, {"last_collect_ms", last_collect_ms},
     {"nodes", snapshot ? snapshot->nodes.size() : 0},
@@ -598,6 +664,7 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
             (previous && (previous->width!=size.biWidth || previous->height!=size.biHeight))) {
             discard_worker(); frames.presented.reset();
             delete worker_queue; worker_queue=nullptr;
+            renderer::reset_raster_workers();
         }
         if (screen!=(*rgss_game)->screen || x || y ||
             (rect && std::memcmp(rect,&screen->rect,sizeof(RECT))))
@@ -634,6 +701,9 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
                 }
                 frames.presented=ready->target;
                 frames.worker_ms+=ready->render_ms;
+                frames.worker_tilemap_ms+=ready->tilemap_ms;
+                frames.worker_viewport_source_ms+=ready->viewport_source_ms;
+                frames.worker_viewport_stretch_ms+=ready->viewport_stretch_ms;
                 frames.age_ms+=elapsed(ready->captured_at);
                 ++frames.collects;
                 if (received) ++frames.skipped;
@@ -667,15 +737,19 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
             if (frames.presented->info.bitmap->bmiHeader.biWidth!=dest->info.bitmap->bmiHeader.biWidth ||
                 frames.presented->info.bitmap->bmiHeader.biHeight!=dest->info.bitmap->bmiHeader.biHeight)
                 throw std::runtime_error("Screen resized with a pending frame");
-            const auto copy_start=Clock::now();
-            invalidate_surface(dest);
-            auto* out=pixels(dest);
-            const auto* source=pixels(frames.presented.get());
-            const int pitch=stride(dest), source_pitch=stride(frames.presented.get());
-            const int width=dest->info.bitmap->bmiHeader.biWidth, height=dest->info.bitmap->bmiHeader.biHeight;
-            for (int row=0;row<height;++row)
-                std::memcpy(out+ptrdiff_t(row)*pitch,source+ptrdiff_t(row)*source_pitch,size_t(width)*4);
-            frames.copy_ms+=elapsed(copy_start);
+            if (direct_output_requested) {
+                direct_output_ready=true;
+            } else {
+                const auto copy_start=Clock::now();
+                invalidate_surface(dest);
+                auto* out=pixels(dest);
+                const auto* source=pixels(frames.presented.get());
+                const int pitch=stride(dest), source_pitch=stride(frames.presented.get());
+                const int width=dest->info.bitmap->bmiHeader.biWidth, height=dest->info.bitmap->bmiHeader.biHeight;
+                for (int row=0;row<height;++row)
+                    std::memcpy(out+ptrdiff_t(row)*pitch,source+ptrdiff_t(row)*source_pitch,size_t(width)*4);
+                frames.copy_ms+=elapsed(copy_start);
+            }
             frames.fallback=false; frames.error.clear();
             frames.capacity_fallback=false; frames.capacity_backoff_ms=100;
             return true;
@@ -704,14 +778,22 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
                     throw std::runtime_error("Pipelined Screen pixels differ from captured reference");
             ++frames.checks;
         }
-        const auto copy_start=Clock::now();
-        invalidate_surface(dest);
-        auto* out=pixels(dest);
-        const int pitch=stride(dest);
-        for (int row=0;row<ready->height;++row)
-            std::memcpy(out+ptrdiff_t(row)*pitch,ready->target_pixels+ptrdiff_t(row)*ready->pitch,size_t(ready->width)*4);
-        frames.copy_ms+=elapsed(copy_start);
+        if (direct_output_requested) {
+            frames.presented=ready->target;
+            direct_output_ready=true;
+        } else {
+            const auto copy_start=Clock::now();
+            invalidate_surface(dest);
+            auto* out=pixels(dest);
+            const int pitch=stride(dest);
+            for (int row=0;row<ready->height;++row)
+                std::memcpy(out+ptrdiff_t(row)*pitch,ready->target_pixels+ptrdiff_t(row)*ready->pitch,size_t(ready->width)*4);
+            frames.copy_ms+=elapsed(copy_start);
+        }
         frames.worker_ms+=ready->render_ms;
+        frames.worker_tilemap_ms+=ready->tilemap_ms;
+        frames.worker_viewport_source_ms+=ready->viewport_source_ms;
+        frames.worker_viewport_stretch_ms+=ready->viewport_stretch_ms;
         ++frames.collects;
         if (last_frame_enabled) frames.presented=ready->target;
         worker.pop(optimization==2);
@@ -744,6 +826,7 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
         if (capacity || frames.mode==0) {
             snapshot.reset(); strip_canvas.reset(); strip_ready=false;
             delete worker_queue; worker_queue=nullptr;
+            renderer::reset_raster_workers();
             clear_surface_cache(); rotation_scratch.reset();
         }
         return false; // restore normal live rendering on failure
@@ -753,6 +836,58 @@ static bool render_snapshot_full_frame(Screen* screen,Surface* dest,int x,int y,
 void begin_snapshot_presentation() {
     presentation_active=true;
     strip_checked=strip_ready=false;
+}
+void begin_direct_frame_output() {
+    direct_output_requested=direct_output_enabled;
+    direct_output_ready=false;
+}
+Surface* direct_frame_output_surface() {
+    return direct_output_ready ? frames.presented.get() : nullptr;
+}
+void end_direct_frame_output() {
+    if (direct_output_ready) ++direct_presentations;
+    direct_output_requested=direct_output_ready=false;
+}
+void validate_direct_frame_output(HDC target,int left,int top,int result) {
+    if (!frames.validation || !direct_output_ready || !target || !result || direct_checks>=6) return;
+    try {
+        const auto expected=frames.presented;
+        const int width=expected->info.bitmap->bmiHeader.biWidth;
+        const int height=expected->info.bitmap->bmiHeader.biHeight;
+        auto actual=make_surface(width,height);
+        using GetDC=HDC (__thiscall*)(Surface*);
+        using Release=DWORD (__thiscall*)(Surface*);
+        auto acquire=at_offset<GetDC>(rgss_module,0x10b6a0);
+        auto release=at_offset<Release>(rgss_module,0x10b720);
+        HDC dc=acquire(actual.get());
+        // A window DC may expose only the visible/clipped client area (a 2560
+        // window is narrower than the monitor after its borders are applied).
+        // Validate the complete selected source bitmap through the same native
+        // GDI blit into an independent offscreen target, not desktop readback.
+        HDC source=acquire(expected.get());
+        const bool copied=dc && source && BitBlt(dc,0,0,width,height,source,0,0,SRCCOPY);
+        GdiFlush();
+        if (source) release(expected.get());
+        if (dc) release(actual.get());
+        if (!copied) throw std::runtime_error("Cannot validate direct frame output");
+        const auto* a=pixels(actual.get()); const auto* b=pixels(expected.get());
+        const int ap=stride(actual.get()),bp=stride(expected.get());
+        RECT dc_clip{}; GetClipBox(target,&dc_clip);
+        for (int y=0;y<height;++y) for (int x=0;x<width;++x)
+            if (std::memcmp(a+ptrdiff_t(y)*ap+x*4,b+ptrdiff_t(y)*bp+x*4,3))
+                throw std::runtime_error("Direct output RGB differs at "+std::to_string(x)+","+std::to_string(y)+
+                    " actual="+std::to_string(*reinterpret_cast<const DWORD*>(a+ptrdiff_t(y)*ap+x*4))+
+                    " expected="+std::to_string(*reinterpret_cast<const DWORD*>(b+ptrdiff_t(y)*bp+x*4))+
+                    " DC="+std::to_string(GetDeviceCaps(target,HORZRES))+"x"+std::to_string(GetDeviceCaps(target,VERTRES))+
+                    " clip="+std::to_string(dc_clip.left)+","+std::to_string(dc_clip.top)+","+std::to_string(dc_clip.right)+","+std::to_string(dc_clip.bottom));
+        ++direct_checks;
+    } catch (const std::exception& error) {
+        const std::string diagnostic=error.what();
+        renderer::service::set_mode(0);
+        direct_output_requested=direct_output_ready=false;
+        frames.error=diagnostic;
+        mod_loader->log_warning("Direct output validation failed: {}",diagnostic);
+    }
 }
 void end_snapshot_presentation(HDC target,int left,int top,int result) {
     presentation_active=false;
@@ -775,6 +910,7 @@ void end_snapshot_presentation(HDC target,int left,int top,int result) {
         discard_worker(); snapshot.reset(); frames.presented.reset();
         strip_canvas.reset(); strip_ready=false;
         delete worker_queue; worker_queue=nullptr;
+        renderer::reset_raster_workers();
         clear_surface_cache(); rotation_scratch.reset();
         mod_loader->log_warning("Parallel renderer validation failed: {}",frames.error);
     }
@@ -832,6 +968,7 @@ bool render_snapshot_frame(Screen* screen,Surface* dest,int x,int y,RECT* rect) 
         }
         discard_worker(); snapshot.reset(); frames.presented.reset(); strip_canvas.reset();
         delete worker_queue; worker_queue=nullptr;
+        renderer::reset_raster_workers();
         clear_surface_cache(); rotation_scratch.reset();
         return false;
     }
@@ -856,6 +993,7 @@ void finish_parallel_renderer() {
     frames.presented.reset();
     strip_canvas.reset(); strip_checked=strip_ready=false; presentation_active=false;
     delete worker_queue; worker_queue = nullptr; snapshot.reset(); clear_surface_cache();
+    renderer::reset_raster_workers();
 }
 
 
@@ -952,6 +1090,7 @@ void renderer::service::install() {
     // RGSS301 is enforced by the loader. The walker may already be detoured by
     // ViewportEffects; its hook explicitly bypasses live effects during replay.
     renderer::initialize_snapshot_replay();
+    renderer::install_raster_workers();
     const auto* hrfix_config=mod_loader->get_config().get("hrfix_enable");
     tilemap_hrfix=hrfix_config && hrfix_config->get<bool>();
     renderer::initialize_surface_resources(tilemap_hrfix);

@@ -7,8 +7,12 @@ namespace {
     // A worker must not suppress the owner's concurrent live compositor walk.
     thread_local bool drawing=false;
     thread_local Snapshot* drawing_snapshot=nullptr;
+    thread_local WorkerJob* active_work=nullptr;
 }
 bool snapshot_drawing() { return drawing; }
+void record_worker_tilemap(double ms) noexcept { if (active_work) active_work->tilemap_ms+=ms; }
+void record_worker_viewport_source(double ms) noexcept { if (active_work) active_work->viewport_source_ms+=ms; }
+void record_worker_viewport_stretch(double ms) noexcept { if (active_work) active_work->viewport_stretch_ms+=ms; }
     // Walk directly into an independently owned Bitmap; save/restore its mutable
     // clip/origin so later Bitmap operations do not inherit walker state.
     void render_tree(Sprite* root,Surface* destination,Snapshot* tree) {
@@ -62,14 +66,21 @@ namespace {
     }
 }
     void render_worker_job(WorkerJob& work) noexcept {
+        struct WorkScope {
+            WorkerJob* previous=active_work;
+            WorkScope(WorkerJob& work) { active_work=&work; }
+            ~WorkScope() { active_work=previous; }
+        } scope(work);
+        work.tilemap_ms=work.viewport_source_ms=work.viewport_stretch_ms=0;
         clear_worker_error(work);
         work.thread_id = GetCurrentThreadId();
         const auto start = Clock::now();
         try {
             for (int i = 0; i < work.repeats; ++i) {
-                for (int y = 0; y < work.height; ++y)
-                    std::memcpy(work.target_pixels + ptrdiff_t(y) * work.pitch,
-                        work.background.get() + size_t(y) * work.width * 4, size_t(work.width) * 4);
+                if (work.initialize_background)
+                    for (int y = 0; y < work.height; ++y)
+                        std::memcpy(work.target_pixels + ptrdiff_t(y) * work.pitch,
+                            work.background.get() + size_t(y) * work.width * 4, size_t(work.width) * 4);
                 render_tree(work.tree->nodes.front()->get(),work.target.get(),work.tree.get());
                 work.completed.store(i + 1, std::memory_order_relaxed);
             }

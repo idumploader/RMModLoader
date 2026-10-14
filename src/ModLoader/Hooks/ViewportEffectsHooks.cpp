@@ -1,6 +1,8 @@
 #include "ViewportEffectsHooks.hpp"
 #include "MapFrameProbe.hpp"
 #include "ParallelRenderer.hpp"
+#include "Renderer/SnapshotExecution.hpp"
+#include "Renderer/RasterWorkers.hpp"
 #include "HRFixHooks.hpp"
 #include "../ModLoader.hpp"
 #include "../RMClasses.hpp"
@@ -560,6 +562,7 @@ namespace rm_modloader {
                 Surface* buffer=nullptr;
                 const void* captured_attrs=nullptr;
                 if (!capturing && render_snapshot_viewport_scale(this,cw,ch,buffer,captured_attrs)) {
+                    const auto source_start=std::chrono::steady_clock::now();
                     RECT vr=this->rect;
                     RECT source{vr.left,vr.top,vr.left+cw,vr.top+ch};
                     unsigned char attrs[attrs_size];
@@ -576,10 +579,15 @@ namespace rm_modloader {
                         } guard(capturing);
                         (this->*orig)(buffer,origin,off,&source);
                     }
+                    renderer::record_worker_viewport_source(std::chrono::duration<double,std::milli>(
+                        std::chrono::steady_clock::now()-source_start).count());
                     *reinterpret_cast<DWORD*>(attrs)=0x10000;
                     dest->left_offset=dest->top_offset=0;
                     dest->rect={0,0,vr.right,vr.bottom};
-                    e_draw(dest,&vr,buffer,&source,attrs);
+                    const auto stretch_start=std::chrono::steady_clock::now();
+                    renderer::draw_viewport_stretch(dest,&vr,buffer,&source,attrs);
+                    renderer::record_worker_viewport_stretch(std::chrono::duration<double,std::milli>(
+                        std::chrono::steady_clock::now()-stretch_start).count());
                     return this;
                 }
                 return (this->*orig)(dest, origin, off, clip);

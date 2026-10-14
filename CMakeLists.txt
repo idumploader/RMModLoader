@@ -86,6 +86,7 @@ add_library(ModLoader SHARED
   "src/ModLoader/Hooks/Renderer/SnapshotReplay.cpp"
   "src/ModLoader/Hooks/Renderer/SnapshotCapture.cpp"
   "src/ModLoader/Hooks/Renderer/SnapshotExecution.cpp"
+  "src/ModLoader/Hooks/Renderer/RasterWorkers.cpp"
   "src/ModLoader/Hooks/Renderer/RendererService.cpp"
   "src/ModLoader/Hooks/Renderer/RubyBindings.cpp"
   "src/ModLoader/Hooks/Renderer/SurfaceResources.cpp"

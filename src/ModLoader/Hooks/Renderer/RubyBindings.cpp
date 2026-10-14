@@ -203,6 +203,24 @@ void register_ruby_bindings() {
     mod_loader->register_ruby_method("parallel_renderer_current_mode",+[](RubyValue) -> RubyValue {
         return rb_make_number(service::current_mode());
     });
+    mod_loader->register_ruby_method("parallel_renderer_workers",+[](RubyValue) -> RubyValue {
+        return rb_make_number(service::workers());
+    });
+    mod_loader->register_ruby_method("parallel_renderer_direct_output",+[](RubyValue) -> RubyValue {
+        return service::direct_output() ? ruby_true : ruby_false;
+    });
+    mod_loader->register_ruby_method("parallel_renderer_set_parallel_stretch",+[](RubyValue,RubyValue value) -> RubyValue {
+        return attempt([&] { service::set_parallel_stretch(value==ruby_true); },true);
+    });
+    mod_loader->register_ruby_method("parallel_renderer_parallel_stretch",+[](RubyValue) -> RubyValue {
+        return service::parallel_stretch() ? ruby_true : ruby_false;
+    });
+    mod_loader->register_ruby_method("parallel_renderer_set_direct_output",+[](RubyValue,RubyValue value) -> RubyValue {
+        return attempt([&] { service::set_direct_output(value==ruby_true); },true);
+    });
+    mod_loader->register_ruby_method("parallel_renderer_set_workers",+[](RubyValue,RubyValue value) -> RubyValue {
+        return attempt([&] { service::set_workers(parse_integer(value)); },true);
+    });
     mod_loader->register_ruby_method("parallel_renderer_last_error",+[](RubyValue) -> RubyValue {
         return boundary([] { return ruby_string(service::frame_error()); });
     });

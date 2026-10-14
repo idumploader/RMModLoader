@@ -25,7 +25,9 @@ bool drawing_viewport_scale(const Sprite*,int&,int&,Surface*&,const void*&);
         DWORD thread_id = 0;
         uint64_t frame_id = 0;
         bool restore_snapshot = false;
+        bool initialize_background = true;
         double render_ms = 0;
+        double tilemap_ms=0, viewport_source_ms=0, viewport_stretch_ms=0;
         std::string error;
         // Literal fallback survives allocation failure while reporting an error.
         const char* fallback_error = nullptr;
@@ -34,5 +36,8 @@ bool drawing_viewport_scale(const Sprite*,int&,int&,Surface*&,const void*&);
 std::string_view job_error(const WorkerJob& work) noexcept;
 void clear_worker_error(WorkerJob& work) noexcept;
 void render_worker_job(WorkerJob& work) noexcept;
+void record_worker_tilemap(double) noexcept;
+void record_worker_viewport_source(double) noexcept;
+void record_worker_viewport_stretch(double) noexcept;
 using RenderWorkerQueue = WorkerQueue<WorkerJob,2>;
 }

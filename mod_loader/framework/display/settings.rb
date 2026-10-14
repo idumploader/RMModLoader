@@ -79,6 +79,27 @@ module ModLoader
       def renderer_mode; RendererSettings.renderer_mode; end
       def parallel_rendering?; RendererSettings.parallel_rendering?; end
       def wait_for_frame?; RendererSettings.wait_for_frame?; end
+      def render_threads_available?; RendererSettings.render_threads_available?; end
+      def render_threads; RendererSettings.render_threads; end
+      def parallel_stretch_available?; RendererSettings.parallel_stretch_available?; end
+      def parallel_stretch?; RendererSettings.parallel_stretch?; end
+      def direct_output_available?; RendererSettings.direct_output_available?; end
+      def direct_output?; RendererSettings.direct_output?; end
+      def render_threads=(value)
+        ok=RendererSettings.send(:render_threads=,value)
+        report_renderer_change(ok)
+        ok
+      end
+      def parallel_stretch=(value)
+        ok=RendererSettings.send(:parallel_stretch=,value)
+        report_renderer_change(ok)
+        ok
+      end
+      def direct_output=(value)
+        ok=RendererSettings.send(:direct_output=,value)
+        report_renderer_change(ok)
+        ok
+      end
       def restore_renderer; RendererSettings.restore_renderer; end
       def renderer_notices?; RendererSettings.renderer_notices?; end
       def memory_limit_available?; RendererSettings.memory_limit_available?; end
@@ -154,6 +175,19 @@ module ModLoader
       :min => 32, :max => 512, :step => 16,
       :format => proc { |v| "#{v} MiB" },
       :get => proc { Display.memory_limit_mib }, :set => proc { |v| Display.memory_limit_mib = v })
+    menu.choice("Render threads",
+      :description => "Threads used to draw one frame. More threads can help at high resolutions but may add overhead. Applies immediately and is saved.",
+      :enabled => proc { Display.render_threads_available? },
+      :values => [1,2,3], :labels => ["1","2","3"],
+      :get => proc { Display.render_threads }, :set => proc { |v| Display.render_threads = v })
+    menu.toggle("Parallel viewport scaling",
+      :description => "Speed up original map size scaling with the selected render threads. Requires at least two threads. Applies immediately and is saved.",
+      :enabled => proc { Display.parallel_stretch_available? && Display.parallel_rendering? && Display.render_threads > 1 },
+      :get => proc { Display.parallel_stretch? }, :set => proc { |v| Display.parallel_stretch = v })
+    menu.toggle("Direct frame output",
+      :description => "Display the completed frame without an extra pixel copy. Performance depends on the computer. Applies immediately and is saved.",
+      :enabled => proc { Display.direct_output_available? && Display.parallel_rendering? },
+      :get => proc { Display.direct_output? }, :set => proc { |v| Display.direct_output = v })
     menu.toggle("Last frame menu background",
       :description => "Use the last displayed image for menu backgrounds. Off takes a fresh image. Applies immediately and is saved. Blur and scene transitions still run normally.",
       :enabled => proc { defined?(LastFrameSnapshot) && LastFrameSnapshot.available? },

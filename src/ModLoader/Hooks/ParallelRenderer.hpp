@@ -25,4 +25,8 @@ namespace rm_modloader {
     bool render_snapshot_frame(Screen*, Surface*, int, int, RECT*);
     void begin_snapshot_presentation();
     void end_snapshot_presentation(HDC target, int left, int top, int result);
+    void begin_direct_frame_output();
+    Surface* direct_frame_output_surface();
+    void end_direct_frame_output();
+    void validate_direct_frame_output(HDC,int,int,int);
 }

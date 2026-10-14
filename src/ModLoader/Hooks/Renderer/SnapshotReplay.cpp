@@ -1,4 +1,5 @@
 #include "SnapshotReplay.hpp"
+#include "SnapshotExecution.hpp"
 #include "../../Hook.hpp"
 #include "../../RMGlobal.hpp"
 #include <cstring>
@@ -55,6 +56,10 @@ namespace rm_modloader::renderer {
     // Helpers 0x212f0 / 0x219e0 use immutable pattern tables and this snapshot's
     // map/flags/frame/atlases; all destination state belongs to this job.
     int __fastcall draw_tile_snapshot(TileSpriteSnapshot* self, void*, Surface* dest, RECT* clip) {
+        struct Timing {
+            Clock::time_point start=Clock::now();
+            ~Timing() { record_worker_tilemap(std::chrono::duration<double,std::milli>(Clock::now()-start).count()); }
+        } timing;
         const auto* map = self->tilemap;
         if (!map->map_data) return 1;
         auto get = [map](int x, int y, unsigned z) -> int {

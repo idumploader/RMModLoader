@@ -121,6 +121,33 @@ module ModLoader
       alias pixel_limit_mib memory_limit_mib
       alias pixel_limit_mib= memory_limit_mib=
 
+      def workers
+        require_available
+        ModLoader.parallel_renderer_workers
+      end
+      def workers=(value)
+        require_available
+        raise ArgumentError, "Expected Integer threads in 1..3" unless value.is_a?(Integer) && (1..3).include?(value)
+        check(defined?(ModLoader::RendererSettings) ?
+          ModLoader::RendererSettings.send(:render_threads=,value) : ModLoader.parallel_renderer_set_workers(value))
+      end
+      def parallel_stretch?
+        defined?(ModLoader::RendererSettings) ? ModLoader::RendererSettings.parallel_stretch? : ModLoader.parallel_renderer_parallel_stretch
+      end
+      def parallel_stretch=(value)
+        require_available
+        check(defined?(ModLoader::RendererSettings) ?
+          ModLoader::RendererSettings.send(:parallel_stretch=,!!value) : ModLoader.parallel_renderer_set_parallel_stretch(!!value))
+      end
+      def direct_output?
+        defined?(ModLoader::RendererSettings) ? ModLoader::RendererSettings.direct_output? : ModLoader.parallel_renderer_direct_output
+      end
+      def direct_output=(value)
+        require_available
+        check(defined?(ModLoader::RendererSettings) ?
+          ModLoader::RendererSettings.send(:direct_output=,!!value) : ModLoader.parallel_renderer_set_direct_output(!!value))
+      end
+
       def validation=(enabled)
         check(ModLoader.parallel_renderer_validation(!!enabled))
       end

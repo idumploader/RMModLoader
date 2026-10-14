@@ -116,5 +116,18 @@ int main() {
         queue.pop(false);
     }
     assert(queue.pending() == 0);
+    // Full Screen jobs clear their own destination; they must not dereference
+    // an absent background. Partial/manual jobs above still restore it.
+    auto screen = prepare();
+    screen->initialize_background = false;
+    screen->background.reset();
+    screen->target_pixels[0] = 41;
+    auto* observed = screen.get();
+    queue.enqueue(std::move(screen));
+    await_completed(*observed);
+    queue.wait(*observed);
+    assert(job_error(*observed).empty() && observed->completed == 1);
+    assert(observed->target_pixels[0] == 41);
+    queue.pop(false);
     std::puts("Renderer worker failure/recovery PASS");
 }
