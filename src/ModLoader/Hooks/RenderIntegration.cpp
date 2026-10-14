@@ -2,6 +2,7 @@
 #include "RenderIntegration.hpp"
 #include "ParallelRenderer.hpp"
 #include "MapFrameProbe.hpp"
+#include "SteamOverlayHooks.hpp"
 #include "../ModLoader.hpp"
 #include <chrono>
 
@@ -26,11 +27,13 @@ namespace {
             const auto render = [&] {
                 if (in_graphics_update && render_snapshot_frame(this, destination, x, y, rect)) {
                     remember_screen_frame(this, destination, x, y, rect, true);
+                    capture_steam_overlay_surface(this, destination, x, y, rect);
                     return 1;
                 }
                 const int result = (this->*original_render)(destination, x, y, rect);
                 if (in_graphics_update && result)
                     remember_screen_frame(this, destination, x, y, rect, false);
+                if (result) capture_steam_overlay_surface(this, destination, x, y, rect);
                 return result;
             };
             if (!map_frame_probe_capture_enabled()) return render();

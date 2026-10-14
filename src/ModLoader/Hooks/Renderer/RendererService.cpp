@@ -463,6 +463,9 @@ std::string frame_status() {
     {"source_copied_bytes",surface_cache.statistics().copied_bytes},{"cache_hits",surface_cache.statistics().hits},{"cache_misses",surface_cache.statistics().misses},
     {"overlay_ready",steam_overlay_ready()},{"overlay_frames",steam_overlay_frame_count()},
     {"overlay_ms",steam_overlay_render_ms()},
+    {"overlay_capture_ms",steam_overlay_capture_ms()},
+    {"overlay_copied_bytes",steam_overlay_capture_bytes()},
+    {"overlay_missing_frames",steam_overlay_missing_frames()},
     {"error",frames.error}}.dump();
         return report;
 
@@ -842,6 +845,7 @@ RenderFrameCounters render_frame_counters() {
 
 void finish_parallel_renderer() {
     reset_render_integration();
+    reset_steam_overlay_frame();
     last_borrowed_surface=nullptr;
     last_screen_frame.reset(); last_live_canvas.reset(); last_frame_valid=false;
     reset_map_frame_probe();
