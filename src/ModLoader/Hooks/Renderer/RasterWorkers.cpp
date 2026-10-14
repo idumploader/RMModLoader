@@ -123,6 +123,12 @@ void ensure_raster_workers() {
 void set_raster_worker_count(int value) { reset_raster_workers(); count=value; }
 void reset_raster_workers() { pool.reset(); for (auto& drawer:drawers) drawer.reset(); }
 void set_parallel_stretch(bool value) { parallel_stretch=value; }
+int raster_thread_count() { return count; }
+bool run_shared_raster_bands(void (*function)(void*,int) noexcept,void* context) {
+    if (!pool) return false;
+    pool->run(function,context);
+    return true;
+}
 int draw_viewport_stretch(Surface* target,RECT* rect,Surface* source,RECT* input,void* attrs) {
     struct Scope {
         bool previous=viewport_stretch;

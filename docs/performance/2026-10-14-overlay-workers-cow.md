@@ -1,0 +1,15 @@
+
+
+## 2026-10-14 — Steam Overlay signed-pitch COW follow-up
+
+Second DLL `9ab6a46dd990bbb2d6315c3579c7de9efcde317088d2067fb2acf0d1ef269794` installed, backup first experimental7a55 in remote `C:/Users/ADMIN/codex-overlay-diagnostics/backup-20261014-182122`; frozen `.tools/renderer-overlay-workers-preview/`. Actual native capture pitch=-7680 bytes confirms negative row order. Borrowing now supports signed tightly packed stride: Steam reads bottom-up physical storage, first DrawRect copies rows into an independent top-down buffer before any writes. No allocation is needed for that materialization because private capacity is already reserved.
+
+Controlled mode2/copy versus mode4/COW, order2/4/4/2, 2s warmup +8s sample each. Map108[22,10],1920x1080,mode3/workers3/direct/stretchON; scene/map/position/size before/after matched in both series. Counts are native new images/s with external wall-clock interval, not physical display FPS. Steam contents are not independently frozen.
+
+**Open Steam:** mode2 13.93/14.50 newimages/s and overlay52.47/49.18ms; mode4 14.71/14.34 and49.01/50.59ms. No reliable COW speedup with an open interface: all131+125 borrowed frames were materialized once, so8,294,400 bytes/frame still copied (~1.58–1.60ms). This restarted UI session was heavier than the first21–22fps comparison; do NOT combine it with the earlier serial baseline or claim22fps is guaranteed. Geometry/contents and effective CPU frequency were not instrumented, so the cause of changed open-overlay cost remains undetermined.
+
+**Closed Steam:** mode2 59.15/59.80 newimages/s, overlay1.7262/1.7259ms/frame, capture1.6496/1.6540ms and8,294,400 bytes/frame. Mode4 59.16/59.73 newimages/s, overlay0.07254/0.07258ms, capture0.000284/0.000282ms, ZERO copied bytes/frame;519+519 borrowed frames,zero materializations. The game is near its60Hz cap, so no demonstrated FPS increase here despite removing ~1.65ms of unnecessary copying (~0.50GB/s at60 frames/s). Missing capture stayedzero and native renderer error remainedempty.
+
+Signed-pitch/lifetime/COW tests and576 pixel comparisons PASS; x86 Release rebuild PASS. User opened/closed real Steam successfully, but did not explicitly confirm the final interface's visual appearance. Native F12 with this active Steam experiment has not been tested; reset resource cleanup is implemented in the existing overlay reset path. Fullscreen owned renderer surfaces benefit; native strips/fallback sources still require copies. Private overlay buffer/texture/thread memory remains additional to renderer budget. Experiment selected4 in the current remote session only; fresh process defaults0, no saved setting or new ModMenu item. No game pause implemented, no new commit, no CI changes.
+
+Raw logs: `docs/performance/2026-10-14-remote2-overlay-cow-smoke-182200/`, `docs/performance/2026-10-14-remote2-overlay-workers-open-cow-182218/`, `docs/performance/2026-10-14-remote2-overlay-workers-closed-cow-182408/`, installation `docs/performance/2026-10-14-render-overlay-workers-182124/`. User indicated open-overlay FPS is secondary; additional open-UI tuning was stopped after useful closed-overlay copy removal was verified.

@@ -4,7 +4,9 @@
 #include "../SteamOverlay/SteamOverlay.hpp"
 #include "../SteamOverlay/GdiRender.hpp"
 #include "../SteamOverlay/FrameBuffer.hpp"
+#include "ParallelRenderer.hpp"
 #include <chrono>
+#include <stdexcept>
 
 namespace rm_modloader {
 namespace {
@@ -12,6 +14,9 @@ namespace {
     bool overlay_ready=false;
     uint64_t overlay_frames=0, capture_bytes=0, missing_frames=0;
     double overlay_ms=0, capture_ms=0;
+    int optimization_mode=0;
+    uint64_t borrowed_frames=0, materialized_frames=0;
+    int capture_pitch=0;
     thread_local bool presenting=false;
     thread_local Screen* capture_screen=nullptr;
     using Pixels=unsigned char* (__thiscall*)(Surface*);
@@ -19,6 +24,19 @@ namespace {
     Pixels get_pixels=nullptr;
     Stride get_stride=nullptr;
     using Clock=std::chrono::steady_clock;
+
+    uint32_t* writable_frame(void*) noexcept {
+        const auto begin=Clock::now();
+        const bool borrowed=frame.borrowed();
+        auto* pixels=frame.data();
+        g_back_bottom_up=false;
+        if (borrowed) {
+            ++materialized_frames;
+            capture_bytes+=uint64_t(g_back_w)*g_back_h*4;
+            capture_ms+=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
+        }
+        return pixels;
+    }
 
     struct ScreenHook : Screen {
         static int (__thiscall Screen::*original_update)(int,int);
@@ -50,7 +68,9 @@ namespace {
             const auto begin=Clock::now();
             // No readback from the DirectDraw/window DC. Capture assembled the
             // full frame in RAM before each source strip was recycled.
-            SteamOverlay_RenderFrame(frame.data(),width,height,false);
+            Tex_SetWriteCallback(writable_frame,nullptr);
+            struct WriteScope { ~WriteScope() { Tex_SetWriteCallback(nullptr,nullptr); } } write_scope;
+            SteamOverlay_RenderFrame(const_cast<uint32_t*>(frame.read_data()),width,height,frame.read_bottom_up());
             ++overlay_frames;
             if (g_drew_this_frame) {
                 BITMAPINFO info{};
@@ -77,6 +97,17 @@ bool steam_overlay_ready() { return overlay_ready; }
 uint64_t steam_overlay_capture_bytes() { return capture_bytes; }
 uint64_t steam_overlay_missing_frames() { return missing_frames; }
 double steam_overlay_capture_ms() { return capture_ms; }
+int steam_overlay_optimizations() { return optimization_mode; }
+uint64_t steam_overlay_borrowed_frames() { return borrowed_frames; }
+uint64_t steam_overlay_materialized_frames() { return materialized_frames; }
+uint64_t steam_overlay_parallel_operations() { return Tex_ParallelOperations(); }
+int steam_overlay_capture_pitch() { return capture_pitch; }
+void configure_steam_overlay_optimizations(int mode) {
+    if (mode<0 || mode>4) throw std::runtime_error("Expected overlay optimization mode 0..4");
+    optimization_mode=mode;
+    Tex_SetParallel(mode!=0);
+    Tex_SetSharedPool(mode==1 || mode==3);
+}
 
 void capture_steam_overlay_surface(Screen* screen,Surface* source,int x,int y,RECT* clip) {
     if (!capture_screen || screen!=capture_screen || !source || x || y) return;
@@ -86,7 +117,15 @@ void capture_steam_overlay_surface(Screen* screen,Surface* source,int x,int y,RE
     const auto* info=source->info.bitmap;
     if (!info || info->bmiHeader.biBitCount!=32 || info->bmiHeader.biCompression!=BI_RGB ||
         info->bmiHeader.biWidth<width || info->bmiHeader.biHeight<height) return;
-    if (frame.append(region.left-screen->rect.left,region.top-screen->rect.top,
+    capture_pitch=get_stride(source);
+    bool borrowed=false;
+    if (optimization_mode>=3 && region.left==screen->rect.left && region.top==screen->rect.top &&
+        region.right==screen->rect.right && region.bottom==screen->rect.bottom) {
+        auto owner=retain_completed_frame_surface(source);
+        if (owner) borrowed=frame.borrow(get_pixels(source),capture_pitch,std::move(owner));
+    }
+    if (borrowed) ++borrowed_frames;
+    else if (frame.append(region.left-screen->rect.left,region.top-screen->rect.top,
                      width,height,get_pixels(source),get_stride(source)))
         capture_bytes+=uint64_t(width)*height*4;
     const double duration=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
@@ -96,6 +135,8 @@ void capture_steam_overlay_surface(Screen* screen,Surface* source,int x,int y,RE
 
 void reset_steam_overlay_frame() {
     presenting=false; capture_screen=nullptr;
+    Tex_SetWriteCallback(nullptr,nullptr);
+    Tex_ResetWorkers();
     frame.clear();
     g_back_pixels=nullptr; g_back_w=g_back_h=0;
 }

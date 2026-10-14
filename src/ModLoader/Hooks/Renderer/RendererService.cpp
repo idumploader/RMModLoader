@@ -531,6 +531,11 @@ std::string frame_status() {
     {"overlay_capture_ms",steam_overlay_capture_ms()},
     {"overlay_copied_bytes",steam_overlay_capture_bytes()},
     {"overlay_missing_frames",steam_overlay_missing_frames()},
+    {"overlay_optimizations",steam_overlay_optimizations()},
+    {"overlay_borrowed_frames",steam_overlay_borrowed_frames()},
+    {"overlay_materialized_frames",steam_overlay_materialized_frames()},
+    {"overlay_parallel_operations",steam_overlay_parallel_operations()},
+    {"overlay_capture_pitch",steam_overlay_capture_pitch()},
     {"error",frames.error}}.dump();
         return report;
 
@@ -843,6 +848,10 @@ void begin_direct_frame_output() {
 }
 Surface* direct_frame_output_surface() {
     return direct_output_ready ? frames.presented.get() : nullptr;
+}
+std::shared_ptr<Surface> retain_completed_frame_surface(Surface* source) {
+    if (source==frames.presented.get()) return frames.presented;
+    return {};
 }
 void end_direct_frame_output() {
     if (direct_output_ready) ++direct_presentations;
