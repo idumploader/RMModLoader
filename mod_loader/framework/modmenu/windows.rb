@@ -614,9 +614,8 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
     end
   end
 
-  # Redraw after an edit. A language switch (e.g. the Language entry) re-renders
-  # the whole menu + header so every translated label updates; otherwise just the
-  # touched row.
+  # Redraw after an edit, including rows whose availability depends on it.
+  # A language switch re-renders the whole menu + header.
   def apply_change
     return if disposed? || @closing
     if language_changed?
@@ -624,6 +623,12 @@ class ModMenu_ListWindow < ModMenu_CommandWindow
       refresh_header
     else
       redraw_current_item
+      @list.each_with_index do |command, index|
+        enabled = command[:ext].selectable?
+        next if command[:enabled] == enabled
+        command[:enabled] = enabled
+        redraw_item(index)
+      end
     end
   end
 

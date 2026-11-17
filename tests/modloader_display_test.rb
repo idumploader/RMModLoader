@@ -121,7 +121,9 @@ class ModLoaderDisplayTest < Minitest::Test
   end
 
   def item(label)
-    ModLoader::ModMenu.items_for('Display').find { |entry| entry.label == label }
+    entries = ModLoader::ModMenu.items_for('Display')
+    advanced = entries.find { |entry| entry.label == 'Advanced' }
+    (entries + advanced.definition.items).find { |entry| entry.label == label }
   end
 
   def test_renderer_description_reads_structured_error_including_quotes_and_escapes

@@ -172,7 +172,7 @@ module ModLoader
           label = renderer_mode == 0 ? "Renderer stopped: " : "Original renderer temporarily active: "
           return ModMenu.tr(label) + error
         end
-        ModMenu.tr("Applies immediately and is saved for the next launch or F12 reset. Off restores the original renderer. May add visual delay. Requires fast_render to be off at startup.")
+        ModMenu.tr("May improve performance, but the picture can lag behind your input. Off uses the original renderer. Applies immediately and is saved.")
       end
     end
   end
@@ -191,59 +191,6 @@ module ModLoader
       :enabled => proc { Display.filter_available? },
       :values => Display::FILTERS, :labels => ["Pixelated", "Smooth"],
       :get => proc { Display.scaling_filter }, :set => proc { |v| Display.scaling_filter = v })
-    menu.header("Rendering")
-    menu.toggle("Parallel rendering",
-      :description => proc { Display.renderer_description },
-      :enabled => proc { Display.renderer_available? },
-      :get => proc { Display.parallel_rendering? }, :set => proc { |v| Display.parallel_rendering = v })
-    menu.toggle("Wait for new frame",
-      :description => "Off keeps the game updating and repeats the last image when rendering is late. On waits for each new image and can slow game updates. Applies immediately.",
-      :enabled => proc { Display.renderer_available? && Display.parallel_rendering? },
-      :get => proc { Display.wait_for_frame? }, :set => proc { |v| Display.wait_for_frame = v })
-    menu.slider("Renderer memory limit",
-      :description => "Budget for renderer pixel buffers, cached Bitmap versions, queued frames, backgrounds and Tilemap data. 256 MiB by default. Game memory is additional. Applies now and is saved for the next launch.",
-      :enabled => proc { Display.memory_limit_available? },
-      :min => 32, :max => 512, :step => 16,
-      :format => proc { |v| "#{v} MiB" },
-      :get => proc { Display.memory_limit_mib }, :set => proc { |v| Display.memory_limit_mib = v })
-    menu.choice("Render threads",
-      :description => "Threads used to draw one frame. More threads can help at high resolutions but may add overhead. Applies immediately and is saved.",
-      :enabled => proc { Display.render_threads_available? },
-      :values => [1,2,3], :labels => ["1","2","3"],
-      :get => proc { Display.render_threads }, :set => proc { |v| Display.render_threads = v })
-    menu.toggle("Parallel viewport scaling",
-      :description => "Speed up original map size scaling with the selected render threads. Requires at least two threads. Applies immediately and is saved.",
-      :enabled => proc { Display.parallel_stretch_available? && Display.parallel_rendering? && Display.render_threads > 1 },
-      :get => proc { Display.parallel_stretch? }, :set => proc { |v| Display.parallel_stretch = v })
-    menu.toggle("Direct frame output",
-      :description => "Display the completed frame without an extra pixel copy. Performance depends on the computer. Applies immediately and is saved.",
-      :enabled => proc { Display.direct_output_available? && Display.parallel_rendering? },
-      :get => proc { Display.direct_output? }, :set => proc { |v| Display.direct_output = v })
-    menu.toggle("Last frame menu background",
-      :description => "Use the last displayed image for menu backgrounds. Off takes a fresh image. Applies immediately and is saved. Blur and scene transitions still run normally.",
-      :enabled => proc { defined?(LastFrameSnapshot) && LastFrameSnapshot.available? },
-      :get => proc { defined?(LastFrameSnapshot) && LastFrameSnapshot.enabled? },
-      :set => proc { |v| LastFrameSnapshot.enabled = v if defined?(LastFrameSnapshot) })
-    menu.toggle("Fast menu blur",
-      :description => "Blur menu backgrounds at full resolution with the same pixels as the original blur. Off uses the original method. Applies immediately and is saved.",
-      :enabled => proc { defined?(MenuRendering) && MenuRendering.blur_available? },
-      :get => proc { defined?(MenuRendering) && MenuRendering.fast_blur? },
-      :set => proc { |v| MenuRendering.fast_blur = v if defined?(MenuRendering) })
-    menu.choice("Menu transitions",
-      :description => "Normal keeps the original animation. Fast halves its frame count. Off switches immediately after the scene is ready. Applies to menu crossfades and is saved.",
-      :enabled => proc { defined?(MenuRendering) },
-      :values => [:normal, :fast, :off], :labels => ["Normal", "Fast", "Off"],
-      :get => proc { defined?(MenuRendering) ? MenuRendering.transition_mode : :normal },
-      :set => proc { |v| MenuRendering.transition_mode = v if defined?(MenuRendering) })
-    menu.toggle("Renderer warnings",
-      :description => "Show a small warning when parallel rendering stops or temporarily uses the original renderer. Checks once per 60 updates; details are in the Parallel rendering description and Loader log.",
-      :enabled => proc { ModLoader.respond_to?(:parallel_renderer_health) },
-      :get => proc { Display.renderer_notices? }, :set => proc { |v| Display.renderer_notices = v })
-    menu.choice("Steam Overlay rendering",
-      :description => "May reduce slowdown while the Steam overlay is open. The best mode depends on your computer. Choose Original if another mode causes problems. Applies immediately and is saved.",
-      :enabled => proc { Display.overlay_available? }, :values => [0,1,2,3,4],
-      :labels => ["Original", "Shared workers", "Separate workers", "Shared workers + copy on write", "Separate workers + copy on write"],
-      :get => proc { Display.overlay_mode }, :set => proc { |v| Display.report_renderer_change(Display.send(:overlay_mode=, v)) })
     menu.choice("Render resolution",
       :description => proc { Display.live_resize_available? ? "Higher resolutions make text and detailed images clearer, but can slow the game. Applies after closing this menu on the map or title screen. Your choice is saved." : "Higher resolutions make text and detailed images clearer, but can slow the game. Requires HRFix and a full game restart; F12 is not enough." },
       :enabled => proc { ModLoader.hrfix_enabled && (!Display.live_resize_available? || Display.live_resize_scene?) }, :values => Display.resolutions,
@@ -255,6 +202,60 @@ module ModLoader
       :values => Display::MAP_SIZES, :labels => ["Match render resolution", "Original 640x480"],
       :get => proc { Display.map_size },
       :set => proc { |v| Display.report_save(Display.send(:map_size=, v)) })
+    menu.submenu("Advanced") do |menu|
+      menu.toggle("Parallel rendering",
+        :description => proc { Display.renderer_description },
+        :enabled => proc { Display.renderer_available? },
+        :get => proc { Display.parallel_rendering? }, :set => proc { |v| Display.parallel_rendering = v })
+      menu.toggle("Wait for new frame",
+        :description => "On waits for a newly drawn frame before continuing the game. Off keeps the game running when drawing is slow, but may repeat the last frame. Applies immediately and is saved.",
+        :enabled => proc { Display.renderer_available? && Display.parallel_rendering? },
+        :get => proc { Display.wait_for_frame? }, :set => proc { |v| Display.wait_for_frame = v })
+      menu.slider("Renderer memory limit",
+        :description => "How much memory parallel rendering may use. A higher limit can prevent temporary switches to the original renderer in complex scenes. The game also needs memory of its own. Your choice is saved.",
+        :enabled => proc { Display.memory_limit_available? },
+        :min => 32, :max => 512, :step => 16,
+        :format => proc { |v| "#{v} MiB" },
+        :get => proc { Display.memory_limit_mib }, :set => proc { |v| Display.memory_limit_mib = v })
+      menu.choice("Render threads",
+        :description => "More threads may improve performance at high resolutions. If the game runs worse, try a lower value. Applies immediately and is saved.",
+        :enabled => proc { Display.render_threads_available? },
+        :values => [1,2,3], :labels => ["1","2","3"],
+        :get => proc { Display.render_threads }, :set => proc { |v| Display.render_threads = v })
+      menu.toggle("Parallel viewport scaling",
+        :description => "May improve performance when Map size is Original 640x480. Requires parallel rendering and at least two render threads. Applies immediately and is saved.",
+        :enabled => proc { Display.parallel_stretch_available? && Display.parallel_rendering? && Display.render_threads > 1 },
+        :get => proc { Display.parallel_stretch? }, :set => proc { |v| Display.parallel_stretch = v })
+      menu.toggle("Direct frame output",
+        :description => "May improve performance with parallel rendering. The benefit depends on your computer; compare both settings. Applies immediately and is saved.",
+        :enabled => proc { Display.direct_output_available? && Display.parallel_rendering? },
+        :get => proc { Display.direct_output? }, :set => proc { |v| Display.direct_output = v })
+      menu.toggle("Last frame menu background",
+        :description => "May reduce the pause when opening a menu by using the last displayed frame as its background. Off takes a new picture. Applies immediately and is saved.",
+        :enabled => proc { defined?(LastFrameSnapshot) && LastFrameSnapshot.available? },
+        :get => proc { defined?(LastFrameSnapshot) && LastFrameSnapshot.enabled? },
+        :set => proc { |v| LastFrameSnapshot.enabled = v if defined?(LastFrameSnapshot) })
+      menu.toggle("Fast menu blur",
+        :description => "Speeds up menu background blur without changing its appearance. Applies immediately and is saved.",
+        :enabled => proc { defined?(MenuRendering) && MenuRendering.blur_available? },
+        :get => proc { defined?(MenuRendering) && MenuRendering.fast_blur? },
+        :set => proc { |v| MenuRendering.fast_blur = v if defined?(MenuRendering) })
+      menu.choice("Menu transitions",
+        :description => "Normal keeps the usual menu animation. Fast makes it twice as short. Off removes the animation, but still waits for the menu to load. Your choice is saved.",
+        :enabled => proc { defined?(MenuRendering) },
+        :values => [:normal, :fast, :off], :labels => ["Normal", "Fast", "Off"],
+        :get => proc { defined?(MenuRendering) ? MenuRendering.transition_mode : :normal },
+        :set => proc { |v| MenuRendering.transition_mode = v if defined?(MenuRendering) })
+      menu.toggle("Renderer warnings",
+        :description => "Show a message if parallel rendering stops or temporarily switches to the original renderer. Applies immediately and is saved.",
+        :enabled => proc { ModLoader.respond_to?(:parallel_renderer_health) },
+        :get => proc { Display.renderer_notices? }, :set => proc { |v| Display.renderer_notices = v })
+      menu.choice("Steam Overlay rendering",
+        :description => "May reduce slowdown while the Steam overlay is open. The best mode depends on your computer. Choose Original if another mode causes problems. Applies immediately and is saved.",
+        :enabled => proc { Display.overlay_available? }, :values => [0,1,2,3,4],
+        :labels => ["Original", "Shared workers", "Separate workers", "Shared workers + copy on write", "Separate workers + copy on write"],
+        :get => proc { Display.overlay_mode }, :set => proc { |v| Display.report_renderer_change(Display.send(:overlay_mode=, v)) })
+    end
   end
 
   if defined?(Lifecycle)
