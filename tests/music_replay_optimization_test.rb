@@ -32,7 +32,7 @@ module RPG
           @@last = self.class.new
         else
           volume = @volume
-          volume *= $game_system.volume(:#{channel}) * 0.01 if $game_system
+          volume *= $game_system.volume(:#{channel}) * 0.01 if $game_system && $game_system.respond_to?(:volume)
           Audio.#{channel}_play('Audio/#{name}/' + @name, volume, @pitch, pos)
           @@last = self.clone
         end
@@ -46,6 +46,19 @@ end
 load File.expand_path('../mod_loader/scripts/1810 - MusicReplayOptimization.rb', __dir__)
 
 class MusicReplayOptimizationTest < Minitest::Test
+  def test_stock_game_system_without_volume_plays_and_deduplicates
+    $game_system = Object.new
+    [RPG::BGM, RPG::BGS].each do |klass|
+      track = klass.new('stock', 65, 90)
+      track.play
+      count = Audio.calls.size
+      assert_nil MusicReplayOptimization.system_volume(klass == RPG::BGM ? :bgm : :bgs)
+      assert_equal 65, Audio.calls.last[1][1]
+      track.play
+      assert_equal count, Audio.calls.size
+    end
+  end
+
   def setup
     Audio.calls, Audio.fail = [], false
     $game_system = Object.new

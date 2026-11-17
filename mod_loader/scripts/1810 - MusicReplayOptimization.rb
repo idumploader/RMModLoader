@@ -1,4 +1,4 @@
-# CONDITIONS/ORDER: load after System Options (1800), when RPG::BGM/BGS.play,
+# CONDITIONS/ORDER: load after System Options (1800), if installed, when RPG::BGM/BGS.play,
 # Audio play/stop/fade and SceneManager.run are already defined. Default ON.
 # Control: Mod menu -> Optimizations -> Music replay; saved in loader NVRAM.
 # Cache matches name, raw volume, pitch and the current system volume setting.
@@ -28,7 +28,9 @@ unless $imported['IDL-MusicReplayOptimization']
       end
 
       def system_volume(channel)
-        $game_system ? $game_system.volume(channel) : nil
+        # Game_System#volume belongs to the optional System Options script,
+        # not stock RGSS. Without it, only the track's own volume applies.
+        $game_system && $game_system.respond_to?(:volume) ? $game_system.volume(channel) : nil
       end
 
       def repeated?(channel, track)
