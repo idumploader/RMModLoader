@@ -69,6 +69,33 @@ load File.expand_path('../mod_loader/framework/renderer/settings.rb', __dir__)
 load File.expand_path('../mod_loader/framework/display/settings.rb', __dir__)
 
 class ModLoaderDisplayTest < Minitest::Test
+  def test_overlay_preferences_apply_restore_and_reject_invalid_values
+    display = ModLoader::Display
+    accepted = true
+    active = 0
+    ModLoader.define_singleton_method(:steam_overlay_optimizations) { active }
+    ModLoader.define_singleton_method(:steam_overlay_set_optimizations) do |value|
+      active = value if accepted
+      accepted
+    end
+    assert display.send(:overlay_mode=, 4)
+    assert_equal 4, display.settings[:overlay_mode]
+    active = 0
+    display.restore_overlay
+    assert_equal 4, active
+    accepted = false
+    refute display.send(:overlay_mode=, 2)
+    assert_equal 4, display.settings[:overlay_mode]
+    refute display.send(:overlay_mode=, 5)
+    display.settings[:overlay_mode] = 'bad'
+    display.restore_overlay
+    assert_equal 4, active
+  ensure
+    display.settings.delete(:overlay_mode)
+    ModLoader.singleton_class.send(:remove_method, :steam_overlay_optimizations)
+    ModLoader.singleton_class.send(:remove_method, :steam_overlay_set_optimizations)
+  end
+
   def setup
     ModLoader.display_calls = []
     ModLoader.filter_mode=0; ModLoader.filter_accepted=true

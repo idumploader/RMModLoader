@@ -210,6 +210,9 @@ void register_ruby_bindings() {
     mod_loader->register_ruby_method("steam_overlay_set_optimizations",+[](RubyValue,RubyValue value) -> RubyValue {
         return attempt([&] { configure_steam_overlay_optimizations(parse_integer(value)); },true);
     });
+    mod_loader->register_ruby_method("steam_overlay_optimizations",+[](RubyValue) -> RubyValue {
+        return rb_make_number(steam_overlay_optimizations());
+    });
     mod_loader->register_ruby_method("parallel_renderer_direct_output",+[](RubyValue) -> RubyValue {
         return service::direct_output() ? ruby_true : ruby_false;
     });

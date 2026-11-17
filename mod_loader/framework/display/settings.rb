@@ -71,6 +71,19 @@ module ModLoader
 
       def resolution=(value); save_render(value, map_size); end
       def map_size=(value); save_render(resolution, value); end
+      def overlay_available?; ModLoader.respond_to?(:steam_overlay_optimizations); end
+      def overlay_mode; overlay_available? ? ModLoader.steam_overlay_optimizations : 0; end
+      def overlay_mode=(value)
+        return false unless overlay_available? && (0..4).include?(value)
+        return false unless ModLoader.steam_overlay_set_optimizations(value)
+        settings[:overlay_mode] = value
+        settings.commit
+        true
+      end
+      def restore_overlay
+        value = settings[:overlay_mode]
+        ModLoader.steam_overlay_set_optimizations(value) if overlay_available? && value.is_a?(Integer) && (0..4).include?(value)
+      end
       def report_save(result)
         msgbox(ModMenu.tr("Could not save display settings. Check the ModLoader log.")) unless result
       end
@@ -208,6 +221,11 @@ module ModLoader
       :description => "Show a small warning when parallel rendering stops or temporarily uses the original renderer. Checks once per 60 updates; details are in the Parallel rendering description and Loader log.",
       :enabled => proc { ModLoader.respond_to?(:parallel_renderer_health) },
       :get => proc { Display.renderer_notices? }, :set => proc { |v| Display.renderer_notices = v })
+    menu.choice("Steam Overlay rendering",
+      :description => "May reduce slowdown while the Steam overlay is open. The best mode depends on your computer. Choose Original if another mode causes problems. Applies immediately and is saved.",
+      :enabled => proc { Display.overlay_available? }, :values => [0,1,2,3,4],
+      :labels => ["Original", "Shared workers", "Separate workers", "Shared workers + copy on write", "Separate workers + copy on write"],
+      :get => proc { Display.overlay_mode }, :set => proc { |v| Display.report_renderer_change(Display.send(:overlay_mode=, v)) })
     menu.header("Requires game restart")
     menu.choice("Render resolution",
       :description => "HRFix internal resolution. Requires HRFix and a full game restart (not F12). Higher values can improve text and high-resolution pictures, but cost performance.",
@@ -224,12 +242,14 @@ module ModLoader
 
   if defined?(Lifecycle)
     Lifecycle.register(:before_run, :display_filter, 10) { Display.restore_scaling_filter }
+    Lifecycle.register(:before_run, :display_overlay, 10) { Display.restore_overlay }
   end
   Display.apply
   Display.restore_scaling_filter
   Display.renderer_notices = Display.settings[:renderer_notices] == true
   Display.restore_memory_limit
   Display.restore_renderer
+  Display.restore_overlay
 end
 end
 end

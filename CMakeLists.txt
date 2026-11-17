@@ -94,6 +94,8 @@ add_library(ModLoader SHARED
   "src/ModLoader/Hooks/RenderIntegration.cpp"
 
   "src/ModLoader/SteamOverlay/DLLResolver.cpp"
+  "src/ModLoader/SteamOverlay/RendererLayout.cpp"
+  "src/ModLoader/SteamOverlay/hde/hde32.c"
   "src/ModLoader/SteamOverlay/IPCStreams.cpp"
   "src/ModLoader/SteamOverlay/FakeRenderer.cpp"
   "src/ModLoader/SteamOverlay/GDIRender.cpp"
