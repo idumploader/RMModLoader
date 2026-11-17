@@ -13,10 +13,10 @@
   'modmenu/bootstrap.rb',
   'core/i18n.rb',
   'modmenu/defaults.rb',
+  'core/optimizations.rb',
   'renderer/settings.rb',
   'display/settings.rb',
   'display/live_resize.rb',
   'renderer/viewport_effects.rb',
   'input/settings.rb',
-  'core/optimizations.rb',
 ].each { |component| ModLoader::Framework.load(component) }

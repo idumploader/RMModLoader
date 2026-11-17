@@ -6,7 +6,7 @@
 #
 # Dependencies: ExecutorModule (700), ModLoader::Keyboard (7), ModLoader,
 #               $data_items / $data_weapons / $data_armors.
-# Config gate:  ExecutorModule::ENABLED
+# Enabled through Debug settings (checked when opening).
 # Defines: ExecutorGive_Window, ExecutorGiveSwitch_Window, ExecutorGiveList_Window
 #==============================================================================
 
@@ -14,7 +14,7 @@ $imported ||= {}
 if not $imported["IDL-MapExecutorWindow"]
 $imported["IDL-MapExecutorWindow"] = "1.0"
 
-if ExecutorModule::ENABLED
+if defined?(ExecutorModule)
 
 module ExecutorModule
   GIVE_WINDOW_KEY = ModLoader::Keyboard::T
@@ -35,7 +35,7 @@ end
 
 ModLoader::Hotkeys.register(:executor_give,
   :key => ExecutorModule::GIVE_WINDOW_KEY,
-  :enabled => proc { SceneManager.scene.is_a?(Scene_Map) }
+  :enabled => proc { ExecutorModule.enabled? && SceneManager.scene.is_a?(Scene_Map) }
 ) { |scene| scene.toggle_give_window }
 
 class Game_Player
@@ -428,6 +428,6 @@ class ExecutorGive_Window < Window_Base
   end
 end
 
-end # ExecutorModule::ENABLED
+end # defined?(ExecutorModule)
 
 end # not $imported["IDL-MapExecutorWindow"]

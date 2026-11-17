@@ -65,6 +65,7 @@ module ModLoader
     end
   end
 end
+load File.expand_path('../mod_loader/framework/core/optimizations.rb', __dir__)
 load File.expand_path('../mod_loader/framework/renderer/settings.rb', __dir__)
 load File.expand_path('../mod_loader/framework/display/settings.rb', __dir__)
 
@@ -124,6 +125,13 @@ class ModLoaderDisplayTest < Minitest::Test
     entries = ModLoader::ModMenu.items_for('Display')
     advanced = entries.find { |entry| entry.label == 'Advanced' }
     (entries + advanced.definition.items).find { |entry| entry.label == label }
+  end
+
+  def test_optimizations_are_in_advanced_instead_of_a_separate_tab
+    refute_includes ModLoader::ModMenu.categories, 'Optimizations'
+    assert item('Optimizations')
+    assert item('Glyph cache')
+    assert item('Music replay')
   end
 
   def test_renderer_description_reads_structured_error_including_quotes_and_escapes

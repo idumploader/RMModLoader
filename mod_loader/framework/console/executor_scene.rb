@@ -2,7 +2,7 @@
 # ExecutorScene — in-game developer console: run arbitrary Ruby during play,
 # with command history and error highlighting.
 #
-# Hotkey: F9 toggles the console (only while ExecutorModule::ENABLED).
+# Hotkey: F9 toggles the console (enabled in Debug settings).
 #
 # ExecutorEnvironment here is just the eval engine (execute = raw eval). The
 # default console commands (give/tp/bind/...) live in ExecutorDefaultCommands
@@ -21,12 +21,21 @@ if ModLoader.version != "2.4"
 
 module ExecutorModule
   COMMANDS_HISTORY = []
-  ENABLED = false
+  def self.enabled?
+    ModLoader::ModMenu['debug.console'] == true
+  end
+end
+
+ModLoader::ModMenu.category('Debug', :id => :modloader_console) do |menu|
+  menu.header('Console')
+  menu.toggle('Developer console', :id => :console_enabled,
+    :key => 'debug.console', :default => false,
+    :description => 'Enable the Ruby console (F9) and item giver (T). Applies immediately and is saved.')
 end
 
 ModLoader::Hotkeys.register(:console,
   :key => ModLoader::Keyboard::F9, :capture => :console,
-  :enabled => proc { ExecutorModule::ENABLED }
+  :enabled => proc { ExecutorModule.enabled? }
 ) { |scene| scene.toggle_executor_window }
 
 class Scene_Base

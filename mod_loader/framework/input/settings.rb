@@ -123,7 +123,7 @@ module ModLoader
       end
     end
   end
-  ModMenu.category(ModMenu::DEFAULT_CATEGORY, :id => :modloader_input) do |menu|
+  ModMenu.category("Debug", :id => :modloader_input) do |menu|
     menu.header("Network")
     menu.toggle("HTTP server",
       :id => :http_enabled,

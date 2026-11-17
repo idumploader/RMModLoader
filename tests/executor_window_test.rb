@@ -84,8 +84,7 @@ class ExecutorWindowTest < Minitest::Test
   def setup
     ModLoader::Hotkeys.reset
     ExecutorModule::COMMANDS_HISTORY.clear
-    ExecutorModule.send(:remove_const, :ENABLED)
-    ExecutorModule.const_set(:ENABLED, true)
+    ModLoader::ModMenu.section['debug.console'] = true
     @scene = Scene_Base.new
     SceneManager.scene = @scene
     ModLoader.held = ModLoader.triggered = []
@@ -95,8 +94,7 @@ class ExecutorWindowTest < Minitest::Test
   def teardown
     @scene.terminate
     ModLoader::Hotkeys.reset
-    ExecutorModule.send(:remove_const, :ENABLED)
-    ExecutorModule.const_set(:ENABLED, false)
+    ModLoader::ModMenu.section['debug.console'] = false
   end
 
   def tick(*keys)
@@ -113,6 +111,27 @@ class ExecutorWindowTest < Minitest::Test
 
   def type(value)
     value.each_char { |char| @typed_character = char; tick(K::A) }
+  end
+
+  def test_console_menu_toggle_controls_hotkey_and_reads_saved_value
+    ModLoader::ModMenu.section.delete('debug.console')
+    refute ExecutorModule.enabled?
+    tick(K::F9)
+    assert_nil window
+    toggle = ModLoader::ModMenu.items_for('Debug').find { |entry| entry.identifier == :console_enabled }
+    toggle.value = true
+    assert ExecutorModule.enabled?
+    tick
+    tick(K::F9)
+    assert window.active
+    tick
+    tick(K::F9)
+    tick
+    toggle.value = false
+    tick(K::F9)
+    refute window.active
+    refute ExecutorModule.enabled?
+    assert_equal false, ModLoader::ModMenu.section['debug.console']
   end
 
   def test_first_open_captures_input_and_accepts_text_without_game_input_leaking

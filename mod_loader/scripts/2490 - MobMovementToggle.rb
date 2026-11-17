@@ -50,10 +50,10 @@ end
 
 if defined?(ModLoader::ModMenu)
   ModLoader::ModMenu.header("Gameplay",
-    :category => ModLoader::ModMenu::DEFAULT_CATEGORY)
+    :category => "Debug")
   ModLoader::ModMenu.toggle(
     "Автономное движение мобов",
-    :category => ModLoader::ModMenu::DEFAULT_CATEGORY,
+    :category => "Debug",
     :key => ModLoader::MobMovementToggle::KEY,
     :default => true,
     :on_text => "ON",
@@ -61,6 +61,6 @@ if defined?(ModLoader::ModMenu)
   )
 end
 
-puts "[MobMovementToggle] registered - ModMenu > General"
+puts "[MobMovementToggle] registered - ModMenu > Debug"
 
 end # not $imported["IDL-MobMovementToggle"]

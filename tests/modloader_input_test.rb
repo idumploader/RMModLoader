@@ -102,15 +102,13 @@ class ModLoaderInputTest < Minitest::Test
     window.define_singleton_method(:update) {}
     @scene.instance_variable_set(:@executor_window, window)
     C.acquire(:console)
-    ExecutorModule.send(:remove_const, :ENABLED)
-    ExecutorModule.const_set(:ENABLED, true)
+    ModLoader::ModMenu.section['debug.console'] = true
     tick(ModLoader::Keyboard::F9)
     assert window.closed?
     refute window.active
     assert_nil C.owner
   ensure
-    ExecutorModule.send(:remove_const, :ENABLED)
-    ExecutorModule.const_set(:ENABLED, false)
+    ModLoader::ModMenu.section['debug.console'] = false
   end
   def test_console_reports_syntax_errors_but_propagates_rgss_reset
     window = Executor_Window.allocate

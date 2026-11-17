@@ -203,6 +203,8 @@ module ModLoader
       :get => proc { Display.map_size },
       :set => proc { |v| Display.report_save(Display.send(:map_size=, v)) })
     menu.submenu("Advanced") do |menu|
+      Optimizations.register_menu(menu) if defined?(Optimizations)
+      menu.header("Rendering")
       menu.toggle("Parallel rendering",
         :description => proc { Display.renderer_description },
         :enabled => proc { Display.renderer_available? },

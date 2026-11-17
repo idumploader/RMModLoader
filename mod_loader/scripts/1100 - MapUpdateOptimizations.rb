@@ -6,7 +6,7 @@
 # Refresh dedup applies only to identical Integer/Float/boolean/nil writes;
 # arrays/strings, changed values, explicit on_change and network hooks still run.
 # No event/AI throttling or offscreen culling. OFF calls the original methods.
-# Settings: Mod menu -> Optimizations; applied now and saved in loader NVRAM.
+# Settings: Mod menu -> Display -> Advanced -> Optimizations; applied now and saved in loader NVRAM.
 # Runtime flags: MapUpdateOptimizations.position/aura/autorun/object_character;
 # MapRefreshOptimization.enabled. All default ON.
 # In-place edits of common-event database entries require invalidate_autoruns;

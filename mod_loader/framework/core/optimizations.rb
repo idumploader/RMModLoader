@@ -71,34 +71,33 @@ unless $imported['IDL-ModLoaderOptimizations']
       end
     end
 
-    if defined?(ModMenu)
-      ModMenu.category('Optimizations', :id => :modloader_optimizations) do |menu|
-        menu.toggle('Map updates', :id => :map_updates,
-          :description => 'Reduces the work needed to update the map and characters. May improve performance in busy locations. Applies immediately and is saved.',
-          :enabled => proc { Optimizations.available?(:map_updates) },
-          :get => proc { Optimizations.enabled?(:map_updates) },
-          :set => proc { |v| Optimizations.set(:map_updates, v) })
-        menu.toggle('Event refresh', :id => :event_refresh,
-          :description => 'Avoids unnecessary checks of map events. May reduce slowdown in event-heavy locations. Applies immediately and is saved.',
-          :enabled => proc { Optimizations.available?(:event_refresh) },
-          :get => proc { Optimizations.enabled?(:event_refresh) },
-          :set => proc { |v| Optimizations.set(:event_refresh, v) })
-        menu.toggle('Battle portraits', :id => :battle_portraits,
-          :description => 'Speeds up repeated drawing of battle portraits without changing their appearance. Applies from the next draw and is saved.',
-          :enabled => proc { Optimizations.available?(:battle_portraits) },
-          :get => proc { Optimizations.enabled?(:battle_portraits) },
-          :set => proc { |v| Optimizations.set(:battle_portraits, v) })
-        menu.toggle('Music replay', :id => :music_replay,
-          :description => 'Avoids unnecessary restarts of music and background sounds that are already playing. Track changes and fading still work normally. Applies immediately and is saved.',
-          :enabled => proc { Optimizations.available?(:music_replay) },
-          :get => proc { Optimizations.enabled?(:music_replay) },
-          :set => proc { |v| Optimizations.set(:music_replay, v) })
-        menu.toggle('Glyph cache', :id => :glyph_cache,
-          :description => 'Speeds up repeated text drawing without changing how it looks. Useful in menus and dialogue. Applies immediately and is saved.',
-          :enabled => proc { Optimizations.available?(:glyph_cache) },
-          :get => proc { Optimizations.enabled?(:glyph_cache) },
-          :set => proc { |v| Optimizations.set(:glyph_cache, v) })
-      end
+    def Optimizations.register_menu(menu)
+      menu.header('Optimizations')
+      menu.toggle('Map updates', :id => :map_updates,
+        :description => 'Reduces the work needed to update the map and characters. May improve performance in busy locations. Applies immediately and is saved.',
+        :enabled => proc { Optimizations.available?(:map_updates) },
+        :get => proc { Optimizations.enabled?(:map_updates) },
+        :set => proc { |v| Optimizations.set(:map_updates, v) })
+      menu.toggle('Event refresh', :id => :event_refresh,
+        :description => 'Avoids unnecessary checks of map events. May reduce slowdown in event-heavy locations. Applies immediately and is saved.',
+        :enabled => proc { Optimizations.available?(:event_refresh) },
+        :get => proc { Optimizations.enabled?(:event_refresh) },
+        :set => proc { |v| Optimizations.set(:event_refresh, v) })
+      menu.toggle('Battle portraits', :id => :battle_portraits,
+        :description => 'Speeds up repeated drawing of battle portraits without changing their appearance. Applies from the next draw and is saved.',
+        :enabled => proc { Optimizations.available?(:battle_portraits) },
+        :get => proc { Optimizations.enabled?(:battle_portraits) },
+        :set => proc { |v| Optimizations.set(:battle_portraits, v) })
+      menu.toggle('Music replay', :id => :music_replay,
+        :description => 'Avoids unnecessary restarts of music and background sounds that are already playing. Track changes and fading still work normally. Applies immediately and is saved.',
+        :enabled => proc { Optimizations.available?(:music_replay) },
+        :get => proc { Optimizations.enabled?(:music_replay) },
+        :set => proc { |v| Optimizations.set(:music_replay, v) })
+      menu.toggle('Glyph cache', :id => :glyph_cache,
+        :description => 'Speeds up repeated text drawing without changing how it looks. Useful in menus and dialogue. Applies immediately and is saved.',
+        :enabled => proc { Optimizations.available?(:glyph_cache) },
+        :get => proc { Optimizations.enabled?(:glyph_cache) },
+        :set => proc { |v| Optimizations.set(:glyph_cache, v) })
     end
   end
 

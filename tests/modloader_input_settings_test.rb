@@ -84,7 +84,7 @@ class ModLoaderInputSettingsTest < Minitest::Test
   end
 
   def test_toggle_applies_immediately_and_survives_store_reload
-    toggle = ModLoader::ModMenu.items_for('General').find { |entry| entry.identifier == :http_enabled }
+    toggle = ModLoader::ModMenu.items_for('Debug').find { |entry| entry.identifier == :http_enabled }
     assert toggle.selectable?
     refute toggle.value
     toggle.on_ok(nil)
@@ -201,7 +201,7 @@ class ModLoaderInputSettingsTest < Minitest::Test
   end
 
   def test_menu_opens_owned_child_and_refreshes_port_on_save
-    item = ModLoader::ModMenu.items_for('General').find { |entry| entry.label == 'HTTP port' }
+    item = ModLoader::ModMenu.items_for('Debug').find { |entry| entry.label == 'HTTP port' }
     assert item.selectable?
     parent = TestChildWindow.new
     @windows << parent

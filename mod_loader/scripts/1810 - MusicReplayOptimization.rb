@@ -1,6 +1,6 @@
 # CONDITIONS/ORDER: load after System Options (1800), if installed, when RPG::BGM/BGS.play,
 # Audio play/stop/fade and SceneManager.run are already defined. Default ON.
-# Control: Mod menu -> Optimizations -> Music replay; saved in loader NVRAM.
+# Control: Mod menu -> Display -> Advanced -> Optimizations -> Music replay; saved in loader NVRAM.
 # Cache matches name, raw volume, pitch and the current system volume setting.
 # It is runtime-only, shared by BGM/BGS requests and not written to game saves.
 # Repeated default RPG BGM/BGS requests keep playing

@@ -42,7 +42,6 @@ module GameDumper
 
 end
 
-if ExecutorModule::ENABLED
 
 module ExecutorEnvironment
 
@@ -52,7 +51,6 @@ module ExecutorEnvironment
 
 end
 
-end # ExecutorModule::ENABLED
 
 def t1
   GameDumper.mkdir_p("dumped/Graphics\\Animations")

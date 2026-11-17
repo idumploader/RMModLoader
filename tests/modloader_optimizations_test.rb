@@ -35,6 +35,7 @@ module ModLoader
     class << self
       attr_accessor :items
       def category(name, options); self.items = []; yield self; end
+      def header(label); end
       def toggle(label, options); items << [label, options]; end
     end
   end
@@ -43,6 +44,8 @@ module SceneManager
   def self.run; :scene_started; end
 end
 load File.expand_path('../mod_loader/framework/core/optimizations.rb', __dir__)
+ModLoader::ModMenu.items = []
+ModLoader::Optimizations.register_menu(ModLoader::ModMenu)
 class ModLoaderOptimizationsTest < Minitest::Test
   O = ModLoader::Optimizations
   def setup

@@ -13,7 +13,7 @@
 #   * writes manifest.json with each tile's pixel offset for the Python stitcher
 #     (stitch_mapshots.py).
 #
-# Trigger: ModMenu -> "General" tab -> "Snapshot this map". The action only queues a
+# Trigger: ModMenu -> "Debug" tab -> "Snapshot this map". The action only queues a
 # request; the capture runs once you close the menu and Scene_Map resumes. You
 # can also call MapSnapshotter.start from the executor console.
 #==============================================================================
@@ -284,13 +284,13 @@ end
 # --- ModMenu entry -----------------------------------------------------------
 if defined?(ModLoader::ModMenu)
   M = ModLoader::ModMenu
-  M.header("Screenshot", :category => M::DEFAULT_CATEGORY)
+  M.header("Screenshot", :category => "Debug")
   # :close_after closes the menu, so the capture runs on a clean map (the gate in
   # on_map_update waits for ModMenu.active? == false before starting).
-  M.action("Snapshot this map", :category => M::DEFAULT_CATEGORY, :close_after => true) do
+  M.action("Snapshot this map", :category => "Debug", :close_after => true) do
     MapSnapshotter.start
   end
-  puts "[MapSnapshotter] registered - ModMenu > General > Snapshot this map"
+  puts "[MapSnapshotter] registered - ModMenu > Debug > Snapshot this map"
 end
 
 end # $imported guard
