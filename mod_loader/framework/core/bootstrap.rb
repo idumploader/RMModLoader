@@ -19,4 +19,5 @@
   'display/live_resize.rb',
   'renderer/viewport_effects.rb',
   'input/settings.rb',
+  'input/movement.rb',
 ].each { |component| ModLoader::Framework.load(component) }
