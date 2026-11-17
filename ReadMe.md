@@ -424,15 +424,20 @@ The `mod_loader/mod_loader.json` file contains loader settings:
 | `http_port` | Port for the built-in HTTP server (default `27420`). A port saved in General takes precedence |
 | `rgss_library` | Override the RGSS runtime DLL path. Normally auto-detected from `Game.ini` (`[Game] Library=`); set only for non-standard / protected games |
 
-## HTTP port setting
+## HTTP server settings
 
-The F10 menu's **General** tab provides **HTTP port**. Press Enter to open the
+The F10 menu's **General → Network** section provides **HTTP server** (OFF by
+default). Switching it on or off starts or stops the local server immediately;
+the choice is saved in `mod_loader/nvram.dat` for future launches. Disabling it
+closes the listening port and cancels pending requests.
+
+**HTTP port** remains editable while the server is off. Press Enter to open the
 text field, edit the port with the keyboard (Backspace/Delete and Ctrl+V are
 supported), then press Enter to save or Esc to cancel. Valid ports are 1–65535.
-The setting is saved in `mod_loader/nvram.dat` and applies after restarting
-the game. It takes precedence over `http_port` in `mod_loader.json`; without a
+The setting is saved in `mod_loader/nvram.dat` and applies the next time HTTP is
+enabled or the game restarts. It takes precedence over `http_port` in `mod_loader.json`; without a
 saved setting the JSON value or default `27420` is used. F12 does not restart
-the native HTTP server. The chosen port must be free when the game starts.
+the native HTTP server. The chosen port must be free when HTTP is enabled.
 
 ## Map snapshot
 

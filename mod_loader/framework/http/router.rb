@@ -24,8 +24,8 @@
 #   • nil                            — 204 No Content
 # An exception in a handler is isolated -> 500 (poller and other routes live).
 #
-# The server starts lazily on the first frame (after all scripts load); port
-# from General settings (NVRAM), mod_loader.json ("http_port") or DEFAULT_PORT.
+# The server is off by default. General settings (NVRAM) enable it immediately
+# and on later launches. Port: NVRAM, mod_loader.json ("http_port"), DEFAULT_PORT.
 #==============================================================================
 
 $imported ||= {}
@@ -183,7 +183,9 @@ module ModLoader
     @up      = false   # the listen actually came up
 
     class << self
-      attr_reader :routes
+      attr_reader :routes, :port
+
+      def running?; !!@up; end
 
       # --- registration ---
       def route(method, path, &blk)
@@ -277,13 +279,36 @@ module ModLoader
       def ensure_listening
         return if @started
         @started = true
-        port = configured_port
-        @up = ModLoader.http_listen(port)
+        if defined?(ModLoader::InputSettings) && ModLoader::InputSettings.http_enabled?
+          start
+        else
+          stop
+        end
+      end
+
+      def set_enabled(enabled)
+        enabled ? start : stop
+      end
+
+      def start(port = configured_port)
+        return true if @up
+        @started = true
+        @up = !!ModLoader.http_listen(port)
+        @port = @up ? port : nil
         if @up
           puts "[HttpRouter] listening on http://127.0.0.1:#{port} (#{routes.size} routes)"
         else
           puts "[HttpRouter] failed to listen on port #{port} (already in use?)"
         end
+        @up
+      end
+
+      def stop
+        ModLoader.http_stop
+        @started = true
+        @up = false
+        @port = nil
+        true
       end
 
       def configured_port
@@ -302,6 +327,12 @@ class Scene_Base
     ml_http_router_update_basic
     ModLoader::Http.tick
   end
+end
+
+# A script reload rebuilds routing state and may pick up a newly saved port.
+# Release the old listener before resetting @started/@up.
+if defined?(ModResetter)
+  ModResetter.before_reload(:http_router) { ModLoader::Http.stop }
 end
 
 end # not $imported["IDL-HttpRouter"]
