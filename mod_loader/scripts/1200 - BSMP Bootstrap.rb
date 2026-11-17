@@ -81,5 +81,16 @@ unless $imported["IDL-BSMP"]
     $imported["IDL-BSMP"] = BSMP::VERSION
   else
     p "Multiplayer isn't available"
+    steam_disabled = ModLoader.respond_to?(:config_get) && !ModLoader.config_get("steam_support")
+    steam_label = steam_disabled ? "Steam support is disabled" : "Steam unavailable"
+    steam_help = steam_disabled ?
+      "Enable steam_support in mod_loader/mod_loader.json, then restart the game." :
+      "Make sure Steam is running, then restart the game."
+    ModLoader::ModMenu.category("Co-op", :id => :bsmp) do |menu|
+      menu.action(steam_label, :description => steam_help) do
+        msgbox(ModLoader::ModMenu.tr(steam_label) + ".\n" +
+          ModLoader::ModMenu.tr(steam_help))
+      end
+    end
   end
 end
