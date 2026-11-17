@@ -97,7 +97,7 @@ module BSHudBitmapCache
     source = Cache.face(name)
     borrow([:portrait, name.dup.freeze, index], source, size, size,
       lambda do |bitmap|
-        rect = Rect.new(index % 4 * 96, index / 4 * 96, 96, 96)
+        rect = BSFaceSheet.rect(source, index)
         bitmap.stretch_blt(bitmap.rect, source, rect)
         corner = 22.0 / 48 * size
         size.times do |y|

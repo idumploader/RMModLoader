@@ -23,6 +23,7 @@ end
 module SceneManager
   def self.run; yield if block_given?; :ran; end
 end
+load File.expand_path('../mod_loader/scripts/453 - BSFaceSheet.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/454 - BSHudBitmapCache.rb', __dir__)
 
 class BSHudBitmapCacheTest < Minitest::Test

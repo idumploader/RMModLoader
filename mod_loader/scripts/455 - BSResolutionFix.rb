@@ -97,7 +97,7 @@ class Window_Message
   end
   def draw_face(face_name, face_index, x, y, size = 96)
     bitmap = Cache.face(face_name)
-    source = Rect.new(face_index % 4 * 96, face_index / 4 * 96, size, size)
+    source = BSFaceSheet.rect(bitmap, face_index, 0, 0, size, size)
     scaled = BSResolutionFix.pixels(size)
     contents.stretch_blt(Rect.new(x, y, scaled, scaled), bitmap, source)
     show_name_window(face_name, face_index, x, scaled) if respond_to?(:show_name_window)
@@ -264,9 +264,8 @@ class Window_BattleStatus
     actor = $game_party.battle_members[index]
     rect, face_width, name_width, icons_width, gap, x, hp_width, mp_width, ap_width = bsresolution_status_layout(index)
     face = Cache.face(actor.face_name)
-    source = Rect.new(actor.face_index % 4 * 96 + ED::BTL_FACE_RECT_X,
-      actor.face_index / 4 * 96 + ED::BTL_FACE_RECT_Y,
-      ED::BTL_FACE_RECT_WIDTH, ED::BTL_FACE_RECT_HEIGHT)
+    source = BSFaceSheet.rect(face, actor.face_index, ED::BTL_FACE_RECT_X,
+      ED::BTL_FACE_RECT_Y, ED::BTL_FACE_RECT_WIDTH, ED::BTL_FACE_RECT_HEIGHT)
     contents.stretch_blt(Rect.new(rect.x, rect.y, face_width,
       BSResolutionFix.pixels(ED::BTL_FACE_RECT_HEIGHT)), face, source)
     draw_actor_name(actor, rect.x + face_width + gap, rect.y, name_width)

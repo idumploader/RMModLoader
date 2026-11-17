@@ -2,6 +2,8 @@ require 'minitest/autorun'
 Rect = Struct.new(:x, :y, :width, :height)
 class Bitmap
   attr_reader :draws
+  def width; 384; end
+  def height; 192; end
   def initialize; @draws = []; @disposed = false; end
   def dispose; @disposed = true; end
   def disposed?; @disposed; end
@@ -33,13 +35,35 @@ module Cache
 end
 # Load the original crop constants and drawing method, then apply the mod.
 original = File.expand_path('../../decompile_data/decompile/Scripts/182 - 战斗时头像.rb', __dir__)
-source = File.read(original).split('class Window_BattleStatus', 2).first
-eval(source, TOPLEVEL_BINDING, original)
+if File.exist?(original)
+  source = File.read(original).split('class Window_BattleStatus', 2).first
+  eval(source, TOPLEVEL_BINDING, original)
+else
+  # Standalone fixture for the game's shared-cache disposal behavior.
+  module ED
+    BTL_FACE_RECT_X = 12
+    BTL_FACE_RECT_Y = 8
+    BTL_FACE_RECT_WIDTH = 72
+    BTL_FACE_RECT_HEIGHT = 80
+  end
+  class Window_Base < Window
+    def draw_battle_face(face_name, face_index, x, y, size = 96)
+      bitmap = Cache.face(face_name)
+      rect = Rect.new(face_index % 4 * 96 + ED::BTL_FACE_RECT_X,
+                      face_index / 4 * 96 + ED::BTL_FACE_RECT_Y,
+                      ED::BTL_FACE_RECT_WIDTH, ED::BTL_FACE_RECT_HEIGHT)
+      contents.blt(x, y, bitmap, rect)
+      bitmap.dispose
+    end
+  end
+end
+load File.expand_path('../mod_loader/scripts/453 - BSFaceSheet.rb', __dir__)
 load File.expand_path('../mod_loader/scripts/1110 - BattlePortraitCacheFix.rb', __dir__)
 
 class BattlePortraitCacheTest < Minitest::Test
   def setup
     Cache.clear
+    BattlePortraitCacheFix.enabled = true
     @window = Window_Base.new
   end
 
@@ -68,5 +92,18 @@ class BattlePortraitCacheTest < Minitest::Test
     @window.draw_battle_face('Actor', 0, 0, 0)
     refute_same old, Cache.face('Actor')
     refute Cache.face('Actor').disposed?
+  end
+  def test_toggle_restores_original_disposal_and_can_resume_caching
+    assert BattlePortraitCacheFix.installed?
+    BattlePortraitCacheFix.enabled = false
+    before = Cache.loads
+    3.times { @window.draw_battle_face('Actor', 0, 0, 0) }
+    assert_equal 3, Cache.loads - before
+    assert @window.contents.draws.last[2].disposed?
+    BattlePortraitCacheFix.enabled = true
+    before = Cache.loads
+    3.times { @window.draw_battle_face('Actor', 0, 0, 0) }
+    assert_equal 1, Cache.loads - before
+    refute @window.contents.draws.last[2].disposed?
   end
 end

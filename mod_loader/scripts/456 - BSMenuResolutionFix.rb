@@ -81,14 +81,14 @@ module BSResolutionFix
     end
     def draw_actor_face(actor, x, y, enabled = true)
       bitmap = Cache.face(actor.face_name)
-      source = Rect.new(actor.face_index % 4 * 96, actor.face_index / 4 * 96, 96, 96)
-      contents.blt(x, y, bitmap, source, enabled ? 255 : translucent_alpha)
+      source = BSFaceSheet.rect(bitmap, actor.face_index)
+      contents.stretch_blt(Rect.new(x, y, 96, 96), bitmap, source, enabled ? 255 : translucent_alpha)
     end
   end
   module NativeActorDrawing
     def bsresolution_face(actor, x, y, size, enabled = true)
       bitmap = Cache.face(actor.face_name)
-      source = Rect.new(actor.face_index % 4 * 96, actor.face_index / 4 * 96, 96, 96)
+      source = BSFaceSheet.rect(bitmap, actor.face_index)
       contents.stretch_blt(Rect.new(x, y, size, size), bitmap, source, enabled ? 255 : translucent_alpha)
     end
     def bsresolution_resource(actor, x, y, width, kind)
@@ -287,17 +287,22 @@ class Scene_Menu
   end
 end
 
+module BSResolutionFix
+  module CategoryMetrics
+    def line_height; (super * BSResolutionFix.category_scale).round; end
+    def standard_padding; (super * BSResolutionFix.category_scale).round; end
+    def reset_font_settings(*args)
+      super(*args)
+      contents.font.size = (contents.font.size * BSResolutionFix.category_scale).round
+    end
+    def create_contents
+      super
+      reset_font_settings
+    end
+  end
+end
 class Window_ItemCategory
-  def line_height; (super * BSResolutionFix.category_scale).round; end
-  def standard_padding; (super * BSResolutionFix.category_scale).round; end
-  def reset_font_settings(*args)
-    super(*args)
-    contents.font.size = (contents.font.size * BSResolutionFix.category_scale).round
-  end
-  def create_contents
-    super
-    reset_font_settings
-  end
+  include BSResolutionFix::CategoryMetrics
 end
 
 class Window_EquipStatus
@@ -360,18 +365,8 @@ end
 
 # BEGIN MAP NOTIFICATIONS
 module BSResolutionFix
-  module NotificationMetrics
-    def line_height; (super * BSResolutionFix.category_scale).round; end
-    def standard_padding; (super * BSResolutionFix.category_scale).round; end
-    def reset_font_settings(*args)
-      super(*args)
-      contents.font.size = (contents.font.size * BSResolutionFix.category_scale).round
-    end
-    def create_contents
-      super
-      reset_font_settings
-    end
-  end
+  # Keep the previous constant for scripts using this metrics mixin.
+  NotificationMetrics = CategoryMetrics
 end
 Window_MapName.send(:include, BSResolutionFix::NotificationMetrics)
 if defined?(Window_Getinfo)
