@@ -418,7 +418,7 @@ The `mod_loader/mod_loader.json` file contains loader settings:
 | `disable_focus_pause` | Keep the game ticking when the window loses focus (default `false`). Filters `WM_ACTIVATEAPP`/`WM_KILLFOCUS`/`WM_ACTIVATE` out of the message queue so the engine never marks itself inactive. Useful for tools that need the game to keep running in the background. |
 | `width` | Render width. Only applies with `hrfix_enable` (default `640`) |
 | `height` | Render height. Only applies with `hrfix_enable` (default `480`) |
-| `hrfix_map_original_size` | Keep map view/camera at 640×480 and enlarge only the map layer to the render resolution (default `false`). Requires HRFix and a game restart |
+| `hrfix_map_original_size` | Keep map view/camera at 640×480 and enlarge only the map layer to the render resolution (default `false`). Requires HRFix; applies after closing F10 on the map or title screen with the updated DLL/scripts |
 | `steam_overlay` | Render the Steam overlay for games that lack it (default `false`). Best paired with `hrfix_enable` |
 | `sprite_dispose_fix` | Guard against sprite-dispose crashes / use-after-free (default `true`) |
 | `http_port` | Port for the built-in HTTP server (default `27420`). A port saved in General takes precedence |
@@ -500,12 +500,15 @@ normal HRFix behavior. **Original 640x480** keeps the original camera/view area
 and stretches the map viewport (tiles, characters, parallax) to the render size.
 Pictures and UI in other viewports retain the higher internal resolution.
 
-Both HRFix options require a **full game restart, not F12**. The native loader
-merges just `width`, `height`, and `hrfix_map_original_size` into the latest
-`mod_loader.json`, then replaces the file atomically. Other config fields are
-preserved; a failed save leaves the selected settings unchanged and shows an
-error. The running HRFix patches remain unchanged until restart. These options
-are disabled if HRFix is disabled. Use the updated native DLL and scripts together.
+Both HRFix options apply after closing F10 on the map or title screen with the
+updated DLL and scripts. The loader releases the old scene/tilemap and renderer
+jobs, applies the resolution and logical map size, clears image caches, recreates
+the scene and restores the renderer mode. Game objects and player coordinates
+are preserved. Other scenes disable these choices until returning to map/title.
+Older DLLs save changes for a full game restart. F12 cancels pending menu changes.
+The native loader merges only `width`, `height`, and `hrfix_map_original_size`
+into the latest `mod_loader.json`; other config fields remain intact.
+These options require HRFix. Use the updated native DLL and scripts together.
 
 This requires the updated native DLL, `1 - ModLoader Core.rb` and the framework directory.
 The engine's exclusive fullscreen requests are kept windowed; use the Display

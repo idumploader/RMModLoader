@@ -15,6 +15,7 @@
   'modmenu/defaults.rb',
   'renderer/settings.rb',
   'display/settings.rb',
+  'display/live_resize.rb',
   'renderer/viewport_effects.rb',
   'input/settings.rb',
   'core/optimizations.rb',

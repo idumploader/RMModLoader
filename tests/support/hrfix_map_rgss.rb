@@ -15,6 +15,8 @@ class Game_Map
     @width, @height = w, h
     @display_x = @display_y = @parallax_x = @parallax_y = 0
   end
+  def parallax_ox(bitmap); 123; end
+  def parallax_oy(bitmap); 456; end
   def screen_tile_x; Graphics.width / 32; end
   def screen_tile_y; Graphics.height / 32; end
   def set_display_pos(x, y)
@@ -54,4 +56,8 @@ class Spriteset_Map
   def create_viewports; @viewport1, @viewport2, @viewport3 = Viewport.new, Viewport.new, Viewport.new; end
   def dispose_viewports; [@viewport1, @viewport2, @viewport3].each { |v| v.dispose }; end
   def create_weather; @weather = Spriteset_Weather.new; end
+end
+
+class Game_Event
+  def near_the_screen?(dx = 1, dy = 1); true; end
 end

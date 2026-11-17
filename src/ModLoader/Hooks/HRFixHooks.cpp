@@ -1,6 +1,9 @@
 #define NOMINMAX
 #include "HRFixHooks.hpp"
+#include "HRFixScreenBuffers.hpp"
 #include "MapFrameProbe.hpp"
+#include "Renderer/RendererService.hpp"
+#include "SteamOverlayHooks.hpp"
 #include "../ModLoader.hpp"
 #include "../Hook.hpp"
 #include "../RMGlobal.hpp"
@@ -27,6 +30,58 @@ namespace rm_modloader {
     bool hrfix_map_original_size = false;
     static int pending_width = 640, pending_height = 480;
     static bool pending_map_original_size = false;
+
+    // Only called on the Ruby/game thread, with all old scene resources disposed
+    // and captured jobs joined. Newly created tilemaps allocate at these sizes.
+    static void patch_render_size(int w, int h) {
+        for (const auto offset : {0x20F6, 0x20FF, 0x1A5B, 0x19AA, 0x1C5E8, 0x1F47C, 0x10F94A, 0x10E6A7})
+            mod_loader->patch_memory_as<int>(offset, w);
+        for (const auto offset : {0x2106, 0x210F, 0x1A56, 0x19A5, 0x1C5E3, 0x1F477, 0x10E6C4})
+            mod_loader->patch_memory_as<int>(offset, h);
+        mod_loader->patch_memory_as<int>(0x21204, (hrfix_map_original_size ? 640 : w) + 32);
+        mod_loader->patch_memory_as<int>(0x211FF, (hrfix_map_original_size ? 480 : h) + 32);
+        hrfix_render_width = w;
+        hrfix_render_height = h;
+    }
+
+    static RubyValue __cdecl apply_hrfix_resolution(RubyValue, RubyValue width, RubyValue height) {
+        const int w = rb_parse_int(width), h = rb_parse_int(height);
+        if (w < 640 || h < 480 || w > 2560 || h > 1440) return ruby_false;
+        const int old_w = hrfix_render_width, old_h = hrfix_render_height;
+        bool changed = false;
+        try {
+            renderer::service::set_mode(0); // joins queue and raster helpers
+            reset_steam_overlay_frame(); // releases any borrowed old frame
+            HRFixScreenBuffers buffers(mod_loader->get_game(), rgss_module, w, h);
+            changed = true;
+            patch_render_size(w, h);
+            (mod_loader->get_game()->*game_frame_resize_screen)(w, h);
+            // Includes the startup-only brightness/frozen-transition layers.
+            buffers.commit();
+            return ruby_true;
+        } catch (const std::exception& error) {
+            mod_loader->log_error("HRFix: live resize failed: {}\n", error.what());
+            if (changed) {
+                try {
+                    patch_render_size(old_w, old_h);
+                    (mod_loader->get_game()->*game_frame_resize_screen)(old_w, old_h);
+                } catch (const std::exception& rollback_error) {
+                    mod_loader->log_error("HRFix: resize rollback failed: {}\n", rollback_error.what());
+                }
+            }
+            return ruby_false;
+        }
+    }
+
+    // Called between scenes after all tilemaps and renderer jobs are released.
+    static RubyValue __cdecl apply_hrfix_map_size(RubyValue, RubyValue original) {
+        if (original != ruby_true && original != ruby_false) return ruby_false;
+        renderer::service::set_mode(0);
+        reset_steam_overlay_frame();
+        hrfix_map_original_size = original == ruby_true;
+        patch_render_size(hrfix_render_width, hrfix_render_height);
+        return ruby_true;
+    }
 
     static RubyValue __cdecl hrfix_settings(RubyValue, RubyValue pending) {
         const bool next = pending == ruby_true;
@@ -388,6 +443,11 @@ namespace rm_modloader {
         pending_width = hrfix_render_width;
         pending_height = hrfix_render_height;
         pending_map_original_size = hrfix_map_original_size;
+
+        mod_loader->add_preinit_handler([] {
+            mod_loader->register_ruby_method("apply_hrfix_resolution", &apply_hrfix_resolution);
+            mod_loader->register_ruby_method("apply_hrfix_map_size", &apply_hrfix_map_size);
+        });
 
         // Patch for screen size
         mod_loader->patch_memory_as<int>(0x20F6, hrfix_render_width); // set width limit for resize_screen

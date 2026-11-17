@@ -1,5 +1,5 @@
-# Presentation applies immediately. HRFix resolution/map size are saved through
-# the loader for the next process start; F12 does not reload native patches.
+# Presentation applies immediately. Live HRFix resizing is deferred until the
+# menu closes; older DLLs require a restart.
 $imported ||= {}
 unless $imported["IDL-ModLoaderDisplay"]
 $imported["IDL-ModLoaderDisplay"] = "1.0"
@@ -58,9 +58,9 @@ module ModLoader
         !!ModLoader.set_display_scaling_filter(FILTERS.index(scaling_filter))
       end
 
-      def resolution; ModLoader.hrfix_settings(true)[0, 2].join("x"); end
+      def resolution; @live_resolution || ModLoader.hrfix_settings(true)[0, 2].join("x"); end
       def resolutions; (RESOLUTIONS + [resolution]).uniq; end
-      def map_size; ModLoader.hrfix_settings(true)[2] ? :original : :render; end
+      def map_size; @live_map_size || (ModLoader.hrfix_settings(true)[2] ? :original : :render); end
       def restart_required?; ModLoader.hrfix_settings(true) != ModLoader.hrfix_settings(false); end
 
       def save_render(resolution_value = resolution, map_value = map_size)
@@ -69,8 +69,17 @@ module ModLoader
         ModLoader.save_hrfix_settings(size[0], size[1], map_value == :original)
       end
 
-      def resolution=(value); save_render(value, map_size); end
-      def map_size=(value); save_render(resolution, value); end
+      def live_resize_available?; ModLoader.respond_to?(:apply_hrfix_resolution); end
+      def live_resize_scene?
+        defined?(SceneManager) && defined?(Scene_Map) && defined?(Scene_Title) && SceneManager.scene &&
+          [Scene_Map, Scene_Title].include?(SceneManager.scene.class)
+      end
+      def resolution=(value)
+        return save_render(value, map_size) unless live_resize_available?
+        return false unless ModLoader.hrfix_enabled && resolutions.include?(value) && live_resize_scene?
+        @live_resolution = value
+        true
+      end
       def overlay_available?; ModLoader.respond_to?(:steam_overlay_optimizations); end
       def overlay_mode; overlay_available? ? ModLoader.steam_overlay_optimizations : 0; end
       def overlay_mode=(value)
@@ -83,6 +92,15 @@ module ModLoader
       def restore_overlay
         value = settings[:overlay_mode]
         ModLoader.steam_overlay_set_optimizations(value) if overlay_available? && value.is_a?(Integer) && (0..4).include?(value)
+      end
+      def live_map_size_available?
+        live_resize_available? && ModLoader.respond_to?(:apply_hrfix_map_size) && defined?(HRFix::MapSize)
+      end
+      def map_size=(value)
+        return save_render(resolution, value) unless live_map_size_available?
+        return false unless ModLoader.hrfix_enabled && MAP_SIZES.include?(value) && live_resize_scene?
+        @live_map_size = value
+        true
       end
       def report_save(result)
         msgbox(ModMenu.tr("Could not save display settings. Check the ModLoader log.")) unless result
@@ -226,23 +244,23 @@ module ModLoader
       :enabled => proc { Display.overlay_available? }, :values => [0,1,2,3,4],
       :labels => ["Original", "Shared workers", "Separate workers", "Shared workers + copy on write", "Separate workers + copy on write"],
       :get => proc { Display.overlay_mode }, :set => proc { |v| Display.report_renderer_change(Display.send(:overlay_mode=, v)) })
-    menu.header("Requires game restart")
     menu.choice("Render resolution",
-      :description => "HRFix internal resolution. Requires HRFix and a full game restart (not F12). Higher values can improve text and high-resolution pictures, but cost performance.",
-      :enabled => proc { ModLoader.hrfix_enabled }, :values => Display.resolutions,
+      :description => proc { Display.live_resize_available? ? "Higher resolutions make text and detailed images clearer, but can slow the game. Applies after closing this menu on the map or title screen. Your choice is saved." : "Higher resolutions make text and detailed images clearer, but can slow the game. Requires HRFix and a full game restart; F12 is not enough." },
+      :enabled => proc { ModLoader.hrfix_enabled && (!Display.live_resize_available? || Display.live_resize_scene?) }, :values => Display.resolutions,
       :get => proc { Display.resolution },
-      :set => proc { |v| Display.report_save(Display.save_render(v, Display.map_size)) })
+      :set => proc { |v| Display.report_save(Display.send(:resolution=, v)) })
     menu.choice("Map size",
-      :description => "Requires a full game restart. Match render resolution keeps normal HRFix behavior. Original 640x480 keeps the original map view and stretches the map layer to the screen; UI stays high-resolution.",
-      :enabled => proc { ModLoader.hrfix_enabled },
+      :description => proc { Display.live_map_size_available? ? "Original 640x480 keeps the original map view and enlarges it to fill the screen. Match render resolution shows more of the map. Text stays sharp. Applies after closing this menu and is saved." : "Original 640x480 keeps the original map view and enlarges it to fill the screen. Match render resolution shows more of the map. Text stays sharp. Requires a full game restart." },
+      :enabled => proc { ModLoader.hrfix_enabled && (!Display.live_map_size_available? || Display.live_resize_scene?) },
       :values => Display::MAP_SIZES, :labels => ["Match render resolution", "Original 640x480"],
       :get => proc { Display.map_size },
-      :set => proc { |v| Display.report_save(Display.save_render(Display.resolution, v)) })
+      :set => proc { |v| Display.report_save(Display.send(:map_size=, v)) })
   end
 
   if defined?(Lifecycle)
     Lifecycle.register(:before_run, :display_filter, 10) { Display.restore_scaling_filter }
     Lifecycle.register(:before_run, :display_overlay, 10) { Display.restore_overlay }
+    Lifecycle.register(:cleanup, :display_resize, 10) { Display.cancel_live_resize }
   end
   Display.apply
   Display.restore_scaling_filter

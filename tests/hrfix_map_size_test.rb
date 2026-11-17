@@ -7,6 +7,7 @@ load File.expand_path('../mod_loader/framework/renderer/hrfix_map_size.rb', __di
 
 class HRFixMapSizeTest < Minitest::Test
   def setup
+    HRFix::MapSize.instance_variable_set(:@original, true)
     $game_map = Game_Map.new
     $game_player = Game_Player.new
     $game_player.x, $game_player.y = 50, 40
@@ -68,6 +69,24 @@ class HRFixMapSizeTest < Minitest::Test
     system.on_after_load
     assert system.loaded
     assert_equal [40.5, 33.0], [$game_map.display_x, $game_map.display_y]
+  end
+
+  def test_runtime_map_size_switch_changes_camera_parallax_and_new_viewports
+    HRFix::MapSize.instance_variable_set(:@original, false)
+    assert_equal [40, 30], [$game_map.screen_tile_x, $game_map.screen_tile_y]
+    assert_equal [19.5, 14.5], [$game_player.center_x, $game_player.center_y]
+    assert_equal 123, $game_map.parallax_ox(OpenStruct.new(:width => 1120))
+    sprites = Spriteset_Map.new
+    sprites.create_viewports
+    assert_nil sprites.viewport1.source
+    sprites.create_weather
+    refute sprites.weather.hrfix_original_map_size
+    HRFix::MapSize.instance_variable_set(:@original, true)
+    sprites = Spriteset_Map.new
+    sprites.create_viewports
+    assert_equal [640, 480], sprites.viewport1.source
+    sprites.create_weather
+    assert sprites.weather.hrfix_original_map_size
   end
 
   def test_default_render_mode_does_not_install_map_overrides

@@ -16,8 +16,8 @@ $imported["IDL-GraphicsReplace"] = "1.0"
 module GraphicsReplace
   REPLACE_DIR = ModLoader.data_directory + "\\"
   # MapSize is optional when HRFix is disabled or on an older native loader.
-  map_width = defined?(HRFix::MapSize) ? HRFix::MapSize::WIDTH : Graphics.width
-  map_height = defined?(HRFix::MapSize) ? HRFix::MapSize::HEIGHT : Graphics.height
+  map_width = defined?(HRFix::MapSize) ? HRFix::MapSize.width : Graphics.width
+  map_height = defined?(HRFix::MapSize) ? HRFix::MapSize.height : Graphics.height
 
   RESIZE_MAPPING = {
     "Graphics/Parallaxes/kurayami01" => [map_width, map_height],
