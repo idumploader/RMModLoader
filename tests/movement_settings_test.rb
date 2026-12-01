@@ -3,60 +3,78 @@ require_relative 'support/modmenu_rgss'
 class Scene_Map < Scene_Base; end
 module ModLoader
   class << self
-    attr_accessor :movement_mode, :custom_controls
+    attr_accessor :movement_mode, :action_mode, :custom_controls
     def controls_change_enabled; !!custom_controls; end
+    def action_keys(mode); self.action_mode = mode; end
     def movement_keys(mode); self.movement_mode = mode; end
   end
 end
 module Input
   def self.update; ModLoader.movement_mode; end
 end
+ORIGINAL_MOVEMENT_TEST_INPUT = Input.method(:update)
 load File.expand_path('../mod_loader/framework/input/movement.rb', __dir__)
 
 class MovementSettingsTest < Minitest::Test
+  M = ModLoader::MovementSettings
   def setup
     ModLoader::ModMenu.section.clear
     ModLoader.custom_controls = true
-    SceneManager.scene = Scene_Map.new
   end
 
-  def test_unsaved_settings_preserve_original_controls
-    assert_equal 2, Input.update
+  def item(id)
+    ModLoader::ModMenu.items_for('General').find { |i| i.identifier == id }
+  end
+
+  def test_defaults_follow_controls_change
+    M.apply
+    assert_equal [2, 2], [ModLoader.movement_mode, ModLoader.action_mode]
     ModLoader.custom_controls = false
-    assert_equal 1, Input.update
+    M.apply
+    assert_equal [1, 1], [ModLoader.movement_mode, ModLoader.action_mode]
   end
 
-  def test_independent_menu_toggles_and_restored_values
-    items = ModLoader::ModMenu.items_for('General')
-    arrows = items.find { |i| i.identifier == 'movement.arrows' }
-    wasd = items.find { |i| i.identifier == 'movement.wasd' }
-    [[false, false, 0], [true, false, 1], [false, true, 2], [true, true, 3]].each do |a, w, mode|
-      arrows.value = a
-      wasd.value = w
-      assert_equal mode, Input.update
-      assert_equal a, ModLoader::ModMenu.section['movement.arrows']
-      assert_equal w, ModLoader::ModMenu.section['movement.wasd']
+  def test_choices_are_independent_and_never_cycle_to_disabled
+    movement, actions = item(:movement_mode), item(:action_keys)
+    assert_equal [1, 2, 3], movement.send(:values)
+    assert_equal [1, 2, 3], actions.send(:values)
+    [1, 2, 3].each do |m|
+      [1, 2, 3].each do |a|
+        movement.value = m
+        actions.value = a
+        assert_equal [m, a], [ModLoader.movement_mode, ModLoader.action_mode]
+        ModLoader.movement_mode = ModLoader.action_mode = -1
+        M.apply
+        assert_equal [m, a], [ModLoader.movement_mode, ModLoader.action_mode]
+      end
     end
   end
 
-  def test_leaving_map_restores_menu_bindings_before_polling
-    ModLoader::ModMenu.section['movement.arrows'] = true
-    assert_equal 3, Input.update
-    SceneManager.scene = Scene_Base.new
-    assert_equal(-1, Input.update)
-    SceneManager.scene = nil
-    assert_equal(-1, Input.update)
+  def test_old_toggle_migration_and_invalid_saved_values
+    values = ModLoader::ModMenu.section
+    [[true, false, 1], [false, true, 2], [true, true, 3], [false, false, 2]].each do |arrows, wasd, mode|
+      values['movement.arrows'], values['movement.wasd'] = arrows, wasd
+      assert_equal mode, M.movement_mode
+    end
+    values['movement.mode'] = 3
+    assert_equal 3, M.movement_mode
+    values['movement.mode'] = values['movement.actions'] = 0
+    assert_equal 2, M.movement_mode
+    assert_equal 2, M.action_mode
   end
 
-  def test_old_dll_disables_settings_without_breaking_input
-    ModLoader.singleton_class.alias_method :saved_movement_keys, :movement_keys
-    ModLoader.singleton_class.remove_method :movement_keys
-    refute ModLoader::MovementSettings.available?
-    item = ModLoader::ModMenu.items_for('General').find { |i| i.identifier == 'movement.arrows' }
-    refute item.selectable?
-    Input.update
+  def test_input_is_untouched
+    assert_equal ORIGINAL_MOVEMENT_TEST_INPUT, Input.method(:update)
+  end
+
+  def test_old_dll_disables_action_setting
+    ModLoader.singleton_class.alias_method :saved_action_keys, :action_keys
+    ModLoader.singleton_class.remove_method :action_keys
+    refute item(:action_keys).selectable?
+    assert item(:movement_mode).selectable?
+    M.apply
   ensure
-    ModLoader.singleton_class.alias_method :movement_keys, :saved_movement_keys
-    ModLoader.singleton_class.remove_method :saved_movement_keys
+    ModLoader.singleton_class.alias_method :action_keys, :saved_action_keys
+    ModLoader.singleton_class.remove_method :saved_action_keys
   end
 end
